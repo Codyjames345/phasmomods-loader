@@ -233,12 +233,15 @@ What blocks a player is the controller's own collision mask (`PhysicsCharacterCo
 `get_radius`, `get_height` and `get_center` (local to the rig). A mod that wants to know whether a player fits at a
 point tests that capsule's space against that mask.
 
-## What Interact acts on
+## What Interact and Pickup act on
 
-The PC Interact (`PCPropGrab.OnInteract`) casts a ray 1.8 m from the centre of `PCPropGrab.playerCam` on
-`PCPropGrab.mask`, triggers ignored, and acts only on what it hits that has a `PhotonObjectInteract`, or a
-`ChildPhotonInteract` leading to one: a door, a light switch, an item. Another player's body gets nothing, so a mod may
-use Interact on a player, as long as it does not act while that ray would hit an interactable.
+The PC Interact (`PCPropGrab.OnInteract`, left mouse button and right trigger) and the PC Pickup
+(`PCPropGrab.OnPickup`, E and the west button) each cast a ray 1.8 m from the centre of `PCPropGrab.playerCam` on
+`PCPropGrab.mask`, triggers ignored, and the two rays are exactly the same. Both act only on what they hit that has a
+`PhotonObjectInteract`, or a `ChildPhotonInteract` leading to one: a door, a light switch, an item. Pickup takes that
+item when the interact allows being grabbed; Interact answers it. Neither acts on another player's body, which carries
+neither component, so a mod may use either action on a player, as long as it does not act while that ray would hit an
+interactable.
 
 ## The body
 
@@ -248,9 +251,14 @@ What a mod needs to animate an investigator's own body, as the Emotes mod does (
 - **Its Animator** is `Player.animator`, on every client. The game drives it with its own controller, swaps override
   controllers for the held item (`Player.characterAnimations`, a `PlayerCharacterAnimations`), syncs its parameters
   with a PhotonAnimatorView and bends the hands and arms with Animation Rigging (a RigBuilder, whose graph runs at
-  sorting order 1000). Unity's Playables are all in the build (`sdk/map/Playables.h`): a second graph with an animation
-  output on the same Animator, at a higher sorting order and a weight from 0 to 1, plays a clip over all of that and
-  gives the body back untouched when it is destroyed. Under the rig, the clip would be bent by its aims: `Head Rig`
+  sorting order 1000; Animation Rigging builds that graph only as the RigBuilder is enabled, `RigBuilder.Build`'s one
+  caller in the build being `RigBuilder.OnEnable`). Unity's Playables are all in the build (`sdk/map/Playables.h`): a
+  second graph with an animation output on the same Animator, at a higher sorting order and a weight from 0 to 1, plays
+  a clip over all of that. Give the body that output once, as soon as the body exists, keep it, and change only its
+  weight: in a live test (2026-11-14), an output added for each clip and removed after the dance left the arms in a
+  wrong held-item pose afterwards (an empty hand posed as holding, which switching items put right, and a held smudge
+  stick too high to see, which it did not). `sdk/api/player_anim.h` keeps one per body. Under the rig, the clip would
+  be bent by its aims: `Head Rig`
   turns the head toward where the camera looks, and aiming rigs (equipment, torch, watch, lantern, the journal's
   hands) turn the arms. Over it, what the rig places rather than animates keeps the game's pose: the journal hangs from
   the rig's `JournalParent` (`JournalRigController.constraintParent`), which `Journal Parent Rig` puts between a socket
@@ -280,6 +288,22 @@ What a mod needs to animate an investigator's own body, as the Emotes mod does (
   toward where the camera looks. The body's facing reaches other clients with the root's rotation.
 - **VR.** A VR player's investigator is a `VRPlayer`. Its `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK` are the IK
   targets that follow the controllers.
+
+### Head-mounted gear
+
+The head camera and similar gear, once worn, hangs from a fixed socket point rather than from the animated head.
+`NetworkedHeadMountedSocket` (map entries for `attachTransform`, `modelHeadSpot` and its one Equipment field) sits on
+the body's root and holds the two hang points and the one piece worn. `NetworkedHeadMountedSocket.MountEquipment` and
+`UnmountEquipment` send messages that hang the gear from one of the points and undo it; the hang also fixes the gear's
+local place and turn, freezes its Rigidbody and switches off its interact component (map notes). `attachTransform` is
+under the body's camera head, a node no body animation moves; `modelHeadSpot` hangs off the model's head bone, so an
+animation carries anything hung there. The socket has no per-frame placement (no method named Update, LateUpdate or
+FixedUpdate among its 98): the gear's transform is written only by the two mount and unmount messages and by a
+position setter of `attachTransform` that has no caller in the game's code. On a live PC test (2026-11-14) worn gear
+was hung from `attachTransform`, and it stayed at the standing head height while an emote clip moved the head bone.
+A mod animating the body can hang the worn gear from `modelHeadSpot` while its animation runs, keeping its local place
+and turn (the hang sets the same pair for either point), and put it back under the parent the game had it under
+afterwards; `mods/emotes/gear.h` does that for dances.
 
 ### What the player does, by input action
 

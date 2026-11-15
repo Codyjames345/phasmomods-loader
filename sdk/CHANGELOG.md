@@ -20,8 +20,29 @@ major version `PmHostApi` and every published struct only grow at the end, and e
 - **The frame's time.** `Time.get_deltaTime`, `Time.get_unscaledDeltaTime`, `Time.get_time` and
   `Time.get_unscaledTime` (Unity's documented getters), and `pm::api::frame_time()` (`sdk/api/frame_time.h`), which
   reads all four. The host contract does not change for it.
+- **A body's emote graph made ahead.** `pm::api::anim::prepare_player(player)` (`sdk/api/player_anim.h`) gives a
+  player's body its graph and output at weight 0, to call as soon as the body exists. New entries for Unity's
+  documented Playables: `AnimationMixerPlayable.CreateHandleInternal_Injected`, `PlayableGraph.ConnectInternal_Injected`,
+  `PlayableHandle.SetInputCount_Injected` and `PlayableHandle.SetInputWeightFromIndex_Injected`.
+- **Head-mounted gear.** `NetworkedHeadMountedSocket`, the component on an investigator that holds worn head gear:
+  its two hang points `attachTransform` and `modelHeadSpot`, the worn item `mountedEquipment`, and `MountEquipment`,
+  `UnmountEquipment` and `CanMount` (sdk/systems/players.md, "Head-mounted gear").
+- **The PC's pickup and interact callbacks.** `PCPropGrab.OnPickup` (the Pickup action) and `PCPropGrab.OnInteract`
+  (the Interact action: the left mouse button and the gamepad's right trigger). Both cast the same ray, so the two
+  answer for the same things in front of the player.
+- **The ghost model's show and hide.** `GhostModel.SetVisibility(bool)`, the game's one renderer-level show and
+  hide, which the show/hide RPC and the hunt's end both call, and `GhostAI.FlashAppear`, the hunt's blink.
+  `GhostModel.renderers` and the notes of `GhostAI.Init`, `Update`, `Hunting`, `UnAppear` and `MakeGhostAppear` now
+  say what their bodies do (sdk/systems/ghost-ai.md).
+- **A body's constraints read back.** `Rigidbody.get_constraints`, Unity's documented getter, so a mod can record a
+  body's constraints before it changes them and put them back.
 
 ### Changed
+
+- **A clip on a player's body no longer adds and removes an output on its Animator.** Each body has one graph and one
+  output, kept while the body lives, with its clips on a mixer under it, each connected once, and only weights change
+  between dances. An output added for each clip and removed after the dance left the arms in a wrong held-item pose
+  afterwards (the user's live test, 2026-11-14). `play_on_player` now also needs the four new entries.
 
 - **`mods.log` shows each line's level** after the process and thread: `[pid=4 tid=8] INFO  ModHost loading`. The
   launcher reads lines with a level and without one.
