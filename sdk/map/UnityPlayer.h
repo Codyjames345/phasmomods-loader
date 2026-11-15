@@ -57,7 +57,8 @@ inline constexpr pm::sdk::EntryDesc UnityPlayer_GetInternalAgent{
     .key = "UnityPlayer.NavMeshAgent.GetInternalAgent", .kind = pm::sdk::Kind::NativeSite,
     .confidence = pm::sdk::Confidence::Live, .assembly = "UnityPlayer",
     .pattern = "48 8B 51 60 48 8B 05 ?? ?? ?? ?? 48 8B CA 48 C1 E9 04 4C 8B 80 90 00 00 00 8B C2 24 0F 3C 01 "
-               "74 05 33 D2 8B C2 C3 41 3B 88 80 00 00 00 73 F2 8B C1 48 69 C8 C0 02 00 00 48 03 C1",
+               "74 05 33 D2 8B C2 C3 41 3B 88 80 00 00 00 73 F2 8B C1 48 69 C8 C0 02 00 00 49 8B 80 A0 00 00 "
+               "00 48 03 C1",
     .within = ".text"};
 
 /// What the host's steering needs, its own required list (no mod names these): the function it detours,

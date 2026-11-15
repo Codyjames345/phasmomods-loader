@@ -237,7 +237,7 @@ crowd's steer-direction function, `UnityPlayer.SteerDirectionCall`, so a game wi
 there. It checks that the object is a live `NavMeshAgent`, then finds the agent's place in the crowd through
 `Object.m_CachedPtr` and `UnityPlayer.NavMeshAgent.GetInternalAgent`. The detour is a hook like any other: it goes when
 the mod that made it fails to start, when the mods restart, and at shutdown. It always calls the game's function first,
-and then replaces the answer for the one asked agent only — it knows that agent by the position the game handed the
+and then replaces the answer for the one asked agent only: it knows that agent by the position the game handed the
 function, whose field `UnityPlayer.SteerPositionField` names. With nobody steering, the detoured function does what the
 game's did and changes nothing. The crowd runs the function on Unity's job-worker threads; the host publishes each
 frame's ask from the main thread through a seqlock, so a worker either sees one whole ask or the game's own direction.
