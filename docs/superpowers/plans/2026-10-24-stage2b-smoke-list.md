@@ -119,7 +119,7 @@ Tasks 13, 13b, 13c and 13d, with the closed-room start.
 Watch `mods.log` through the sessions above. Each item names a line to look for, or one that must not appear.
 
 - [ ] Scene facts (`scene_engine`): the journal's book and the PlayerView layer resolve; no `game map: the scene facts could not be resolved` and no `scene facts: exception` line, in the menu, a lobby and a contract.
-- [ ] The steering site (`patch_site`): the ghost steers in a hunt and a wander. Restart the mods from the Mods panel (out of a room), then steering still works: a new page, and the site restored by the host (`hooks: restored the N bytes at ...` at the stop). At game exit no `stays writable` line.
+- [ ] The steering detour (`steer_agent`, now a hook not a site patch): the ghost steers in a hunt and a wander, and steers at the game's own speeds: it slows at corners, keeps its distance from the other agents, and its destination never changes. Restart the mods from the Mods panel (out of a room): the old detour comes off, a new one goes on, and steering still works. With no mod asking, the ghost walks on its own again. No `steering:` refusal line in `mods.log`.
 - [ ] A static field whose class constructor throws (`static_access`): if a `suite: static field <key>: ...; it answers false` line ever appears, the game carries on with no crash. Note the key.
 - [ ] Wrong-kind service calls: if a `suite: a mod passed <service> an object that is not <kind>` line appears, nothing breaks. Note the service.
 - [ ] The Enum.ToString hook (hot), the write hook during EasySave's cache save, the send right after ApplyDifficulty, and the one-shot board handler after a contract: no exception or hitch.

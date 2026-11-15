@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(PhasmoMods LANGUAGES C CXX ASM_MASM RC)
+project(PhasmoMods LANGUAGES C CXX RC)
 
 # The suite version: one line in VERSION, compiled into the launcher and the host.
 file(STRINGS VERSION PM_SUITE_VERSION LIMIT_COUNT 1)
@@ -85,7 +85,6 @@ add_library(ModHost SHARED
   host/mod_session.cpp
   host/room_watch.cpp
   host/steering.cpp
-  host/steer_stub.asm
   host/content_types.cpp
   host/content_target.cpp
   host/content_journal.cpp
@@ -448,7 +447,7 @@ pm_test(hunt_rules mods/custom_ghosts/hunt.cpp sdk/api/game_api.cpp sdk/api/runt
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 # Before the mods' folders, as for content_difficulty_test below.
 target_include_directories(hunt_rules_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
-pm_test(movement host/steering.cpp host/steer_stub.asm host/hooks.cpp tests/steer_harness.asm
+pm_test(movement host/steering.cpp host/hooks.cpp
   mods/playable_ghost/walk_state.cpp
   sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)

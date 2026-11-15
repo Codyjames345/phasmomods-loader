@@ -20,7 +20,7 @@ bool releaseFrame = false;
 bool enabled = false, stopped = false, eventOk = true, threadOk = true;
 bool startThrows = false;
 int tornDown = 0;
-int resolved = 0, created = 0, attached = 0, starts = 0, ticks = 0, activeLogs = 0, threads = 0;
+int resolved = 0, hookCreates = 0, attached = 0, starts = 0, ticks = 0, activeLogs = 0, threads = 0;
 int detached = 0;
 bool suiteDone = false;              // what suite::tick answers: true while it has something left to do
 int rolledBack = 0, rolledBackTo = -1;  // calls of hooks::rollback_to, and the last mark
@@ -184,7 +184,7 @@ std::atomic<int> g_inflight{0};
 bool init() { return true; }
 /** Count hook creation without installing detours. */
 bool create(void*, void* detour, void** original, const char*) {
-  ++created;
+  ++hookCreates;
   frame = reinterpret_cast<void (*)(void*, const void*)>(detour);
   *original = reinterpret_cast<void*>(&original_frame);
   return true;
@@ -233,7 +233,7 @@ void reset() {
   mapOk = true;
   mapped = mappedInOrder = 0;
   tornDown = 0;
-  resolved = created = attached = starts = ticks = activeLogs = threads = detached = 0;
+  resolved = hookCreates = attached = starts = ticks = activeLogs = threads = detached = 0;
   sitesRestored = 0;
   parkedAttached = restoredWhileEnabled = false;
   messages.clear();
@@ -259,7 +259,7 @@ void stays_inactive(const pm::engine::Versions& versions, const char* found) {
   runningVersions = versions;
   deliverFrame = true;
   run_worker();
-  CHECK(attached == 0 && mapped == 0 && created == 0 && starts == 0 && ticks == 0 && activeLogs == 0 && !enabled);
+  CHECK(attached == 0 && mapped == 0 && hookCreates == 0 && starts == 0 && ticks == 0 && activeLogs == 0 && !enabled);
   CHECK(logged("ModHost inactive: this loader's layouts were written for Unity 2022.3.x and metadata version 31"));
   CHECK(logged(found));
 }
@@ -283,12 +283,12 @@ void declined_leaves_no_hook_in_the_game() {
   reset();
   deliverFrame = true;
   run_worker();
-  CHECK(created == 1 && rolledBack == 0);  // a session going on keeps it, whatever the player has yet to answer
+  CHECK(hookCreates == 1 && rolledBack == 0);  // a session going on keeps it, whatever the player has yet to answer
   reset();
   suiteDone = true;
   deliverFrame = releaseFrame = true;
   run_worker();
-  CHECK(created == 1 && ticks == 1 && tornDown == 1);
+  CHECK(hookCreates == 1 && ticks == 1 && tornDown == 1);
   CHECK(rolledBack == 1 && rolledBackTo == 0 && !enabled);
   CHECK(logged("no hook of the loader's stays in the game"));
   CHECK(!logged("main thread did not tick"));
@@ -323,11 +323,11 @@ int main() {
   a_patch_on_the_branch_runs();
   declined_leaves_no_hook_in_the_game();
   reset(); stopped = true; run_worker();
-  CHECK(attached == 0 && resolved == 0 && created == 0);
+  CHECK(attached == 0 && resolved == 0 && hookCreates == 0);
   reset(); modulesAt = 100000; run_worker();
-  CHECK(clockMs <= 60000 && created == 0); CHECK(logged("module timeout"));
+  CHECK(clockMs <= 60000 && hookCreates == 0); CHECK(logged("module timeout"));
   reset(); runtimeAt = 100000; run_worker();
-  CHECK(clockMs <= 60000 && attached == 0 && created == 0 && mapped == 0); CHECK(logged("runtime timeout"));
+  CHECK(clockMs <= 60000 && attached == 0 && hookCreates == 0 && mapped == 0); CHECK(logged("runtime timeout"));
   reset(); modulesAt = 59000; runtimeAt = 100000; run_worker();
   CHECK(clockMs <= 60000 && attached == 0); CHECK(logged("runtime timeout"));
   reset(); run_worker();

@@ -154,8 +154,8 @@ bool repeated(void* target, void* detour, const char* name) {
 size_t remove_since(size_t start);
 
 // The other threads of the process, stopped while game code is written, as MinHook stops them when
-// it enables a hook: no atomic write covers a site that crosses a cache line (UnityPlayer.SteerSite
-// does). open() lists and opens them and allocates all it needs; while they are
+// it enables a hook: no atomic write covers a site that crosses a cache line (the crowd's steering
+// site did). open() lists and opens them and allocates all it needs; while they are
 // suspended nothing here allocates, logs or takes a lock another thread could hold.
 class Frozen {
  public:
@@ -542,6 +542,13 @@ bool site_patched(const void* site) {
   std::lock_guard lock(g_mutex);
   return std::any_of(g_created.begin(), g_created.end(),
                      [&](const Created& c) { return c.siteBytes && c.enabled && c.at == site; });
+}
+
+bool created(void* target, void* detour) {
+  std::lock_guard lock(g_mutex);
+  return std::any_of(g_created.begin(), g_created.end(), [&](const Created& c) {
+    return !c.siteBytes && c.enabled && c.target == target && c.detour == detour;
+  });
 }
 
 bool enable_all() {

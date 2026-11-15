@@ -47,6 +47,9 @@ bool patch_site(void* site, const void* expected, size_t expectedSize, const voi
                 const char* name);
 // Host only: whether a patch_site patch is in place at `site`, so it has not been written back.
 bool site_patched(const void* site);
+// Host only: whether the detour made by create(target, detour, ...) is still recorded and switched on,
+// so no rollback has removed it since. It answers for a hook as site_patched does for a patch.
+bool created(void* target, void* detour);
 // Host only. Each mod's start is a group: rollback_group disables and removes the hooks created
 // since begin_group, for a mod that did not start. rollback_to removes every hook created since
 // mark() returned, newest first, so detours chained on one function unwind in order: the mods'

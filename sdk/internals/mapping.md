@@ -457,7 +457,7 @@ A line that holds a value that is not game data (a colour, a protocol byte, a ma
 map's wrappers, and a file under `host/` that names core's `game::` fails (it has `host/host_game.h`).
 
 The same test keeps native code out of the mods, with no baseline: a file under `mods/` fails when it is
-assembly, has `stub` as a word of its name (`steer_stub`, not `stubborn`), or names a native site's entry
+assembly, has `stub` as a word of its name (`stub.asm`, not `stubborn`), or names a native site's entry
 (`UnityPlayer_...`) or a function that writes or allocates code (`VirtualProtect`, `VirtualAlloc`,
 `WriteProcessMemory`, `FlushInstructionCache` and their `Nt`/`Zw` forms). It is a name rule against accidents. The
 host owns native code and gives a mod no native site's address, and a mod asks the game API for the effect, as

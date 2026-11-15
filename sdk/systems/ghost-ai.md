@@ -222,14 +222,17 @@ A mod walks a NavMeshAgent with `phasmo::NavMeshAgent::steer(agent, dx, dz)`, an
 `pmmod_start`. The direction stands for one frame on this client, and only the direction: the agent's destination,
 speed, acceleration, braking and avoidance stay the game's. An object that is not a live NavMeshAgent changes nothing.
 
-The host does the rest (`host/steering.cpp`, `host/steer_stub.asm`). It makes the effect ready the first time anything
-asks, patching `UnityPlayer.SteerSite`, so a game with no mod that steers keeps its own code there. It checks that the
-object is a live `NavMeshAgent`, then finds the agent's place in the crowd through `Object.m_CachedPtr` and
-`UnityPlayer.NavMeshAgent.GetInternalAgent`. The patch is a site patch like any other: its bytes go back when the mod
-that made it fails to start, when the mods restart, and at shutdown. With nobody steering, the patched code does what
-the game's did and changes nothing. The host drops every ask before the mods tick, so a mod that stops asking, or
-stops, leaves the game's own direction from the next crowd update on. A patch the host refuses is tried again only
-when the mods start afresh.
+The host does the rest (`host/steering.cpp`). It makes the effect ready the first time anything asks, by detouring the
+crowd's steer-direction function, `UnityPlayer.SteerDirectionCall`, so a game with no mod that steers keeps its own code
+there. It checks that the object is a live `NavMeshAgent`, then finds the agent's place in the crowd through
+`Object.m_CachedPtr` and `UnityPlayer.NavMeshAgent.GetInternalAgent`. The detour is a hook like any other: it goes when
+the mod that made it fails to start, when the mods restart, and at shutdown. It always calls the game's function first,
+and then replaces the answer for the one asked agent only — it knows that agent by the position the game handed the
+function, whose field `UnityPlayer.SteerPositionField` names. With nobody steering, the detoured function does what the
+game's did and changes nothing. The crowd runs the function on Unity's job-worker threads; the host publishes each
+frame's ask from the main thread through a seqlock, so a worker either sees one whole ask or the game's own direction.
+The host drops every ask before the mods tick, so a mod that stops asking, or stops, leaves the game's own direction
+from the next crowd update on. A detour the host refuses is tried again only when the mods start afresh.
 
 These entries are the host's own (`pm::map::kSteeringEntries`), and no mod names or requires them, so how the host
 steers can change without a mod rebuild. They are the map's most fragile ([mapping the game](../internals/mapping.md), "native site"). A game build
