@@ -61,6 +61,11 @@ enum EntryFlags : uint32_t {
   // game's own code fixes, such as GamepadButton's Xbox and PS5 icon sets, which its code takes in turn. Never both.
   kFirstOfShape = 256,
   kLastOfShape = 512,
+  // On a NativeSite only: the entry names not the matched site but the function the call at patternOffset
+  // jumps to. The pattern pins the call's E8 at patternOffset, and the entry's rva is read from the matched
+  // bytes: the call's address + 5 + its rel32. Neither address is a constant in the map; the resolver
+  // refuses the entry when that target falls outside the searched code.
+  kCallTarget = 1024,
 };
 
 // A member's accessibility as C# declares it, numbered as ECMA-335's FieldAccess mask (II.23.1.5);

@@ -35,8 +35,8 @@ inline constexpr pm::sdk::EntryDesc GhostAI_UnAppear{.key = "GhostAI.UnAppear", 
 ```
 
 The fields: `key` (what `game_entry` and `pmmod_requires` use), `kind` (`Type`, `Method`, `Field`,
-`EnumValue`, `Code`, `Icall`, `Export`, `Scene`, `Layer`, `AnimatorParam`, `NativeSite`, `ShaderProperty`, `Inflated`), `confidence`, `flags` (`kStatic`, `kOptional`, `kTrack`;
-`kStatic` makes a field a static one; `kTrack` is not read by anything yet), `owner` (the declaring
+`EnumValue`, `Code`, `Icall`, `Export`, `Scene`, `Layer`, `AnimatorParam`, `NativeSite`, `ShaderProperty`, `Inflated`), `confidence`, `flags` (`kStatic`, `kOptional`, `kTrack`,
+`kCallTarget`; `kStatic` makes a field a static one; `kCallTarget` belongs to a native site alone; `kTrack` is not read by anything yet), `owner` (the declaring
 Type entry's key), `name` or `hint` (an icall's or export's name, as the runtime knows it),
 `assembly` and `ns` (for a type; a null `ns` means the global namespace for a top-level type and any
 for a nested one), `type` (a field's type or a method's return type), `params`, `fieldTypes`,
@@ -236,6 +236,20 @@ that changes them leaves it unresolved. They are the most fragile entries. Only 
 contract's `game_entry` never gives one to a mod, which asks the game API for the effect and requires none of the
 entries behind it. The host lists its own (`pm::map::kSteeringEntries`), logs the unresolved ones at startup, and
 the offline check prints them on its `HOST steering` line.
+
+A native site can carry `kCallTarget` to name not the matched site but the function a `call` inside the pattern
+jumps to. The pattern pins the call's opcode `E8` at `patternOffset` and leaves its `rel32` a wildcard; the
+resolver reads that `rel32` from the matched bytes, sign-extends it, and makes the entry's rva the call's
+address plus five plus the offset (a call may jump back). A target that falls outside the searched code leaves
+the entry `Missing`: the resolver will not name code it never read. This is how the host finds the crowd's
+steer-direction function (`UnityPlayer.SteerDirectionCall`). That function is twenty bytes of vector subtraction
+any engine routine could hold, so a pattern at its head could find a look-alike; its call site inside the
+crowd's steering loop (the function is called from four places), with the operand roles fixed and every
+displacement and the `rel32` wildcarded, is the robust anchor. A second native site over the same pattern, with no flag and `patternOffset` on that site's
+`lea rdx,[rbx+disp32]`, resolves to the instruction where the loop reads the agent's position; the host reads
+the position field's offset from its disp32 at install (`UnityPlayer.SteerPositionField`). So a build that moves
+the CrowdAgent fields still matches, and neither the function's address nor the field's offset is a constant in
+the code.
 
 Four kinds are facts of the game's scene and asset files, not of its code (see
 [scene and asset facts](../systems/scene.md)). The resolver only checks that one is well formed and
