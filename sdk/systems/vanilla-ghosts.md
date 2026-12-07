@@ -57,6 +57,7 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 - When either appears, a coin may change the form asked for (`GhostAI.Appear`).
 - Their events remap events 1, 3 and 4 (`GhostState.randomEvent`).
+- The Shade never blows a flame out on its own while a player is in the ghost's room (`FireSource.RollGhostBlowOut`).
 
 ## Demon (9)
 
@@ -91,9 +92,10 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
   count and hunts, with no sanity check and no random draw (`GhostIdleState.Execute`). That hunt needs
   `LevelValues.eventsBlocked`, `GhostAI.postHuntCooldown` and `GhostAI.huntsHeldOff` clear. A count that reaches 3
   while the ghost hunts or its hunts are held off goes back to 0. [Ghost AI](ghost-ai.md), "How a hunt starts".
-- Dead players change its flames: each widens a roll in the flame's update on the master and shortens the flame's random
-  wait (`GameController.AmountOfDeadPlayers`; [Players](players.md), "Rules that act on a dead player"). Which way that
-  roll turns the flame was not traced.
+- Dead players make it blow flames out sooner and more often: each takes 20 seconds off the top of the flame's random
+  wait (`FireSource.ResetBlowOutWait`) and widens the roll that decides whether the ghost blows it out when the wait ends
+  (`FireSource.RollGhostBlowOut`), so the roll passes more often (`GameController.AmountOfDeadPlayers`;
+  [Players](players.md), "Rules that act on a dead player"; [Flames](flames.md)).
 
 ## The Twins (17)
 

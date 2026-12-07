@@ -73,11 +73,55 @@ inline constexpr pm::sdk::EntryDesc FireSource_BlowOutFire{
     .owner = "FireSource", .name = "BlowOutFire", .params = FireSource_BlowOutFire_params};
 
 inline constexpr const char* FireSource_IgniteFireNetworked_params[] = {"bool", "PhotonMessageInfo"};
-// BlowOutFire calls two void() methods of its class, Extinguish and the count of the Onryo's
-// blow-outs; only the count compares the ghost's type with the Onryo.
+
+// Of the void() methods BlowOutFire calls, the wait's reset alone counts the dead players.
+inline constexpr pm::sdk::Fact FireSource_ResetBlowOutWait_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "FireSource.BlowOutFire"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GameController.AmountOfDeadPlayers"}};
+
+/// Draws a new wait (`blowOutWait`) before the ghost may next try to blow the flame out: a random
+/// number of seconds from 20 to 80, the 80 less 20 for each dead player (GameController.AmountOfDeadPlayers)
+/// when the ghost's behaviour type is the Onryo (16). It does nothing while there is no
+/// LevelController.instance or no ghost (LevelController.currentGhost). BlowOutFire, Extinguish and the
+/// flame's update call it, the update when the wait runs out. Decompiled.
+inline constexpr pm::sdk::EntryDesc FireSource_ResetBlowOutWait{
+    .key = "FireSource.ResetBlowOutWait", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "FireSource", .type = "void", .facts = FireSource_ResetBlowOutWait_facts};
+
+// The reset stores a float in this one alone.
+inline constexpr pm::sdk::Fact FireSource_blowOutWait_facts[] = {
+    {.is = pm::sdk::Fact::Is::Stores, .method = "FireSource.ResetBlowOutWait"}};
+
+/// Seconds left before the ghost may next try to blow the flame out. While the flame burns (`isOn`)
+/// and the level has a ghost, the flame's update counts it down by the frame's time; when it falls
+/// below 0 the update draws a new one (ResetBlowOutWait) and, if RollGhostBlowOut passes, blows the
+/// flame out as the ghost's doing (BlowOutFire with `byGhost` true). Decompiled.
+inline constexpr pm::sdk::EntryDesc FireSource_blowOutWait{
+    .key = "FireSource.blowOutWait", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "FireSource", .type = "float", .facts = FireSource_blowOutWait_facts};
+
+// The one bool() method of the class that asks whether players are in the ghost's room.
+inline constexpr pm::sdk::Fact FireSource_RollGhostBlowOut_facts[] = {
+    {.is = pm::sdk::Fact::Is::Calls, .method = "LevelRoom.AnyPlayersInRoom"}};
+
+/// Whether the ghost blows the flame out when its wait (`blowOutWait`) runs out. False on every client
+/// but the master, and until the main door has opened (SetupPhaseController.mainDoorOpen). For the
+/// Shade (8), false while any player is in the ghost's room (LevelController.currentGhostRoom,
+/// LevelRoom.AnyPlayersInRoom). False when the flame is more than 5 from the ghost's head
+/// (GhostAI.head), or when the flame's floor (by its position) is not the floor of the ghost's room
+/// (LevelRoom.floor). Otherwise a random roll from 0 to 2 passes unless it is 0, so two times in
+/// three; for the Onryo (16) the roll's range grows by one for each dead player
+/// (GameController.AmountOfDeadPlayers), so it passes more often. Decompiled.
+inline constexpr pm::sdk::EntryDesc FireSource_RollGhostBlowOut{
+    .key = "FireSource.RollGhostBlowOut", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "FireSource", .type = "bool", .facts = FireSource_RollGhostBlowOut_facts};
+
+// BlowOutFire calls three void() methods of its class: Extinguish, the wait's reset and the count of
+// the Onryo's blow-outs. The reset compares with the Onryo too, so the count rules it out with IsNot.
 inline constexpr pm::sdk::Fact FireSource_CountGhostBlowOut_facts[] = {
     {.is = pm::sdk::Fact::Is::CalledBy, .method = "FireSource.BlowOutFire"},
-    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Onryo"}};
+    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Onryo"},
+    {.is = pm::sdk::Fact::Is::IsNot, .method = "FireSource.ResetBlowOutWait"}};
 
 /// Counts a blow-out by the ghost for the Onryo's hunt (called by BlowOutFire). When the ghost's
 /// behaviour type is the Onryo (16) it adds one to GhostAI.flamesBlownOut. Then, if the count is 3

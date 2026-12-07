@@ -75,15 +75,16 @@ Photon player. Methods marked *decoy* have no caller.
 | The Monkey Paw's wish (`MonkeyPaw.MakeWishNetworked`'s coroutine) | accepts a revive wish only while the count is above 0; otherwise the paw twitches and the use is kept |
 | `MonkeyPaw.ReviveWish` | revives the first dead player who is not the wisher |
 | `TarotCards.HighPriestess` | revives the first player dead and not dying; with none, sets its flag |
-| The Onryo's flames on `FireSource` | each dead player widens the master's roll in the flame's update by one, and lowers the bound of the flame's random wait by 20 |
+| The Onryo's flames on `FireSource` | each dead player widens the ghost's blow-out roll by one (`FireSource.RollGhostBlowOut`), so it passes more often, and takes 20 seconds off the top of the flame's random wait (`FireSource.ResetBlowOutWait`) |
 | `Player.RevivePlayer`'s coroutine | waits for its own player's mark, then revives them |
 
 `GameController.AmountOfDeadPlayers` has ten call sites, and three are live:
 
 - the wish's coroutine;
-- for the Onryo only, a roll in `FireSource`'s update on the master (`Random.Range(0, 3 + dead) != 0`). Which way
-  the roll's result turns the flame was not traced;
-- for the Onryo only, the flame's random wait, set from that update and from `FireSource.Extinguish`.
+- for the Onryo only, the ghost's blow-out roll on the master (`FireSource.RollGhostBlowOut`,
+  `Random.Range(0, 3 + dead) != 0`), which blows the flame out when it passes;
+- for the Onryo only, the flame's random wait (`FireSource.ResetBlowOutWait`), drawn from the flame's update, from
+  `FireSource.BlowOutFire` and from `FireSource.Extinguish`.
 
 The other seven sites are in decoys. A second dead count on `GameController`, which starts at the room's second
 spot, is reached only from decoys.
