@@ -639,7 +639,8 @@ void tick_shuck(bool hunting, bool steered, ULONGLONG now) {
       followable = trail::follow(*trails[chosen], at, g.breaks, toPrey);
     }
   }
-  void* closet = followable ? phasmo::Player::closet.get(prey) : nullptr;
+  // A closet only, as on build 25811160, whose Player.closet held nothing else (ledger, Unity 6 port).
+  void* closet = followable ? api::as<pm::map::ClosetZone>(phasmo::Player::closet.get(prey)) : nullptr;
   const bool hidden = closet && api::alive(closet) &&
                       game::distance(here, game::position(game::transform_of(prey))) <= kShuckSearchReach;
   const bool otherTrail = trail::next_step(trails, at, g.breaks, toOther);

@@ -136,7 +136,7 @@ Ghosts' behaviour rules act on them (`mods/custom_ghosts/behaviour.cpp`, `hunt.c
 | `GhostHuntState.SensesGear` | the electronics test, `bool(Player)`: whether a player within range carries equipment that is on |
 | `GhostHuntState.Listen` | `bool()`: sends the hunt to a player the voice or electronics test finds |
 | `GhostHuntState.SetTarget` | `void(Player)`: makes the player the target, `searchTarget` and `lastPlayer` |
-| `GhostHuntState.SetCloset` | `void(ClosetZone)`: sets the closet the hunt searches (`searchCloset`, null for none) |
+| `GhostHuntState.SetCloset` | `void(IPlayerHideout)`: sets the hiding place the hunt searches (`searchCloset`, null for none) |
 | `GhostHuntState.Started` | `bool()`: the gate the hunt runs first each frame; it counts `startDelay` down and ends the hunt when its time is up |
 | `GhostHuntState.Kill` | the kill: never while the ghost's smudge is alive; within `killReach` (1.1 m) at once, or `slowKillReach` (1.5 m) after a second; the Deogen also needs sight |
 | `GhostHuntState.Exit` | `void()`: the hunt's end, which resets the hunt's effects and sends the ghost back to its room |
@@ -310,14 +310,18 @@ those members. `IsTalkingLoudly` clears the loudness it answers true for, and it
 check for talking in a room. Footsteps are heard only by the Kormos's hunt: `GhostHearing` pulses only while the ghost
 hunts.
 
-**Hiding places.** A closet's trigger keeps `ClosetZone.occupants` and each occupant's `Player.closet` on each client
-its physics runs on, and the hunt, on the master, reads `Player.closet`. The hunt's closet search learns a closet only
-from the player it goes for: `GhostHuntState.SetTarget` (a player its sight found) and `GhostHuntState.Listen` (one it
-heard or sensed) give `SetCloset` that player's closet. It then goes to the closet (`ClosetZone.navSpot`) and runs
-`ClosetZone.CheckCloset`, which moves the closet's doors as a hunting ghost does, and kills whoever hides there.
-`ClosetZone.standOutsideEntrancePoint` is where a ghost stands outside the entrance without going in, and
-`ClosetZone.leftClosetDoor` and `rightClosetDoor` are its doors. A `HidingSpot` (under a bed, behind a curtain) has no
-part in the search: `SetCloset` and `Player.closet` take a ClosetZone only.
+**Hiding places.** Every hiding place is a `PlayerHideoutBase`: a closet (`ClosetZone`) or another spot (`HidingSpot`,
+under a bed, behind a curtain). Its trigger keeps `PlayerHideoutBase.occupants` and each occupant's `Player.closet` on
+each client its physics runs on, and the hunt, on the master, reads `Player.closet`. The hunt's search learns a hiding
+place only from the player it goes for: `GhostHuntState.SetTarget` (a player its sight found) and
+`GhostHuntState.Listen` (one it heard or sensed) give `SetCloset` that player's place, which switches the place's
+`DynamicNavMeshObstacle` off (`SetObstaclesActive(false)`) and the previous place's back on. For a closet it then goes
+to the closet (`ClosetZone.navSpot`) and runs `ClosetZone.CheckCloset`, which moves the closet's doors as a hunting
+ghost does, and kills whoever hides there; for a `HidingSpot` it goes to where the player stands (decompiled on build
+26953584; what it does there was not traced). `ClosetZone.standOutsideEntrancePoint` is where a ghost stands outside the
+entrance without going in, and `ClosetZone.leftClosetDoor` and `rightClosetDoor` are its doors. Until build 26953584
+(Unity 6) a `HidingSpot` had no part in the search: `SetCloset` and `Player.closet` took a ClosetZone only, and
+`Player.closet` and the search field hold either kind now (`pm::api::as<pm::map::ClosetZone>` tells them apart).
 
 ## A player and its AI: the rules and the exceptions
 

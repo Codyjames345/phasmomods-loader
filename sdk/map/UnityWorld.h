@@ -202,13 +202,15 @@ inline constexpr pm::sdk::EntryDesc Rigidbody_get_isKinematic{.key = "Rigidbody.
                                                               .kind = pm::sdk::Kind::Method, .owner = "Rigidbody",
                                                               .name = "get_isKinematic"};
 
-/// The body's velocity. Inferred: Unity's documented API.
+/// The body's velocity: Unity 6's get_linearVelocity, which Unity 2022.3 named get_velocity (the key keeps that name).
+/// Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody_get_velocity{.key = "Rigidbody.get_velocity", .kind = pm::sdk::Kind::Method,
-                                                           .owner = "Rigidbody", .name = "get_velocity"};
+                                                           .owner = "Rigidbody", .name = "get_linearVelocity"};
 
-/// Sets the body's velocity. Inferred: Unity's documented API.
+/// Sets the body's velocity: Unity 6's set_linearVelocity, which Unity 2022.3 named set_velocity (the key keeps that
+/// name). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody_set_velocity{.key = "Rigidbody.set_velocity", .kind = pm::sdk::Kind::Method,
-                                                           .owner = "Rigidbody", .name = "set_velocity",
+                                                           .owner = "Rigidbody", .name = "set_linearVelocity",
                                                            .params = NavMeshAgent_SetDestination_params};
 
 /// Sets the body's spin. Inferred: Unity's documented API.

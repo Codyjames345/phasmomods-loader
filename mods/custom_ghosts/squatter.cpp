@@ -556,7 +556,9 @@ std::vector<Seen> read_players() {
     s.room = phasmo::Player::currentRoom.get(p);
     // A player whose room cannot be read counts as outside: never a target, so never followed past an exit.
     s.inside = s.room && phasmo::LevelRoom::kind.get(s.room) != outside;
-    s.closet = phasmo::Player::closet.get(p);
+    // A closet only, as on build 25811160, whose Player.closet held nothing else; the game's field holds any hiding
+    // place since 26953584 (a HidingSpot is not followed here yet: ledger, Unity 6 port).
+    s.closet = api::as<pm::map::ClosetZone>(phasmo::Player::closet.get(p));
     if (s.id >= 0) out.push_back(s);
   });
   return out;
@@ -1440,7 +1442,7 @@ void play(void* ghost) {
   // Its kick at a hiding place slams the door of the hiding place the player it is after hides in, as the foot lands.
   if (c.act && s.act == static_cast<int8_t>(Act::Bang)) {
     g.slamAt = t + kSlamDelayMs;
-    g.slamCloset = watched ? phasmo::Player::closet.get(watched) : nullptr;
+    g.slamCloset = watched ? api::as<pm::map::ClosetZone>(phasmo::Player::closet.get(watched)) : nullptr;
   }
   if (g.slamAt && t >= g.slamAt) {  // the kick's foot lands, whatever the phase has become since
     g.slamAt = 0;
@@ -1451,7 +1453,7 @@ void play(void* ghost) {
   // In a door clip, the nearer hand takes the door's handle and follows it as the leaf swings, blending in and out.
   const bool doorAct =
       s.act == static_cast<int8_t>(Act::OpenDoorOutwards) || s.act == static_cast<int8_t>(Act::OpenDoorInwards);
-  if (c.act && doorAct) start_reach(here, watched ? phasmo::Player::closet.get(watched) : nullptr);
+  if (c.act && doorAct) start_reach(here, watched ? api::as<pm::map::ClosetZone>(phasmo::Player::closet.get(watched)) : nullptr);
   const bool reaching = doorAct && api::alive(g.reachDoor) &&
                         t - g.reachSince >= static_cast<uint64_t>(kReachDelaySeconds * 1000.0f);
   g.reachWeight = approach(g.reachWeight, reaching ? 1.0f : 0.0f, dt / kReachBlendSeconds);

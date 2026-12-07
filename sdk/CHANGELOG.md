@@ -6,6 +6,46 @@ a host runs a mod built for the same major version and a minor no newer than its
 major version `PmHostApi` and every published struct only grow at the end, and every content struct begins with its
 `size`, so a mod built for an older minor keeps loading.
 
+## [2.8] - Unreleased
+
+The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on it.
+
+### Added
+
+- **Unity 6 engine calls.** `PmHostApi::managed_span`, `managed_list` and `unity_object` at the end of the table give
+  what Unity 6's engine functions take for a string, a value array or a value List, and turn an engine function's
+  object result back into the object. `pm::api::Icall` uses them; a mod rarely calls them itself.
+- `pm::api::take_array<T>` reads an array an engine function hands back through a `BlittableArrayWrapper`, and frees
+  the engine's copy when it made one (`BindingsAllocator.FreeNativeOwnedMemory`).
+- Map entries: `Shader`, `BindingsAllocator`, `BindingsAllocator.FreeNativeOwnedMemory`, `Motion`, `PlayableGraph`,
+  `PlayableHandle`, `PlayableOutputHandle`, `AnimationPlayableGraphExtensions`, `AnimationPlayableOutput`,
+  `AnimationPlayableOutputExtensions`, `AnimationClipPlayable`, `AnimationMixerPlayable`, and the game's new hiding
+  place classes `PlayerHideoutBase`, `IPlayerHideout`, `PlayerHideoutBase.occupants` and
+  `PlayerHideoutBase.ArePlayersInside`.
+- `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
+  against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
+
+### Changed
+
+- **Every icall entry names its Unity 6 engine function** (`X_Injected` where Unity renamed it) with that function's
+  parameters, and `pm::api::Icall` passes each argument as its parameter says: an object as its native pointer, a
+  string or value array as a span, a value List as a list wrapper. A null or destroyed object is not passed: the
+  function is not called and the wrapper returns its type's default. Mods that call the map's icall wrappers need no
+  change unless named below.
+- A mod built before contract 2.8 gets no icall entry from `PmHostApi::game_entry`: it would call Unity 6's functions
+  the 2022.3 way. Such a mod starts only if it requires no icall.
+- `phasmo::Cloth::get_vertices` and `get_normals` fill a `BlittableArrayWrapper`; read it with
+  `pm::api::take_array<phasmo::Vector3>`.
+- `phasmo::Camera::WorldToViewportPoint` is the engine function: `WorldToViewportPoint(camera, &world, 2, &out)`, 2
+  being the camera's own eye. The game build strips the managed method.
+- **Hiding places.** The game made closets and other hiding spots one kind, `PlayerHideoutBase`. `Player.closet`,
+  `GhostHuntState.searchCloset` and `GhostHuntState.SetCloset` hold any hiding place (`Ref<IPlayerHideout>`): ask
+  `pm::api::as<pm::map::ClosetZone>` for a closet. `ClosetZone.occupants` and `ClosetZone.ArePlayersInside` became
+  `PlayerHideoutBase.occupants` and `PlayerHideoutBase.ArePlayersInside`; `phasmo::ClosetZone::occupants` and
+  `ArePlayersInside` still compile and read them.
+- `Rigidbody.get_velocity` and `set_velocity` keep their keys and wrappers and call Unity 6's `get_linearVelocity` and
+  `set_linearVelocity`.
+
 ## [2.7] - Unreleased
 
 ### Added

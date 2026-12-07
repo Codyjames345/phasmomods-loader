@@ -141,13 +141,14 @@ inline constexpr pm::sdk::EntryDesc Player_wished{.key = "Player.wished", .kind 
 inline constexpr pm::sdk::EntryDesc Player_stamina{.key = "Player.stamina", .kind = pm::sdk::Kind::Field,
                                                    .owner = "Player", .type = "NetworkedStamina"};
 
-/// The closet the investigator hides in, a ClosetZone, or null: Player's one field of that type. The
-/// closet's trigger sets it as a living player's body enters and clears it as the body leaves (ClosetZone's
-/// OnTriggerEnter and OnTriggerExit, on each client its physics runs on), and the hunt's closet search,
-/// which runs on the master, reads it of the player it targets. Decompiled.
+/// The hiding place the investigator is in, a ClosetZone or a HidingSpot (an IPlayerHideout), or null: Player's one
+/// field of that type. The place's trigger sets it as a living player's body enters and clears it as the body leaves
+/// (PlayerHideoutBase's OnTriggerEnter and OnTriggerExit, on each client its physics runs on), and the hunt, which runs
+/// on the master, reads it of the player it targets. Decompiled on 26953584; on 25811160 it held a ClosetZone only, and
+/// a HidingSpot had a field of its own.
 inline constexpr pm::sdk::EntryDesc Player_closet{.key = "Player.closet", .kind = pm::sdk::Kind::Field,
                                                   .confidence = pm::sdk::Confidence::Decompiled, .owner = "Player",
-                                                  .type = "@ClosetZone"};
+                                                  .type = "@IPlayerHideout"};
 
 /// The room the investigator is in, a LevelRoom: Player's one field of that type, on every client. It is
 /// the last room whose trigger the player's camera collider entered (LevelRoom.OnTriggerEnter sets it;
@@ -1491,8 +1492,10 @@ struct Player {
   static constexpr pm::api::Field<pm::map::Player_isDead, bool> isDead{};
   /// Whether a kill of it has started and not finished: dying.get(player). Unresolved: false.
   static constexpr pm::api::Field<pm::map::Player_dying, bool> dying{};
-  /// The closet it hides in, or null: closet.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Player_closet, pm::api::Ref<pm::map::ClosetZone>> closet{};
+  /// The hiding place it is in, a ClosetZone or a HidingSpot, or null: closet.get(player); pm::api::as says which.
+  /// Unresolved: null.
+  /// @since SDK 2.8 any hiding place, as the game's field holds since build 26953584; before, a closet only.
+  static constexpr pm::api::Field<pm::map::Player_closet, pm::api::Ref<pm::map::IPlayerHideout>> closet{};
   /// Its body object, a GameObject: body.get(player). Unresolved: null.
   static constexpr pm::api::Field<pm::map::Player_body, pm::api::Ref<pm::map::GameObject>> body{};
   /// Whether a Monkey Paw wish marked it to be heard everywhere in hunts: wished.get(player).
