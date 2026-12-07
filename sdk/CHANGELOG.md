@@ -21,7 +21,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `PlayableHandle`, `PlayableOutputHandle`, `AnimationPlayableGraphExtensions`, `AnimationPlayableOutput`,
   `AnimationPlayableOutputExtensions`, `AnimationClipPlayable`, `AnimationMixerPlayable`, and the game's new hiding
   place classes `PlayerHideoutBase`, `IPlayerHideout`, `PlayerHideoutBase.occupants` and
-  `PlayerHideoutBase.ArePlayersInside`.
+  `PlayerHideoutBase.ArePlayersInside`, and `GhostHuntState.DoorPick`.
+- An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
 - `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
   against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
 
@@ -43,6 +44,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `pm::api::as<pm::map::ClosetZone>` for a closet. `ClosetZone.occupants` and `ClosetZone.ArePlayersInside` became
   `PlayerHideoutBase.occupants` and `PlayerHideoutBase.ArePlayersInside`; `phasmo::ClosetZone::occupants` and
   `ArePlayersInside` still compile and read them.
+- On build 26953584 the hunt's chase is part of its step: `GhostHuntState.Chase` is the step's update, so hooking it
+  hooks the whole step.
 - `Rigidbody.get_velocity` and `set_velocity` keep their keys and wrappers and call Unity 6's `get_linearVelocity` and
   `set_linearVelocity`.
 
