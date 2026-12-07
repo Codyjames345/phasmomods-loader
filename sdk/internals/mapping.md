@@ -188,14 +188,23 @@ check the entry declares.
    the result, which must still start an instruction of that method, read in full. A pattern is the
    last resort, and its note says why nothing better works.
 
-Two kinds are found by name outside the metadata, with no owner, shape or facts:
+Two kinds have code only the running game makes:
 
 - **An icall** (`Kind::Icall`), a Unity engine function, by its icall name
-  (`"UnityEngine.Animator::SetBoolID"`), through the runtime's `il2cpp_resolve_icall` on the main
+  (`"UnityEngine.Animator::SetBoolID_Injected"`), through the runtime's `il2cpp_resolve_icall` on the main
   thread when the host activates, before any mod starts. The startup worker never asks: the runtime's
-  icall table is not locked, and the engine may still be registering icalls then.
-  Only the running game registers icalls, so the offline check cannot resolve one: it lists it as
-  checked at startup only and never counts it as a failure.
+  icall table is not locked, and the engine may still be registering icalls then. Its `owner` is the class that
+  declares the managed extern and its `params` (and `type`, when given) are that extern's, so they say how each
+  argument passes (`sdk/api/game_api.h`, `Icall`): Unity 6 passes an object as its native pointer
+  (`"IntPtr"`), a string or value array as `"ref ManagedSpanWrapper"`, and hands an array back through
+  `"out BlittableArrayWrapper"`. The resolver proves the shape from the extern's declaration in the dump.
+  A build strips the externs its own code never calls, and the classes its code never names (AssetBundle has
+  no owner for that reason); such an icall is `undeclared`, still looked up by its name. Only the running
+  game registers icalls, so the offline check cannot resolve one: it lists it as checked at startup only and
+  never counts it as a failure. Given the extern list of the game build's own Unity version
+  (`tools/engine_externs.ps1`, from the editor's Windows IL2CPP player assemblies; `gamecheck.ps1 -Unity`),
+  it proves each undeclared icall's shape there instead, and a shape the engine does not declare fails the
+  check. Without the list it counts them as unproven.
 - **A method of a generic instance** (`Kind::Inflated`): a method of a generic class made for type
   arguments (`InputControl<Vector2>.ReadValue`), or, flagged `kGenericMethod`, a generic method made for
   them (`Sensor.GetDetectedComponents<PhotonObjectInteract>`). Use it for any member declared on a generic
@@ -324,7 +333,9 @@ game, from the point of view of a mod author. State the build for facts read fro
 ## Commands
 
 Set `PM_GAME_DIR` (the Phasmophobia folder) and `PM_CPP2IL` (a Cpp2IL executable), or pass `-GameDir`
-and `-Cpp2Il`. The game and Cpp2IL paths never come from the repository.
+and `-Cpp2Il`. Set `PM_UNITY` (or pass `-Unity`) to the `Unity.exe` of the game build's own Unity version, installed
+with Windows build support, to prove the icalls the build strips. The game, Cpp2IL and Unity paths never come from the
+repository.
 
 ```powershell
 .\tools\gamecheck.ps1                    # dump the game, resolve every entry, write re\dump, re\names.tsv
@@ -336,10 +347,12 @@ and `-Cpp2Il`. The game and Cpp2IL paths never come from the repository.
 --output-as diffable-cs` only when their hashes changed, copies `UnityPlayer.dll` when its size or
 time changed, and runs `build\gamecheck.exe --dump <dir> --image <GameAssembly.dll> --unity-player
 <UnityPlayer.dll> --addresses re\map-addresses.tsv --scene-entries re\dump\scene-entries.tsv
-[--mods <dir>]`. It prints one line per entry (`OK`, `MISSING`, `AMBIGUOUS` or `BLOCKED`, the key, the
+--game-data <copied data folder> [--mods <dir>] [--engine-externs re\dump\engine-externs.txt]`. It prints one line per
+entry (`OK`, `MISSING`, `AMBIGUOUS` or `BLOCKED`, the key, the
 value, then twins, aliases and `renamed from`; `STARTUP`, the key and the name for an icall or a generic instance's method,
 checked at startup only; `SCENE`, the key and its path or name for a scene fact, checked in the scene
-files), then a summary. After the summary it proves each resolved Type entry's `base`: the class must derive from the
+files), then a summary. Then `EXTERNS` counts the icalls whose externs the build strips: unproven without
+`--engine-externs`, or proven against it, with an `EXTERN <key>` line for each shape the engine does not declare. After the summary it proves each resolved Type entry's `base`: the class must derive from the
 class the base resolved to, each parent on the way read exactly. It prints `BASE <key> does not derive from <base
 key>: <why>` for one that does not or cannot be proved, and `BASES <n> checked, <m> wrong`; either fails the check. The
 dump names a parent only by the short name and the number of type arguments its base list begins with, and short names

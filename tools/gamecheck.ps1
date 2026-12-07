@@ -14,8 +14,12 @@
 # (core/engine_version.h).
 # With -Expect it also checks every re\dump\expect\*.txt (lines of "<key> <hex>"): the values the SDK
 # migration replaced, which must still resolve to the same numbers (gitignored, never committed).
-# usage: tools\gamecheck.ps1 [-GameDir <dir>] [-Cpp2Il <exe>] [-Mods <dir>] [-Expect] [-IfConfigured]
-param([string]$GameDir = $env:PM_GAME_DIR, [string]$Cpp2Il = $env:PM_CPP2IL, [string]$Mods, [switch]$Expect, [switch]$IfConfigured)
+# With -Unity (or PM_UNITY), the Unity editor of the game build's own version with Windows build support, it also proves
+# the icalls whose externs the game build strips against that Unity's own (tools/engine_externs.ps1, written to
+# re\dump\engine-externs.txt); without it gamecheck names them unproven.
+# usage: tools\gamecheck.ps1 [-GameDir <dir>] [-Cpp2Il <exe>] [-Unity <Unity.exe>] [-Mods <dir>] [-Expect] [-IfConfigured]
+param([string]$GameDir = $env:PM_GAME_DIR, [string]$Cpp2Il = $env:PM_CPP2IL, [string]$Unity = $env:PM_UNITY, [string]$Mods,
+  [switch]$Expect, [switch]$IfConfigured)
 $ErrorActionPreference = 'Stop'
 
 if (-not $GameDir -or -not $Cpp2Il) {
@@ -77,6 +81,16 @@ $diffable = Join-Path $cs 'DiffableCs'
 $checkArgs = @('--dump', $diffable, '--image', (Join-Path $game 'GameAssembly.dll'), '--unity-player', $unityPlayer,
   '--addresses', $addresses, '--scene-entries', $sceneEntries, '--game-data', (Join-Path $game 'Phasmophobia_Data'))
 if ($Mods) { $checkArgs += @('--mods', (Resolve-Path -LiteralPath $Mods).Path) }
+if ($Unity) {
+  # In a shell of its own: reading the assemblies loads them into the shell for good.
+  $externs = Join-Path $dump 'engine-externs.txt'
+  Remove-Item -LiteralPath $externs -Force -ErrorAction SilentlyContinue
+  & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'engine_externs.ps1') -Unity $Unity -Out $externs
+  if ($LASTEXITCODE -ne 0) { throw 'tools\engine_externs.ps1 failed.' }
+  $checkArgs += @('--engine-externs', $externs)
+} else {
+  Write-Host 'Engine externs: not configured (set PM_UNITY), so the externs the game build strips stay unproven.'
+}
 if ($Expect) {
   $expectFiles = @(Get-ChildItem -LiteralPath (Join-Path $dump 'expect') -Filter '*.txt' -File -ErrorAction SilentlyContinue | Sort-Object Name)
   if ($expectFiles.Count -eq 0) {

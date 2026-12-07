@@ -25,6 +25,15 @@
 // a failure; a key the map lacks, a kind that has no number, or a line that is not "<key> <hex>" is
 // unreadable input. The files are the migration's record of the values an entry replaced, kept
 // outside the repository (re/dump/expect).
+// An icall whose extern the build stripped (Result::undeclared: its own code never calls it) has a shape the dump cannot
+// prove. After the summary, "EXTERNS <n> stripped by this build, not proven: give --engine-externs" counts them, which
+// fails nothing. With --engine-externs <file> (tools/engine_externs.ps1 writes it from the managed assemblies of a Unity
+// install), each must be declared there exactly as its entry says: its name, static or not, its parameters, and its
+// return type when the entry names one. "EXTERN <key>: Unity <version>'s assemblies declare no <shape>" names each that
+// is not, and "EXTERNS <n> stripped by this build, <p> proven from Unity <version>'s assemblies, <w> wrong" counts them;
+// a wrong one counts as a failure. The file must come from the build's own Unity version, so it needs --game-data:
+// another version's prints "EXTERNS refused: ..." and counts as a failure. A file with no "# unity <version>" line
+// first, or with a line that is not an extern, is unreadable input.
 // After the summary it prints the ranges of the game's GhostType and EvidenceType enums, from which
 // custom content is numbered at runtime ("CONTENT GhostType 0..30, EvidenceType 0..7"), and a line for
 // each value whose name cannot be a vanilla id, or "CONTENT not read: <why>" when the enums cannot be
@@ -82,6 +91,7 @@
 #include "image.h"
 #include "mod_api.h"
 #include "resolver.h"
+#include "types.h"
 
 namespace {
 
@@ -90,12 +100,13 @@ using namespace pm::sdk;
 constexpr const char* kUsage =
     "usage: gamecheck --dump <DiffableCs root> --image <GameAssembly.dll> [--unity-player <UnityPlayer.dll>]\n"
     "                 [--addresses <tsv>] [--mods <dir>] [--scene-entries <tsv>] [--expect <file>]...\n"
-    "                 [--game-data <dir>] [--no-method-tables]\n"
+    "                 [--game-data <dir>] [--engine-externs <file>] [--no-method-tables]\n"
     "       gamecheck --map-digest <file>\n"
     "       gamecheck --write-record <folder> --image <GameAssembly.dll> --unity-player <UnityPlayer.dll> --game-data <dir>\n";
 
 struct Args {
-  std::filesystem::path dump, image, unityPlayer, addresses, mods, sceneEntries, mapDigest, recordFolder, gameData;
+  std::filesystem::path dump, image, unityPlayer, addresses, mods, sceneEntries, mapDigest, recordFolder, gameData,
+      engineExterns;
   std::vector<std::filesystem::path> expect;
   bool noMethodTables = false;  // an image without code-gen modules: the dump's addresses stand (the tool's tests)
 };
@@ -121,13 +132,15 @@ bool parse(int argc, wchar_t** argv, Args& out) {
                                     : flag == L"--map-digest"    ? &out.mapDigest
                                     : flag == L"--write-record"  ? &out.recordFolder
                                     : flag == L"--game-data"     ? &out.gameData
+                                    : flag == L"--engine-externs" ? &out.engineExterns
                                                                  : nullptr;
     if (!target || !target->empty()) return false;
     *target = argv[++i];
   }
   if (!out.mapDigest.empty()) return true;
   if (!out.recordFolder.empty()) return !out.image.empty() && !out.unityPlayer.empty() && !out.gameData.empty();
-  return !out.dump.empty() && !out.image.empty();
+  // Externs prove a shape only for the build's own Unity version, which only the data folder gives.
+  return !out.dump.empty() && !out.image.empty() && (out.engineExterns.empty() || !out.gameData.empty());
 }
 
 const char* kind_word(Kind k) {
@@ -396,6 +409,108 @@ int check_expectations(const std::vector<std::filesystem::path>& files, const Re
   return unreadable ? -1 : different;
 }
 
+// One managed extern of the engine, as tools/engine_externs.ps1 writes it: types as .NET reflection names them.
+struct Extern {
+  std::string name;  // "UnityEngine.Camera::CopyFrom_Injected"
+  bool isStatic = false;
+  std::string returns;
+  std::vector<std::string> params;
+};
+struct EngineExterns {
+  std::string unity;  // the Unity version whose assemblies declare them
+  std::vector<Extern> externs;
+};
+
+// Reads the file: "# unity <version>" first, then one line per extern,
+// "<Namespace.Class>::<name> <static|instance> <return type> (<type>, <type>)". False, with the reason printed, when
+// the file cannot be read or a line is not that.
+bool read_engine_externs(const std::filesystem::path& file, EngineExterns& out) {
+  std::ifstream in(file);
+  if (!in) {
+    std::fprintf(stderr, "gamecheck: cannot read %s\n", utf8(file).c_str());
+    return false;
+  }
+  std::string line;
+  for (int number = 1; std::getline(in, line); ++number) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    if (out.unity.empty()) {
+      constexpr std::string_view kVersion = "# unity ";
+      if (line.starts_with(kVersion) && line.size() > kVersion.size()) {
+        out.unity = line.substr(kVersion.size());
+        continue;
+      }
+      std::fprintf(stderr, "gamecheck: %s:%d: expected \"# unity <version>\" first\n", utf8(file).c_str(), number);
+      return false;
+    }
+    Extern e;
+    const size_t nameEnd = line.find(' ');
+    const size_t kindEnd = nameEnd == std::string::npos ? nameEnd : line.find(' ', nameEnd + 1);
+    const size_t open = kindEnd == std::string::npos ? kindEnd : line.find(" (", kindEnd + 1);
+    const std::string kind = kindEnd == std::string::npos ? "" : line.substr(nameEnd + 1, kindEnd - nameEnd - 1);
+    if (open == std::string::npos || open == kindEnd || line.back() != ')' || (kind != "static" && kind != "instance") ||
+        line.find("::") > nameEnd) {
+      std::fprintf(stderr, "gamecheck: %s:%d: expected \"<class>::<name> <static|instance> <return type> (<types>)\"\n",
+                   utf8(file).c_str(), number);
+      return false;
+    }
+    e.name = line.substr(0, nameEnd);
+    e.isStatic = kind == "static";
+    e.returns = line.substr(kindEnd + 1, open - kindEnd - 1);
+    // Parameters are separated by ", "; a generic's arguments inside one are separated by "," alone.
+    const std::string params = line.substr(open + 2, line.size() - open - 3);
+    for (size_t at = 0; !params.empty();) {
+      const size_t comma = params.find(", ", at);
+      e.params.push_back(params.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+      if (comma == std::string::npos) break;
+      at = comma + 2;
+    }
+    out.externs.push_back(std::move(e));
+  }
+  if (out.unity.empty()) {
+    std::fprintf(stderr, "gamecheck: %s: expected \"# unity <version>\" first\n", utf8(file).c_str());
+    return false;
+  }
+  return true;
+}
+
+// Whether the engine declares the icall exactly as its entry says.
+bool declares(const EngineExterns& engine, const EntryDesc& d) {
+  for (const Extern& e : engine.externs) {
+    if (e.name != d.name || e.isStatic != ((d.flags & kStatic) != 0) || e.params.size() != d.params.size()) continue;
+    if (d.type && canonical_type(d.type) != canonical_type(e.returns)) continue;
+    bool same = true;
+    for (size_t p = 0; p < e.params.size() && same; ++p) same = canonical_type(d.params[p]) == canonical_type(e.params[p]);
+    if (same) return true;
+  }
+  return false;
+}
+
+struct ExternCheck {
+  size_t stripped = 0, proven = 0;
+  std::vector<std::string> wrong;  // the EXTERN lines
+};
+
+// Checks each icall whose extern the build stripped against the engine's externs, when there are any.
+ExternCheck check_externs(const Resolution& resolution, const EngineExterns* engine) {
+  ExternCheck out;
+  for (const Result& r : resolution.results) {
+    if (r.desc->kind != Kind::Icall || !checked_at_startup(r) || !r.undeclared) continue;
+    ++out.stripped;
+    if (!engine) continue;
+    if (declares(*engine, *r.desc)) {
+      ++out.proven;
+      continue;
+    }
+    std::string params;
+    for (const char* p : r.desc->params) params += (params.empty() ? "" : ", ") + std::string(p);
+    out.wrong.push_back(std::format("EXTERN {}: Unity {}'s assemblies declare no {} {}{}({})", r.desc->key, engine->unity,
+                                    r.desc->flags & kStatic ? "static" : "instance",
+                                    r.desc->type ? std::string(r.desc->type) + " " : std::string(), r.desc->name, params));
+  }
+  return out;
+}
+
 // Writes `text` to `path`. False, with the reason printed and nothing left behind, when it cannot.
 bool write_text(const std::filesystem::path& path, const std::string& text) {
   std::FILE* out = nullptr;
@@ -576,6 +691,9 @@ int run(int argc, wchar_t** argv) {
     return 2;
   }
 
+  EngineExterns engine;
+  if (!args.engineExterns.empty() && !read_engine_externs(args.engineExterns, engine)) return 2;
+
   // An assembly only optional entries name may be absent from this build: read it only when the dump has it.
   std::error_code dumpError;
   const std::vector<std::string> assemblies = present_assemblies(pm::map::kAllEntries, [&](const std::string& a) {
@@ -658,6 +776,21 @@ int run(int argc, wchar_t** argv) {
               resolution.results.size(), counts[static_cast<int>(Status::Resolved)],
               counts[static_cast<int>(Status::Missing)], counts[static_cast<int>(Status::Ambiguous)],
               counts[static_cast<int>(Status::Blocked)], startupOnly, inScene);
+  // The icalls whose shapes the dump could not prove, against the engine's own externs for this build's Unity version.
+  if (args.engineExterns.empty()) {
+    std::printf("EXTERNS %zu stripped by this build, not proven: give --engine-externs\n",
+                check_externs(resolution, nullptr).stripped);
+  } else if (const std::string built = pm::engine::read(args.gameData).engine; built != engine.unity) {
+    std::printf("EXTERNS refused: the engine's externs are Unity %s's, and this build is Unity %s's\n", engine.unity.c_str(),
+                built.empty() ? "an unread version" : built.c_str());
+    failed = true;
+  } else {
+    const ExternCheck externs = check_externs(resolution, &engine);
+    for (const std::string& line : externs.wrong) std::printf("%s\n", line.c_str());
+    std::printf("EXTERNS %zu stripped by this build, %zu proven from Unity %s's assemblies, %zu wrong\n", externs.stripped,
+                externs.proven, engine.unity.c_str(), externs.wrong.size());
+    failed = failed || !externs.wrong.empty();
+  }
   // Custom content numbers from one past the game's own ghost types and evidence, and names the game's
   // ghosts by their values' names (sdk/runtime/content_ids.h): report what this build holds.
   pm::content::GameEnums enums;

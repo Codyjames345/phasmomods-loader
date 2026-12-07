@@ -14,7 +14,8 @@ none of them; the steps below make them.
 .\tools\gamecheck.ps1 -GameDir "<the game's folder>" -Cpp2Il "<Cpp2IL.exe>"
 ```
 
-(or set `PM_GAME_DIR` and `PM_CPP2IL` once and run it with no arguments). It copies the files Cpp2IL needs out of the
+(or set `PM_GAME_DIR` and `PM_CPP2IL` once and run it with no arguments; with `PM_UNITY`, the `Unity.exe` of the game
+build's Unity version, it also proves the icalls the build strips, as `sdk/internals/mapping.md` explains). It copies the files Cpp2IL needs out of the
 game's folder, dumps them, and writes:
 
 - `re/dump/`: the Cpp2IL DiffableCs dump, one C# file per class with each field's offset as a comment;
