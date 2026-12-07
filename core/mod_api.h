@@ -380,7 +380,9 @@ struct PmHostApi {
   /// The game entry `key` names (its map key, e.g. "GhostAI.ChangeState"), or null when the map has
   /// no such entry, it did not resolve in this game build, or it is a GameAssembly export or a native
   /// site in UnityPlayer.dll (only the host may use one, so a mod that requires one is never started).
-  /// @since Contract 2.0
+  /// A mod built before contract 2.8 gets no PM_ENTRY_ICALL entry: Unity 6's engine functions take
+  /// other arguments under the same names (sdk/api/game_api.h, Icall).
+  /// @since Contract 2.0; 2.8 withholds icalls from older mods.
   const PmGameEntry* (*game_entry)(const char* key);
   /// A MinHook detour on the method entry `key` names, not yet enabled (enable_hooks enables it).
   /// Without `allTwins` it is hook_body on body 0, the canonical body. With `allTwins` the one

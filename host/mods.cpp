@@ -69,6 +69,31 @@ Mod* find_mod(std::string_view id) {
   return nullptr;
 }
 
+// Contract 2.8 is Unity 6's: the engine functions (icalls) take other arguments under the same names (the native
+// pointer for an object, a span for a string), and a mod built before it calls them the 2022.3 way, passing managed
+// objects where the engine reads native ones. Such a mod is given the host's functions without any icall entry, so
+// one it requires leaves it off, as any entry this build lacks, and an optional one stays unresolved.
+constexpr uint32_t kUnity6Minor = 8;
+const PmHostApi* g_withIcalls = nullptr;  // the host's functions that the older mods' copy below forwards to
+const PmGameEntry* game_entry_without_icalls(const char* key) {
+  const PmGameEntry* e = g_withIcalls && g_withIcalls->game_entry ? g_withIcalls->game_entry(key) : nullptr;
+  return e && e->kind == PM_ENTRY_ICALL ? nullptr : e;
+}
+
+/** The host's functions as `m` gets them: `api` itself, or for a mod built before contract 2.8 a copy without icalls.
+ *  The copy is the host's for the process lifetime, as `api` is. */
+const PmHostApi* api_for(const PmHostApi* api, const Mod& m) {
+  const uint32_t minor = m.info ? m.info->apiVersion & 0xFFFFu : kUnity6Minor;  // pm:not-game-data: the minor version
+  if (!api || minor >= kUnity6Minor) return api;
+  static PmHostApi older{};
+  g_withIcalls = api;
+  older = *api;
+  older.game_entry = &game_entry_without_icalls;
+  PM_LOG("mods: %s was built for contract 2.%u, before Unity 6's engine calls: it gets no icall entry",
+         m.manifest.id.c_str(), minor);
+  return &older;
+}
+
 /** The game entries `m` requires that the host did not resolve. */
 std::vector<std::string> unresolved_entries(const PmHostApi* api, const Mod& m) {
   std::vector<std::string> lacking;
@@ -400,7 +425,8 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
       PM_LOG("mods: %s started (a content pack)", id.c_str());
       return true;
     }
-    if (const std::vector<std::string> lacking = unresolved_entries(api, m); !lacking.empty()) {
+    const PmHostApi* const modApi = api_for(api, m);
+    if (const std::vector<std::string> lacking = unresolved_entries(modApi, m); !lacking.empty()) {
       row = lacking_row(lacking);
       log = "it needs game entries this game build lacks (" + joined(lacking) + ")";
       return false;
@@ -415,7 +441,7 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
     g_startError.clear();
     g_starting = true;
     g_startingId = id;
-    m.started = m.start(api);
+    m.started = m.start(modApi);
     g_starting = false;
     g_startingId.clear();
     // Any failure of the host's during the start keeps the mod off, whatever its start answered: it never runs half there.
