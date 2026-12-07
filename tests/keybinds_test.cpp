@@ -91,9 +91,18 @@ void a_saved_rebinding_reads_back() {
 
 // ---- Over the fake game ----
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x78;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x80]{};
+  Obj() { be_native(); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
+  void be_native() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
 };
 template <class T>
 T& at(void* o, int32_t offset) {
@@ -204,6 +213,7 @@ void fake_set_text(void* text, void* s, void*) { g_texts[text] = pm::api::to_utf
 
 void give_entries() {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   for (Obj* o : g_made) delete o;
   g_made.clear();
   g_overrides.clear();
@@ -445,6 +455,7 @@ void* fake_parent(void* t, void*) { return at<void*>(t, kPartParent); }
 void* fake_instantiate(void* original, void* parent, bool, void*) {
   Obj* c = make_obj(static_cast<Obj*>(original)->klass);
   std::memcpy(c->bytes, static_cast<Obj*>(original)->bytes, sizeof c->bytes);
+  c->be_native();
   at<void*>(c, kPartParent) = parent;
   // The copy's own label, in a holder of its own beside the row's buttons, with the game's localiser on it.
   Obj* holder = make_obj(&g_textClass);

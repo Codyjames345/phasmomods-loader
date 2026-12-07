@@ -103,6 +103,7 @@ void log_exception(const char* where, const void* exception);
 Object* object_new(Class* klass);
 // A strong GC handle (0 for null): the runtime keeps the object while a native pointer to it is kept
 // (its GC does not move objects, so the pointer stays valid). Release it when the pointer is dropped.
+// The number is a token for the runtime's pointer-sized handle (gc_handle_table.h).
 uint32_t gc_hold(void* object);
 void gc_release(uint32_t handle);
 // A managed object kept across frames by native code, with its strong GC handle. The GC does not scan
@@ -169,6 +170,10 @@ bool is_instance(const void* obj, Class* klass);
 /** True when obj is a System.String, a managed array (any rank), or a System.Collections.Generic.List<T>. */
 bool is_string(const void* obj);
 bool is_array(const void* obj);
+// A one-dimensional array whose elements are a value type (Vector3[], uint[]), not references.
+bool is_value_array(const void* obj);
+// The managed object behind an engine function's IntPtr result for a UnityEngine.Object (Unity 6): null for 0.
+void* engine_object(intptr_t handle);
 bool is_list(const void* obj);
 /** True when obj is a System.Collections.Generic List<T>, HashSet<T>, Dictionary<K,V>, Queue<T> or Stack<T>. */
 bool is_counted_collection(const void* obj);

@@ -190,6 +190,46 @@ void* array_data(void* arr) {
                                                                               : nullptr;
 }
 
+// A fake string's characters or a fake array's elements (the fake's arrays are all taken as values).
+bool managed_span(const void* obj, const void** begin, int32_t* length) {
+  if (begin) *begin = nullptr;
+  if (length) *length = 0;
+  if (!obj) return true;
+  const void* klass = *static_cast<void* const*>(obj);
+  if (klass != &g_stringClass && klass != &g_arrayClass)
+    return of_kind(obj, g_stringClass, g_refusedString, "managed_span", "a string or an array");
+  if (begin) *begin = static_cast<const char*>(obj) + kArrayData;
+  if (length) *length = static_cast<int32_t>(stored_length(obj));
+  return true;
+}
+
+// A fake list's storage, as the host fills a BlittableListWrapper (the fake's lists are all taken as values).
+bool managed_list(const void* list, const void** data, int32_t* capacity, int32_t* count) {
+  if (data) *data = nullptr;
+  if (capacity) *capacity = 0;
+  if (count) *count = 0;
+  if (!list) return true;
+  if (!of_kind(list, g_listClass, g_refusedList, "managed_list", "a List")) return false;
+  const auto* l = static_cast<const FakeList*>(list);
+  const size_t length = l->items ? stored_length(l->items) : 0;
+  if (data) *data = length ? static_cast<const char*>(l->items) + kArrayData : nullptr;
+  if (capacity) *capacity = static_cast<int32_t>(length);
+  if (count) *count = l->count;
+  return true;
+}
+
+// As the host's: 0 is null, an odd handle one engine_handle() tagged, any other the address of a slot.
+std::map<intptr_t, void*> g_taggedHandles;
+std::deque<void*> g_handleSlots;  // engine_handle's slots, which stay put as more are added
+void* unity_object(intptr_t handle) {
+  if (!handle) return nullptr;
+  if (handle & 1) {
+    const auto it = g_taggedHandles.find(handle);
+    return it == g_taggedHandles.end() ? nullptr : it->second;
+  }
+  return *reinterpret_cast<void* const*>(handle);
+}
+
 size_t string_utf8(const void* str, char* out, size_t size) {
   if (!of_kind(str, g_stringClass, g_refusedString, "string_utf8", "a string")) {
     if (out && size) out[0] = '\0';
@@ -576,8 +616,8 @@ uint32_t fields_of_type(const char* typeKey, const void* obj, const char* fieldT
 // The host contract's mod_entry: the fake game installs no mods, so the list is empty.
 bool mod_entry(int32_t, PmModEntry*) { return false; }
 
-// Positional: a member added to PmHostApi after log_level fails this until it is given here too.
-static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
+// Positional: a member added to PmHostApi after unity_object fails this until it is given here too.
+static_assert(offsetof(PmHostApi, unity_object) + sizeof(PmHostApi::unity_object) == sizeof(PmHostApi),
               "kHost lists every PmHostApi member");
 // Not const: data_directory() points its dataDirectory at a test's folder.
 PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &enable_hooks, &send,
@@ -595,7 +635,7 @@ PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &e
                       &content_player_move, &content_interaction_lost, &content_roll_taken, &steer_agent,
                       &abandon_ghost_spawn, &dictionary_int_entries, &mod_started, &show_message,
                       &content_flags_of, &mod_name, &unity_action_new, &mod_entry, &content_packs,
-                      &content_pack_failed, &log_level};
+                      &content_pack_failed, &log_level, &managed_span, &managed_list, &unity_object};
 
 }  // namespace
 
@@ -621,6 +661,8 @@ void reset() {
   g_typeObjects.clear();
   g_destroyed.clear();
   g_holds.clear();
+  g_taggedHandles.clear();
+  g_handleSlots.clear();
   g_refusedString = g_refusedArray = g_refusedList = g_refusedCollection = false;
   g_children.clear();
   g_layerNames.clear();
@@ -717,6 +759,16 @@ void* list(const std::vector<void*>& items) {
   return l;
 }
 
+intptr_t engine_handle(void* object, bool tagged) {
+  if (!object) return 0;
+  if (tagged) {
+    const intptr_t handle = static_cast<intptr_t>((g_taggedHandles.size() + 1) * 2 + 1);
+    g_taggedHandles[handle] = object;
+    return handle;
+  }
+  return reinterpret_cast<intptr_t>(&g_handleSlots.emplace_back(object));
+}
+
 void* value_list(const std::vector<int32_t>& values) {
   void* const backing = new_array(&g_arrayClass, sizeof(int32_t), values.size());
   if (!values.empty()) std::memcpy(array_data(backing), values.data(), sizeof(int32_t) * values.size());
@@ -725,6 +777,16 @@ void* value_list(const std::vector<int32_t>& values) {
   l->count = static_cast<int32_t>(values.size());
   l->elementSize = sizeof(int32_t);
   return l;
+}
+
+void be_value_list(void* object) {
+  if (!object) return;
+  static_assert(sizeof(FakeList) <= kObjectBytes, "an object_new object holds a FakeList");
+  auto* l = static_cast<FakeList*>(object);
+  l->klass = &g_listClass;
+  l->items = new_array(&g_arrayClass, sizeof(int32_t), 0);
+  l->count = 0;
+  l->elementSize = sizeof(int32_t);
 }
 
 std::vector<int32_t> list_values(const void* list) {

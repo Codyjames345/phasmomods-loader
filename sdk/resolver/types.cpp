@@ -37,7 +37,8 @@ std::string canonical_name(std::string_view name) {
 
 std::string canonical_type(std::string_view raw) {
   bool byRef = false;
-  for (const std::string_view prefix : {std::string_view("out "), std::string_view("ref ")})
+  // A by-reference parameter, however C# writes it: an `in` one passes by reference as `ref` does.
+  for (const std::string_view prefix : {std::string_view("out "), std::string_view("ref "), std::string_view("in ")})
     if (raw.substr(0, prefix.size()) == prefix) {
       byRef = true;
       raw.remove_prefix(prefix.size());

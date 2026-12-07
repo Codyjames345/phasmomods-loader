@@ -35,9 +35,18 @@ namespace map = pm::map;
 namespace fake = pm::fake;
 namespace settings = pm::api::settings;
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x78;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x80]{};
+  Obj() { be_native(); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
+  void be_native() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
 };
 template <class T>
 T& at(void* o, int32_t offset) {
@@ -147,6 +156,7 @@ bool fake_is_child_of(void* t, void* parent, void*) {
 void* copy_tree(void* original, void* parent) {
   Obj* c = make(static_cast<Obj*>(original)->klass);
   std::memcpy(c->bytes, static_cast<Obj*>(original)->bytes, sizeof c->bytes);
+  c->be_native();
   Node n = g_nodes[original];
   n.kids.clear();
   n.parent = nullptr;
@@ -233,6 +243,7 @@ using WClosed = std::remove_cvref_t<decltype(phasmo::GameMyAudioManager::OnDisab
 
 void give() {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   for (Obj* o : g_made) delete o;
   g_made.clear();
   g_nodes.clear();

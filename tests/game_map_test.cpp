@@ -256,34 +256,38 @@ void entry_without_code_has_no_address() {
 }
 
 // The worker never asks the runtime for an icall: its table is unlocked and the engine's registration
-// is not known to be done. At activation, on the main thread, each icall is resolved and published;
-// one the runtime does not answer then is logged as missing, once.
+// is not known to be done. At activation, on the main thread, each icall whose declaration the worker
+// proved (or that has no owner to declare it, as AssetBundle's) is resolved and published; one the
+// runtime does not answer then is logged as missing, once. This fake runtime has no classes, so only
+// the owner-less icalls wait: an owned one is missing with its owner (sdk_resolver_test proves them).
 void icall_resolves_at_activation() {
-  // Every icall entry of the map, in its order.
+  // Every icall entry of the map with no owner, in its order.
   std::vector<std::string> icalls;
   for (const EntryDesc* d : pm::map::kAllEntries)
-    if (d->kind == Kind::Icall) icalls.emplace_back(d->name);
+    if (d->kind == Kind::Icall && !d->owner) icalls.emplace_back(d->name);
+  CHECK(!icalls.empty());
   const std::string count = std::to_string(icalls.size());
+  const char* const key = pm::map::AssetBundle_LoadFromFile.key;
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
   CHECK(icallsAsked.empty());
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == nullptr);
-  CHECK(!logged("Animator.SetBoolID"));  // not final yet
+  CHECK(pm::gamemap::entry(key) == nullptr);
+  CHECK(!logged(key));  // not final yet
 
-  int setBoolID = 0;
-  icallAnswer = &setBoolID;
+  int loadFromFile = 0;
+  icallAnswer = &loadFromFile;
   pm::gamemap::resolve_icalls();
   CHECK(icallsAsked == icalls);
-  const PmGameEntry* e = pm::gamemap::entry("Animator.SetBoolID");
-  CHECK(e && e->kind == PM_ENTRY_ICALL && e->code == &setBoolID && !e->method);
-  CHECK(pm::gamemap::result("Animator.SetBoolID")->status == Status::Resolved);
+  const PmGameEntry* e = pm::gamemap::entry(key);
+  CHECK(e && e->kind == PM_ENTRY_ICALL && e->code == &loadFromFile && !e->method);
+  CHECK(pm::gamemap::result(key)->status == Status::Resolved);
   CHECK(logged(("game map: " + count + "/" + count + " icalls resolved on the main thread").c_str()));
 
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
   pm::gamemap::resolve_icalls();  // the runtime does not answer
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == nullptr);
-  CHECK(count_logged("game map: MISSING Animator.SetBoolID") == 1);
+  CHECK(pm::gamemap::entry(key) == nullptr);
+  CHECK(count_logged((std::string("game map: MISSING ") + key).c_str()) == 1);
   CHECK(logged(("game map: 0/" + count + " icalls resolved on the main thread").c_str()));
 }
 
@@ -462,11 +466,12 @@ void within_field_is_published_and_read() {
 void publish_twice_is_refused() {
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
-  int setBoolID = 0;
-  icallAnswer = &setBoolID;
+  int loadFromFile = 0;
+  icallAnswer = &loadFromFile;
   pm::gamemap::resolve_icalls();
-  const PmGameEntry* const kept = pm::gamemap::entry("Animator.SetBoolID");
-  CHECK(kept && kept->code == &setBoolID);
+  const char* const key = pm::map::AssetBundle_LoadFromFile.key;  // an icall this fake runtime can resolve
+  const PmGameEntry* const kept = pm::gamemap::entry(key);
+  CHECK(kept && kept->code == &loadFromFile);
 
   messages.clear();
   icallAnswer = nullptr;
@@ -475,7 +480,7 @@ void publish_twice_is_refused() {
   CHECK(classesRead == 4600);  // nothing was read again
   CHECK(!pm::gamemap::publish(0x20000));
   CHECK(count_logged("game map: already published; a second publish is refused") == 1);
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == kept && kept->code == &setBoolID);
+  CHECK(kept && pm::gamemap::entry(key) == kept && kept->code == &loadFromFile);
 }
 
 // A scene engine whose NameToLayer knows one layer, `g_layerName` at 11, and whose PropertyToID gives a

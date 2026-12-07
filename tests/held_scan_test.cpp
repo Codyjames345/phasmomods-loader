@@ -39,6 +39,7 @@ const Exempt kNotObjects[] = {
     {"core/mod_api.h", "user", "a content definition's context for its callbacks, the mod's own memory"},
     {"host/game_map.cpp", "twins", "a resolved method's twins' code addresses"},
     {"host/il2cpp.cpp", "g_thread", "the runtime's record of the attached worker thread, kept by the runtime"},
+    {"host/gc_handle_table.h", "slots_", "the runtime's GC handles, which hold the objects, not references to them"},
     {"host/hooks.cpp", "target", "a hooked function's code address"},
     {"core/mod_exports.h", "address", "a mod DLL's exported function, a code address"},
     {"host/hooks.cpp", "at", "a hooked function's or a relay's code address"},

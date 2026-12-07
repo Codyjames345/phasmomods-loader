@@ -2187,33 +2187,114 @@ void static_field_by_shape() {
 
 int g_setBoolID = 0;  // stands in for the engine function's code
 
-// An icall resolves through the running runtime, by the icall's name.
-void icall_resolves_by_name() {
-  constexpr EntryDesc setBool{.key = "Animator.SetBoolID", .kind = Kind::Icall,
-                              .name = "UnityEngine.Animator::SetBoolID"};
+// Unity's Animator as the metadata declares it on Unity 6: the managed extern behind an icall, with the object's
+// native pointer first ("SetBoolID_Injected(IntPtr _unity_self, int id, bool value)").
+GameModel animator_model(std::vector<std::string> params, bool isStatic = true, std::string name = "SetBoolID_Injected") {
+  GameModel m;
+  ModelType animator;
+  animator.assembly = "UnityEngine.AnimationModule";
+  animator.ns = "UnityEngine";
+  animator.name = "Animator";
+  ModelMethod injected;
+  injected.name = std::move(name);
+  injected.ret = "void";
+  injected.params = std::move(params);
+  injected.paramIndex.assign(injected.params.size(), -1);
+  injected.isStatic = isStatic;
+  animator.methods.push_back(injected);
+  m.types.push_back(animator);
+  return m;
+}
+
+constexpr EntryDesc kAnimator{.key = "Animator", .name = "Animator", .assembly = "UnityEngine.AnimationModule",
+                              .ns = "UnityEngine"};
+constexpr const char* kSetBoolParams[] = {"IntPtr", "int", "bool"};
+constexpr EntryDesc kSetBoolInjected{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                     .owner = "Animator", .name = "UnityEngine.Animator::SetBoolID_Injected",
+                                     .params = kSetBoolParams};
+
+// An icall is proven by its declaration: its owner's metadata declares the extern the icall's name ends in, static or
+// not as the entry is, with exactly the entry's params. Only then does it wait for the running game, which alone
+// has its code. Engines reshape icalls under the same name (Unity 6 gave PlayableGraph.Create_Injected a span
+// for its string), so a declaration that differs leaves the entry Missing for good, never asked of the runtime.
+void icall_is_proven_by_its_declaration() {
+  const Resolution ok = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}));
+  CHECK(checked_at_startup(*ok.find("Animator.SetBoolID")));
+
+  CHECK(!ok.find("Animator.SetBoolID")->undeclared);
+
+  for (const GameModel& differs : {animator_model({"object", "int", "bool"}),  // the 2022.3 shape: the object itself
+                                   animator_model({"IntPtr", "int"}),          // one param fewer
+                                   animator_model({"IntPtr", "int", "bool"}, false)}) {  // an instance method
+    const Resolution resolution = run({&kAnimator, &kSetBoolInjected}, differs);
+    const Result* r = resolution.find("Animator.SetBoolID");
+    CHECK(r->status == Status::Missing && !checked_at_startup(*r));
+    CHECK(r->detail.find("declares no") != std::string::npos);
+  }
+
+  // The icall's class must be its owner: the name says which class registered it.
+  constexpr EntryDesc elsewhere{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                .owner = "Animator", .name = "UnityEngine.Material::SetBoolID_Injected",
+                                .params = kSetBoolParams};
+  const Resolution other = run({&kAnimator, &elsewhere}, animator_model({"IntPtr", "int", "bool"}));
+  const Result* e = other.find("Animator.SetBoolID");
+  CHECK(e->status == Status::Missing && !checked_at_startup(*e));
+
+  // A build strips the externs its own code never calls (Unity 6's Cloth and AssetBundle icalls, in this game), so
+  // the metadata cannot prove those: the entry still waits for the running game, by its name, and says it was not
+  // proven, for the offline check to prove its shape from the engine's own assemblies.
+  const Resolution stripped = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}, true, "Other"));
+  const Result* s = stripped.find("Animator.SetBoolID");
+  CHECK(checked_at_startup(*s) && s->undeclared);
+
+  // A build can strip a whole engine class (this game's AssetBundle): an icall of it has no owner to declare it, so it
+  // is named alone and is undeclared too.
+  constexpr EntryDesc alone{.key = "AssetBundle.Unload", .kind = Kind::Icall, .flags = kStatic,
+                            .name = "UnityEngine.AssetBundle::Unload_Injected", .params = kSetBoolParams};
+  const Resolution lone = run({&alone}, GameModel{});
+  const Result* a = lone.find("AssetBundle.Unload");
+  CHECK(checked_at_startup(*a) && a->undeclared);
+
+  // An entry that names its return type is proven by it too: Unity 6 returns an engine object as an IntPtr (a GC
+  // handle to the managed object), where 2022.3 returned the object, so the wrapper must know which it gets.
+  constexpr EntryDesc returning{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                .owner = "Animator", .name = "UnityEngine.Animator::SetBoolID_Injected",
+                                .type = "IntPtr", .params = kSetBoolParams};
+  GameModel handle = animator_model({"IntPtr", "int", "bool"});
+  handle.types[0].methods[0].ret = "IntPtr";
+  const Resolution gives = run({&kAnimator, &returning}, handle);
+  CHECK(checked_at_startup(*gives.find("Animator.SetBoolID")));
+  const Resolution voids = run({&kAnimator, &returning}, animator_model({"IntPtr", "int", "bool"}));
+  const Result* v = voids.find("Animator.SetBoolID");
+  CHECK(v->status == Status::Missing && !checked_at_startup(*v));
+  CHECK(v->detail.find("declares no") != std::string::npos);
+}
+
+// The running game resolves a proven icall by its name, on the main thread once the engine registered it: the
+// declaration was checked when the map resolved, so the lookup is all that is left.
+void proven_icall_resolves_by_name() {
+  const Resolution proven = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}));
+  const Result& checked = *proven.find("Animator.SetBoolID");
   std::vector<std::string> asked;
   const IcallLookup runtime = [&](const char* name) -> const void* {
     asked.emplace_back(name);
-    return std::string_view(name) == "UnityEngine.Animator::SetBoolID" ? &g_setBoolID : nullptr;
+    return std::string_view(name) == "UnityEngine.Animator::SetBoolID_Injected" ? &g_setBoolID : nullptr;
   };
-  const Resolution r = resolve(std::vector<const EntryDesc*>{&setBool}, GameModel{}, nullptr, runtime);
-  const Result* s = r.find("Animator.SetBoolID");
-  CHECK(s && s->status == Status::Resolved && s->address == reinterpret_cast<uintptr_t>(&g_setBoolID));
-  CHECK((asked == std::vector<std::string>{"UnityEngine.Animator::SetBoolID"}));
+  const Result live = resolve_icall(checked, runtime);
+  CHECK(live.status == Status::Resolved && live.address == reinterpret_cast<uintptr_t>(&g_setBoolID));
+  CHECK(live.currentName == "UnityEngine.Animator::SetBoolID_Injected");
+  CHECK((asked == std::vector<std::string>{"UnityEngine.Animator::SetBoolID_Injected"}));
 
-  constexpr EntryDesc gone{.key = "Animator.Gone", .kind = Kind::Icall, .name = "UnityEngine.Animator::Gone"};
-  const Resolution missing = resolve(std::vector<const EntryDesc*>{&gone}, GameModel{}, nullptr, runtime);
-  CHECK(missing.find("Animator.Gone")->status == Status::Missing);
-  CHECK(missing.find("Animator.Gone")->address == 0);
-}
+  // The engine registered nothing under the name: Missing, with no code.
+  const IcallLookup none = [](const char*) -> const void* { return nullptr; };
+  const Result gone = resolve_icall(checked, none);
+  CHECK(gone.status == Status::Missing && gone.address == 0);
 
-// Offline there is no runtime to ask: an icall stays unresolved, checked at startup only.
-void icall_without_runtime_is_checked_at_startup() {
-  constexpr EntryDesc setBool{.key = "Animator.SetBoolID", .kind = Kind::Icall,
-                              .name = "UnityEngine.Animator::SetBoolID"};
-  const Resolution r = run({&setBool}, GameModel{});
-  CHECK(r.find("Animator.SetBoolID")->status == Status::Missing);
-  CHECK(r.find("Animator.SetBoolID")->detail == "checked at startup only");
+  // A declaration that was not proven is never looked up.
+  const Resolution wrong = run({&kAnimator, &kSetBoolInjected}, animator_model({"object", "int", "bool"}));
+  asked.clear();
+  const Result refused = resolve_icall(*wrong.find("Animator.SetBoolID"), runtime);
+  CHECK(refused.status == Status::Missing && refused.address == 0 && asked.empty());
 }
 
 // A model of a wander and the interfaces it declares, for a type found as the one interface another declares.
@@ -2528,8 +2609,8 @@ int main() {
   assemblies_named_once_sorted();
   optional_assemblies_are_those_only_optional_types_name();
   static_field_by_shape();
-  icall_resolves_by_name();
-  icall_without_runtime_is_checked_at_startup();
+  icall_is_proven_by_its_declaration();
+  proven_icall_resolves_by_name();
   type_is_the_one_interface_another_declares();
   inflated_is_checked_at_startup_only();
   inflated_fails_closed_on_any_other_shape();

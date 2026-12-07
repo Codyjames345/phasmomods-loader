@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "gc_handle_table.h"
 #include "log.h"
 #include "runtime_model.h"
 #include "startup.h"
@@ -57,8 +58,9 @@ API(void*, il2cpp_get_exception_argument_null, (const char* arg))
 API(void, il2cpp_raise_exception, (void* exception))
 API(const void*, il2cpp_object_get_virtual_method, (void* obj, const void* method))
 API(void, il2cpp_format_stack_trace, (const void* exception, char* output, int size))
-API(uint32_t, il2cpp_gchandle_new, (void* obj, bool pinned))
-API(void, il2cpp_gchandle_free, (uint32_t handle))
+API(void*, il2cpp_gchandle_new, (void* obj, bool pinned))  // Unity 6: Il2CppGCHandle is void*
+API(void, il2cpp_gchandle_free, (void* handle))
+API(void*, il2cpp_gchandle_get_target, (void* handle))
 API(void*, il2cpp_class_get_element_class, (void* klass))
 API(const char*, il2cpp_class_get_namespace, (void* klass))
 API(int, il2cpp_class_get_rank, (const void* klass))
@@ -97,7 +99,7 @@ bool resolve_exports(void* gameAssembly) {
   R(il2cpp_object_get_class) R(il2cpp_class_get_name) R(il2cpp_resolve_icall) R(il2cpp_free)
   R(il2cpp_get_corlib) R(il2cpp_gc_wbarrier_set_field) R(il2cpp_array_class_get) R(il2cpp_class_get_type) R(il2cpp_type_get_object)
   R(il2cpp_get_exception_argument_null) R(il2cpp_raise_exception) R(il2cpp_object_get_virtual_method)
-  R(il2cpp_gchandle_new) R(il2cpp_gchandle_free) R(il2cpp_class_get_element_class)
+  R(il2cpp_gchandle_new) R(il2cpp_gchandle_free) R(il2cpp_gchandle_get_target) R(il2cpp_class_get_element_class)
   R(il2cpp_class_get_namespace) R(il2cpp_class_get_rank) R(il2cpp_field_static_set_value)
   R(il2cpp_runtime_class_init) R(il2cpp_class_from_type) R(il2cpp_class_is_valuetype) R(il2cpp_class_is_enum) R(il2cpp_class_value_size)
   R(il2cpp_field_get_flags) R(il2cpp_field_get_offset) R(il2cpp_class_from_system_type) R(il2cpp_method_get_object)
@@ -192,12 +194,13 @@ void* method_ptr(Class* klass, const char* name, int argc) {
 
 namespace {
 
-// Unity 2022.3's MethodInfo (metadata v29 and later, x64), as a delegate's constructor reads it (decompiled):
+// The runtime's MethodInfo (x64), as a delegate's constructor reads it (decompiled on 2022.3 and on 6000.0.71f1):
 // { methodPointer, virtualMethodPointer, invoker_method, name, klass, return_type, parameters, rgctx_data or
 // methodMetadataHandle, genericMethod or genericContainerHandle, token (uint32), flags (uint16), iflags (uint16),
-// slot (uint16), parameters_count (uint8), bit fields (uint8) }. The constructor takes the code from
-// virtualMethodPointer and asks whether the method is static from flags' 0x10 (METHOD_ATTRIBUTE_STATIC); with
-// parameters_count 0 a static method would be invoked without its target.
+// slot (uint16), parameters_count (uint8), bit fields (uint8) }, 0x58 bytes with its padding. Unity 6000.0.71f1's
+// own libil2cpp/il2cpp-class-internals.h declares exactly these members in this order. The constructor takes the
+// code from virtualMethodPointer and asks whether the method is static from flags' 0x10 (METHOD_ATTRIBUTE_STATIC);
+// with parameters_count 0 a static method would be invoked without its target.
 constexpr size_t kMethodInfoSize = 0x58;
 constexpr size_t kMethodPointer = 0x00, kVirtualMethodPointer = 0x08, kMethodFlags = 0x4C;
 constexpr uint16_t kMethodStatic = 0x10;
@@ -263,6 +266,21 @@ bool is_string(const void* obj) {
 }
 
 bool is_array(const void* obj) { return obj && p_il2cpp_class_get_rank(class_of(obj)) > 0; }
+
+bool is_value_array(const void* obj) {
+  if (!obj || p_il2cpp_class_get_rank(class_of(obj)) != 1 || static_cast<const Array*>(obj)->bounds) return false;
+  Class* const element = p_il2cpp_class_get_element_class(class_of(obj));
+  return element && p_il2cpp_class_is_valuetype(element);
+}
+
+// Unity 6000.0.71f1's UnityEngine.Bindings.Unmarshal.UnmarshalUnityObject (decompiled): 0 is null; a handle with bit 0
+// set goes to GCHandle.GetTarget, whose body is the runtime's il2cpp_gchandle_get_target; any other is the address of
+// a slot that holds the object. Both get the handle unchanged. The engine keeps the handle: the caller frees nothing.
+void* engine_object(intptr_t handle) {
+  if (!handle) return nullptr;
+  if (handle & 1) return p_il2cpp_gchandle_get_target(reinterpret_cast<void*>(handle));
+  return *reinterpret_cast<void* const*>(handle);
+}
 
 bool is_list(const void* obj) {
   // A constructed List<T> keeps the generic definition's name and namespace.
@@ -385,14 +403,19 @@ Object* object_new(Class* klass) { return static_cast<Object*>(p_il2cpp_object_n
 Class* element_class(Class* arrayClass) {
   return arrayClass ? static_cast<Class*>(p_il2cpp_class_get_element_class(arrayClass)) : nullptr;
 }
-uint32_t gc_hold(void* object) { return object ? p_il2cpp_gchandle_new(object, false) : 0; }
-void gc_release(uint32_t handle) {
+GcHandleTable& gc_handles() {
+  static auto* table = new GcHandleTable;  // never destroyed: Held in static objects release after main returns
+  return *table;
+}
+uint32_t gc_hold(void* object) { return object ? gc_handles().add(p_il2cpp_gchandle_new(object, false)) : 0; }
+void gc_release(uint32_t token) {
   // A Held in a static object is released by its destructor when the process exits, after the game's
   // il2cpp_shutdown: the exiting process keeps the handle instead of calling into the stopped runtime.
   using ShutdownInProgress = BOOLEAN(NTAPI*)();
   static const auto exiting = reinterpret_cast<ShutdownInProgress>(
       GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
-  if (handle && !(exiting && exiting())) p_il2cpp_gchandle_free(handle);
+  if (!token || (exiting && exiting())) return;
+  if (void* handle = gc_handles().take(token)) p_il2cpp_gchandle_free(handle);
 }
 Array* array_new(Class* elementClass, uintptr_t length) {
   return static_cast<Array*>(p_il2cpp_array_new(elementClass, length));

@@ -37,6 +37,10 @@ struct Result {
   int32_t offset = 0;  // a field's offset
   int64_t value = 0;   // an enum value's number
   uint64_t address = 0;  // an icall's or an inflated method's code in the running game (not an rva)
+  // An icall whose managed extern the build's metadata does not declare at all: the build stripped it, as it strips
+  // the externs its own code never calls, so its params could not be proven here. It is still looked up by its name;
+  // the offline check proves its shape from the engine's own assemblies for the build's Unity version.
+  bool undeclared = false;
   std::string currentName;  // the name in this build
   // An Inflated entry: its type arguments, as indices into GameModel::types (set once the definition and
   // the arguments were found, also while it waits for the running game), and what the runtime made of
@@ -114,5 +118,10 @@ inline bool checked_in_scene(const Result& r) {
 // without it they are Missing with the detail "no UnityPlayer image" ("no GameAssembly image").
 Resolution resolve(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
                    const IcallLookup& icalls = {}, const CodeImage* unityPlayer = nullptr);
+
+// An icall entry whose declaration resolve() proved (checked_at_startup), resolved in the running game by its name
+// through `icalls`: Resolved with its code, or Missing when the engine registered nothing under the name. Any other
+// result is returned as it is, never looked up. Main thread, once the engine has registered its icalls.
+Result resolve_icall(const Result& checked, const IcallLookup& icalls);
 
 }  // namespace pm::sdk

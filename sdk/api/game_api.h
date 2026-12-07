@@ -58,8 +58,10 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "entry.h"
 #include "held.h"
@@ -67,7 +69,50 @@
 #include "mod_api.h"
 #include "ref.h"
 
+namespace pm::map {
+// The managed object's pointer to its engine object, which an icall whose extern declares IntPtr takes (Icall below).
+extern const pm::sdk::EntryDesc UnityObject_m_CachedPtr;  // defined in UnityObject.h
+// The engine function that frees an array an icall handed back in memory it owns (take_array below).
+extern const pm::sdk::EntryDesc BindingsAllocator_FreeNativeOwnedMemory;  // defined in UnityObject.h
+}  // namespace pm::map
+
 namespace pm::api {
+
+/// Unity's UnityEngine.Bindings.ManagedSpanWrapper: how the engine's generated bindings pass a string or an array to
+/// an engine function since Unity 6, by address: the first element and the number of elements. For a string, the
+/// UTF-16 characters and their count; for an array, its first element and its Length; null is {nullptr, 0}. The
+/// Icall wrapper builds one where the map's entry declares a "ref ManagedSpanWrapper" param, so a mod passes the
+/// managed string or array itself. Its fields, in this order, are the metadata's (UnityEngine.CoreModule), and the
+/// engine's own Shader.PropertyToID and Material.SetFloatArray fill one so.
+/// @since SDK 2.8
+struct ManagedSpanWrapper {
+  const void* begin;  ///< the first element, or null for none
+  int32_t length;     ///< the number of elements (a string's UTF-16 code units)
+};
+
+/// Unity's UnityEngine.Bindings.BlittableArrayWrapper: how an engine function hands back an array since Unity 6, as
+/// an `out` param (Cloth.get_vertices_Injected). Read it with take_array, which copies the elements and frees what
+/// the engine allocated. The fields, in this order and at these places, are what the engine writes and the engine's
+/// own BlittableArrayWrapper.Unmarshal reads (the 6000.0.71f1 player's UnityEngine.CoreModule).
+/// @since SDK 2.8
+struct BlittableArrayWrapper {
+  void* data = nullptr;     ///< the first element; with updateFlags 3, the engine's own memory (see updateFlags)
+  int32_t size = 0;         ///< the number of elements
+  int32_t updateFlags = 0;  ///< what the engine did: 0 nothing, 1 or 2 the elements at `data`, 3 memory the engine
+                            ///< owns at `data` whose first field points to the elements (freed by take_array), 4 an
+                            ///< empty array, 5 null
+};
+
+/// Unity's UnityEngine.Bindings.BlittableListWrapper: how the engine's generated bindings pass a List<T> of a value
+/// type since Unity 6, by address: the list's backing array as a BlittableArrayWrapper (its first element, its
+/// length, flags 0) and the list's Count. The Icall wrapper builds one where the map's entry declares a "ref
+/// BlittableListWrapper" param, so a mod passes the managed list itself. The layout is what the engine reads, and
+/// the engine's own ParticleSystem.SetCustomParticleData fills one so (decompiled on 6000.0.71f1).
+/// @since SDK 2.8
+struct BlittableListWrapper {
+  BlittableArrayWrapper arrayWrapper;  ///< the backing array: its first element (null when empty) and its length
+  int32_t listSize = 0;                ///< the list's Count
+};
 
 namespace detail {
 
@@ -100,9 +145,10 @@ struct Registration {
 
 // The number of arguments a wrapper of the entry D takes, or -1 when the map does not say: the
 // entry's params, after the object for an instance member. A method named without params is
-// matched at any arity, so its count is unknown; one found by shape without params takes none.
+// matched at any arity, so its count is unknown; one found by shape without params takes none. An
+// icall's params are its extern's exactly, so an icall without params takes none (but its `this`).
 constexpr int arity(const sdk::EntryDesc& d) {
-  if (d.params.empty() && d.name) return -1;
+  if (d.params.empty() && d.name && d.kind != sdk::Kind::Icall) return -1;
   return static_cast<int>(d.params.size()) + ((d.flags & sdk::kStatic) ? 0 : 1);
 }
 
@@ -213,6 +259,53 @@ bool animator_param(const char* key, const void* animator, int32_t* hash);
 bool steer_agent(void* agent, float dx, float dz);
 // The host contract's abandon_ghost_spawn (version 2.2), or nothing before bind.
 void abandon_ghost_spawn();
+// The span over the managed string or value array `obj` that an engine function takes (ManagedSpanWrapper), from
+// the host contract's managed_span (version 2.8): {nullptr, 0} and true for a null `obj`; false, with `out` empty,
+// for anything else or before bind.
+bool span_of(const void* obj, ManagedSpanWrapper& out);
+// The wrapper over the managed List<T> of a value type `list` that an engine function takes (BlittableListWrapper),
+// from the host contract's managed_list (version 2.8): empty and true for a null `list`; false, with `out` empty, for
+// anything else or before bind.
+bool list_of(const void* list, BlittableListWrapper& out);
+// The managed object behind an engine function's IntPtr result, from the host contract's unity_object (version 2.8):
+// null for 0 and before bind.
+void* unity_object(intptr_t handle);
+
+// How an icall's argument passes, from the param its entry declares: Unity 6's generated bindings declare the
+// engine object behind a managed one as IntPtr (the object's native pointer), a string or an array as a
+// ManagedSpanWrapper by reference and a List<T> as a BlittableListWrapper by reference. Any other param passes as the
+// wrapper's argument does. `i` counts the wrapper's arguments: an entry that is not kStatic (an extern of a struct
+// such as PlayableGraph.Destroy, which the engine takes `this` of by address) has `this` first, passed as it is.
+enum class IcallArg { Value, NativeObject, Span, List };
+constexpr IcallArg icall_arg(const sdk::EntryDesc& d, size_t i) {
+  const size_t self = (d.flags & sdk::kStatic) ? 0 : 1;
+  if (d.kind != sdk::Kind::Icall || i < self) return IcallArg::Value;
+  i -= self;
+  if (i >= d.params.size() || !d.params[i]) return IcallArg::Value;
+  const std::string_view param(d.params[i]);
+  if (param == "IntPtr") return IcallArg::NativeObject;
+  if (param == "ref ManagedSpanWrapper") return IcallArg::Span;
+  if (param == "ref BlittableListWrapper") return IcallArg::List;
+  return IcallArg::Value;
+}
+// Whether the icall entry D returns an engine object as Unity 6 does, an IntPtr GC handle (its `type` says so).
+constexpr bool icall_returns_handle(const sdk::EntryDesc& d) {
+  return d.kind == sdk::Kind::Icall && d.type && std::string_view(d.type) == "IntPtr";
+}
+// What the engine function takes for the wrapper's argument A at param I of the icall entry D.
+template <const sdk::EntryDesc& D, size_t I, class A>
+using icall_raw_t = std::conditional_t<
+    icall_arg(D, I) == IcallArg::NativeObject, void*,
+    std::conditional_t<icall_arg(D, I) == IcallArg::Span, ManagedSpanWrapper*,
+                       std::conditional_t<icall_arg(D, I) == IcallArg::List, BlittableListWrapper*, raw_t<A>>>>;
+// What the engine function returns for the wrapper's result R.
+template <const sdk::EntryDesc& D, class R>
+using icall_ret_t = std::conditional_t<icall_returns_handle(D), intptr_t, raw_t<R>>;
+// One argument's own storage while an icall runs: the span or list wrapper its param passes by address.
+struct IcallScratch {
+  ManagedSpanWrapper span{};
+  BlittableListWrapper list{};
+};
 
 }  // namespace detail
 
@@ -237,6 +330,21 @@ struct Use {
   /// @return D's slot, which the game API keeps for the process lifetime.
   static detail::Slot& slot() { return detail::slot<D>; }
 };
+
+namespace detail {
+// The engine object behind the managed object `obj`: its Object.m_CachedPtr, which the engine's own
+// MarshalledUnityObject.Marshal reads, and which is null once the engine object is destroyed. Null for a null `obj`
+// and when Object.m_CachedPtr did not resolve (logged once). Using it makes Object.m_CachedPtr required.
+template <int = 0>
+void* native_object(const void* obj) {
+  if (!obj) return nullptr;
+  const PmGameEntry* e = Use<map::UnityObject_m_CachedPtr>::entry();
+  if (!e) return nullptr;
+  void* native = nullptr;
+  std::memcpy(&native, static_cast<const char*>(obj) + e->offset, sizeof native);
+  return native;
+}
+}  // namespace detail
 
 template <const sdk::EntryDesc& D, class Sig>
 struct Method;
@@ -564,14 +672,29 @@ template <const sdk::EntryDesc& D, class Sig>
 struct Icall;
 
 /// A Unity engine function the runtime registered by its icall name (the map entry's name, such as
-/// "UnityEngine.Animator::SetBoolID"), called as R(A...). It is native code, so unlike a game method
-/// it takes no MethodInfo; an instance function's first parameter is the managed object. Where the
-/// entry gives its params, A... is one argument per param, after the object unless the entry is
-/// kStatic, or the wrapper does not compile; a struct parameter goes as for Method, by address, and
-/// the callee may modify it. R and any A may be the handles of ref.h where the map names a game
-/// object; the function is still called with the raw pointers, with the same transitional raw
-/// overload as Method (removed in part 5). A handle or void* it returns is a managed reference: do
-/// not keep it across frames. Main thread.
+/// "UnityEngine.Animator::SetBoolID_Injected"), called as R(A...). It is native code, so unlike a game
+/// method it takes no MethodInfo. A... is one argument per param the entry declares (after the object
+/// unless the entry is kStatic, which every Unity 6 icall is), or the wrapper does not compile; the
+/// params are those of the managed extern behind the icall, which the resolver proves in the build's
+/// metadata. Each argument passes as its param says:
+/// - "IntPtr" takes a handle to a Unity object (the engine's `_unity_self` among them) and passes the
+///   engine object behind it, Object.m_CachedPtr, as the engine's own bindings do. A null handle, or
+///   one whose engine object is destroyed, is not passed: the function is not called and the wrapper
+///   answers R{} (the engine's own wrapper would throw).
+/// - "ref ManagedSpanWrapper" takes a handle to a managed string, or to an array of a value type, and
+///   passes a ManagedSpanWrapper over its characters or elements, by address; a null handle passes the
+///   empty span. Anything else (an array of references) is not passed.
+/// - "ref BlittableListWrapper" takes a handle to a managed List<T> of a value type and passes a
+///   BlittableListWrapper over its storage, by address, with the flags 0 that the engine's own setters
+///   pass; a null handle passes the empty wrapper. Anything else is not passed.
+/// - Any other param passes the argument itself; a struct goes as for Method, by address, and the
+///   callee may modify it ("out BlittableArrayWrapper" takes a BlittableArrayWrapper*: see take_array).
+/// Where the entry's `type` is "IntPtr", the engine function returns an engine object as Unity 6 does, a
+/// GC handle, and the wrapper answers the managed object behind it (R is a handle).
+/// R and any A may be the handles of ref.h where the map names a game object; a returned handle or
+/// void* is a managed reference: do not keep it across frames. The transitional raw overload is as
+/// Method's (removed in part 5). Main thread.
+/// @since SDK 2.8 the params and return type decide how each value passes (Unity 6).
 template <const sdk::EntryDesc& D, class R, class... A>
 struct Icall<D, R(A...)> {
   static_assert(D.kind == sdk::Kind::Icall, "Icall wraps a map entry of kind Icall");
@@ -590,17 +713,7 @@ struct Icall<D, R(A...)> {
   /// @return What the function returns; R{} when the entry did not resolve.
   template <int = 0>
   R operator()(A... a) const {
-    const PmGameEntry* e = use::entry();
-    if (!e || !e->code) {
-      if constexpr (std::is_void_v<R>) return;
-      else return R{};
-    }
-    if constexpr (std::is_void_v<R>) {
-      reinterpret_cast<void (*)(detail::raw_t<A>...)>(e->code)(detail::to_raw(a)...);
-    } else {
-      return detail::from_raw<R>(
-          reinterpret_cast<detail::raw_t<R> (*)(detail::raw_t<A>...)>(e->code)(detail::to_raw(a)...));
-    }
+    return call(std::index_sequence_for<A...>{}, a...);
   }
 
   /// transitional: removed in part 5. The same call as code that still holds raw void* makes it: each
@@ -625,7 +738,94 @@ struct Icall<D, R(A...)> {
   bool available() const {
     return use::resolved();
   }
+
+ private:
+  static_assert(!detail::icall_returns_handle(D) || detail::is_handle_v<R>,
+                "an icall returning IntPtr gives an engine object: its wrapper answers a handle");
+
+  // The argument at param I as the engine function takes it (detail::icall_arg), into `out`; false when it cannot
+  // be passed (no engine object behind a handle, or a string, array or list the host cannot read), and then nothing
+  // is called.
+  template <size_t I, class T>
+  static bool to_icall(T a, detail::icall_raw_t<D, I, T>& out, detail::IcallScratch& scratch) {
+    constexpr detail::IcallArg pass = detail::icall_arg(D, I);
+    if constexpr (pass == detail::IcallArg::NativeObject) {
+      static_assert(detail::is_handle_v<T>, "an IntPtr param takes a handle to a Unity object");
+      out = detail::native_object(a.raw());
+      return out != nullptr;
+    } else if constexpr (pass == detail::IcallArg::Span) {
+      static_assert(detail::is_handle_v<T>, "a ManagedSpanWrapper param takes a handle to a string or an array");
+      out = &scratch.span;
+      return detail::span_of(a.raw(), scratch.span);
+    } else if constexpr (pass == detail::IcallArg::List) {
+      static_assert(detail::is_handle_v<T>, "a BlittableListWrapper param takes a handle to a List");
+      out = &scratch.list;
+      return detail::list_of(a.raw(), scratch.list);
+    } else {
+      out = detail::to_raw(a);
+      return true;
+    }
+  }
+
+  template <size_t... I>
+  static R call(std::index_sequence<I...>, A... a) {
+    const PmGameEntry* e = use::entry();
+    if (!e || !e->code) {
+      if constexpr (std::is_void_v<R>) return;
+      else return R{};
+    }
+    std::tuple<detail::icall_raw_t<D, I, A>...> raw{};
+    detail::IcallScratch scratch[sizeof...(A) + 1] = {};
+    if (!(to_icall<I, A>(a, std::get<I>(raw), scratch[I]) && ...)) {
+      if constexpr (std::is_void_v<R>) return;
+      else return R{};
+    }
+    using Code = detail::icall_ret_t<D, R> (*)(detail::icall_raw_t<D, I, A>...);
+    if constexpr (std::is_void_v<R>) {
+      reinterpret_cast<Code>(e->code)(std::get<I>(raw)...);
+    } else if constexpr (detail::icall_returns_handle(D)) {
+      return detail::from_raw<R>(detail::unity_object(reinterpret_cast<Code>(e->code)(std::get<I>(raw)...)));
+    } else {
+      return detail::from_raw<R>(reinterpret_cast<Code>(e->code)(std::get<I>(raw)...));
+    }
+  }
 };
+
+/// The elements an engine function handed back in `array` (an Icall's "out BlittableArrayWrapper" param, such as
+/// Cloth.get_vertices'), copied, as the engine's own BlittableArrayWrapper.Unmarshal reads them: with updateFlags 1
+/// or 2 the `size` elements at `data`; with 3 the elements the engine's own memory at `data` points to, which is then
+/// freed through the engine's BindingsAllocator.FreeNativeOwnedMemory; with 0 (nothing written), 4 (an empty array)
+/// or 5 (null) none. `array` is emptied, so taking it again gives nothing and frees nothing. Memory the engine owns is
+/// not freed when BindingsAllocator.FreeNativeOwnedMemory did not resolve (logged once). Using it makes that entry
+/// required. Main thread, right after the call that filled `array`.
+/// @tparam T The element type, laid out as the engine's (phasmo::Vector3 for a Vector3[]).
+/// @param array What the engine function wrote.
+/// @return The elements; empty for none.
+/// @since SDK 2.8
+template <class T>
+std::vector<T> take_array(BlittableArrayWrapper& array) {
+  static_assert(std::is_trivially_copyable_v<T>, "an engine array's elements are blittable");
+  const BlittableArrayWrapper given = array;
+  array = {};
+  std::vector<T> out;
+  if (!given.data) return out;
+  const void* elements = nullptr;
+  if (given.updateFlags == 1 || given.updateFlags == 2) {
+    elements = given.data;
+  } else if (given.updateFlags == 3) {
+    // The engine's NativeOwnedMemory: its one field, `data`, points to the elements (BindingsAllocator's own
+    // GetNativeOwnedDataPointer reads it so).
+    std::memcpy(&elements, given.data, sizeof elements);
+  }
+  if (elements && given.size > 0) {
+    out.resize(static_cast<size_t>(given.size));
+    std::memcpy(out.data(), elements, out.size() * sizeof(T));
+  }
+  if (given.updateFlags == 3)
+    if (const PmGameEntry* e = Use<map::BindingsAllocator_FreeNativeOwnedMemory>::entry(); e && e->code)
+      reinterpret_cast<void (*)(void*)>(e->code)(given.data);
+  return out;
+}
 
 #ifdef PM_HOST
 namespace host_only {

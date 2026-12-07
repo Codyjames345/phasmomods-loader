@@ -8,13 +8,17 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "UnityObject.h"  // Object.m_CachedPtr, which the icalls pass the bundle by
 
 namespace pm::map {
 
 inline constexpr const char* UnityAssets_Load_params[] = {"string", "Type"};
-inline constexpr const char* UnityAssets_LoadFromFile_params[] = {"string", "uint", "ulong"};
-inline constexpr const char* UnityAssets_LoadAsset_params[] = {"string", "Type"};
-inline constexpr const char* UnityAssets_bool[] = {"bool"};
+// The AssetBundle icalls' params are those of their managed externs, which this build strips with the whole class:
+// Unity 6000.0's own UnityEngine.AssetBundleModule declares them (sdk/api/game_api.h, Icall, says how each passes).
+inline constexpr const char* UnityAssets_LoadFromFile_params[] = {"ref ManagedSpanWrapper", "uint", "ulong"};
+inline constexpr const char* UnityAssets_LoadAsset_params[] = {"IntPtr", "ref ManagedSpanWrapper", "Type"};
+inline constexpr const char* UnityAssets_self[] = {"IntPtr"};
+inline constexpr const char* UnityAssets_Unload_params[] = {"IntPtr", "bool"};
 
 /// Unity's Resources (UnityEngine.CoreModule): the assets the game ships in its Resources folders. Inferred: Unity's
 /// documented API.
@@ -32,31 +36,40 @@ inline constexpr pm::sdk::EntryDesc Resources_Load{.key = "Resources.Load(string
 
 /// AssetBundle.LoadFromFile_Internal(path, crc, offset), static: loads the bundle in the file at `path` (crc 0 and
 /// offset 0 for a plain file), or null, with the engine's reason in the game's own log. A bundle is loaded once: a
-/// second load of the same one fails until it is unloaded. Live: the Squatter's engine test loaded a bundle built for
-/// this game's Unity version with it (2026-11-05).
+/// second load of the same one fails until it is unloaded. The engine function LoadFromFile_Internal_Injected(ref
+/// ManagedSpanWrapper path, uint crc, ulong offset) returns the bundle as an IntPtr GC handle. Inferred: Unity
+/// 6000.0's own UnityEngine.AssetBundleModule declares it; on Unity 2022.3 the Squatter's engine test loaded a bundle
+/// with its earlier shape (2026-11-05).
 inline constexpr pm::sdk::EntryDesc AssetBundle_LoadFromFile{
-    .key = "AssetBundle.LoadFromFile_Internal", .kind = pm::sdk::Kind::Icall, .confidence = pm::sdk::Confidence::Live,
-    .flags = pm::sdk::kStatic, .name = "UnityEngine.AssetBundle::LoadFromFile_Internal",
+    .key = "AssetBundle.LoadFromFile_Internal", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .name = "UnityEngine.AssetBundle::LoadFromFile_Internal_Injected", .type = "IntPtr",
     .params = UnityAssets_LoadFromFile_params};
 
 /// AssetBundle.LoadAsset_Internal(bundle, name, type): the bundle's asset by its name, of that System.Type, or null.
-/// The name is the asset's path in the bundle, lower case ("assets/squatter.controller"), or its plain name. Live:
-/// the engine test loaded a controller with it (2026-11-05).
+/// The name is the asset's path in the bundle, lower case ("assets/squatter.controller"), or its plain name. The
+/// engine function LoadAsset_Internal_Injected(IntPtr _unity_self, ref ManagedSpanWrapper name, Type type) returns
+/// the asset as an IntPtr GC handle. Inferred: Unity 6000.0's own UnityEngine.AssetBundleModule declares it; on Unity
+/// 2022.3 the engine test loaded a controller with its earlier shape (2026-11-05).
 inline constexpr pm::sdk::EntryDesc AssetBundle_LoadAsset{
-    .key = "AssetBundle.LoadAsset_Internal", .kind = pm::sdk::Kind::Icall, .confidence = pm::sdk::Confidence::Live,
-    .name = "UnityEngine.AssetBundle::LoadAsset_Internal", .params = UnityAssets_LoadAsset_params};
+    .key = "AssetBundle.LoadAsset_Internal", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .name = "UnityEngine.AssetBundle::LoadAsset_Internal_Injected", .type = "IntPtr",
+    .params = UnityAssets_LoadAsset_params};
 
-/// AssetBundle.GetAllAssetNames(bundle): the paths of every asset in the bundle, a string[]. Live: the engine test
-/// listed a bundle with it (2026-11-05).
+/// AssetBundle.GetAllAssetNames(bundle): the paths of every asset in the bundle, a string[], which the engine
+/// function GetAllAssetNames_Injected(IntPtr _unity_self) returns itself. Inferred: Unity 6000.0's own
+/// UnityEngine.AssetBundleModule declares it; on Unity 2022.3 the engine test listed a bundle with its earlier shape
+/// (2026-11-05).
 inline constexpr pm::sdk::EntryDesc AssetBundle_GetAllAssetNames{
-    .key = "AssetBundle.GetAllAssetNames", .kind = pm::sdk::Kind::Icall, .confidence = pm::sdk::Confidence::Live,
-    .name = "UnityEngine.AssetBundle::GetAllAssetNames"};
+    .key = "AssetBundle.GetAllAssetNames", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .name = "UnityEngine.AssetBundle::GetAllAssetNames_Injected", .params = UnityAssets_self};
 
 /// AssetBundle.Unload(bundle, unloadAllLoadedObjects): frees the bundle; with true, every asset loaded from it too.
-/// Inferred: Unity's documented API.
+/// The engine function Unload_Injected(IntPtr _unity_self, bool unloadAllLoadedObjects). Inferred: Unity's
+/// documented API; Unity 6000.0's own UnityEngine.AssetBundleModule declares it.
 inline constexpr pm::sdk::EntryDesc AssetBundle_Unload{.key = "AssetBundle.Unload", .kind = pm::sdk::Kind::Icall,
-                                                       .name = "UnityEngine.AssetBundle::Unload",
-                                                       .params = UnityAssets_bool};
+                                                       .flags = pm::sdk::kStatic,
+                                                       .name = "UnityEngine.AssetBundle::Unload_Injected",
+                                                       .params = UnityAssets_Unload_params};
 
 }  // namespace pm::map
 
@@ -75,9 +88,10 @@ struct Resources {
 
 /// Unity's AssetBundle, by its engine functions. `bundle` below is one LoadFromFile gave.
 struct AssetBundle {
-  /// LoadFromFile(path, crc, offset): the bundle or null. Unresolved: null.
+  /// LoadFromFile(path, crc, offset): the bundle or null, `path` a System.String. Unresolved: null.
   static constexpr pm::api::Icall<pm::map::AssetBundle_LoadFromFile, pm::api::Object(pm::api::Object, uint32_t, uint64_t)> LoadFromFile{};
-  /// LoadAsset(bundle, name, type): the asset or null. Unresolved: null.
+  /// LoadAsset(bundle, name, type): the asset or null, `name` a System.String and `type` a System.Type. A bundle
+  /// that is null or unloaded is not passed: null. Unresolved: null.
   static constexpr pm::api::Icall<pm::map::AssetBundle_LoadAsset, pm::api::Object(pm::api::Object, pm::api::Object, pm::api::Object)> LoadAsset{};
   /// GetAllAssetNames(bundle): a string[] (pm::api::RefArray). Unresolved: null.
   static constexpr pm::api::Icall<pm::map::AssetBundle_GetAllAssetNames, pm::api::Object(pm::api::Object)> GetAllAssetNames{};

@@ -63,13 +63,18 @@ if(NOT hostLine OR hostAt LESS summary)
 endif()
 message(STATUS "The HOST line names the steering entries this build lacks.")
 
-# An icall cannot be checked without the running game: it is listed as checked at startup only and
-# counted apart from the entries that failed.
-string(FIND "${out}" "STARTUP Animator.SetBoolID UnityEngine.Animator::SetBoolID (checked at startup only)\n" icall)
-string(REGEX MATCH "missing, [0-9]+ ambiguous, [0-9]+ blocked, 61 checked at startup only, 56 checked in the scene files\n"
+# An icall's code cannot be checked without the running game: one whose owner resolved (Camera.CopyFrom, whose
+# extern the fixture strips) or that has no owner (AssetBundle's, a class this build strips) is listed as checked
+# at startup only and counted apart from the entries that failed. One whose owner is missing from the dump is
+# blocked by it, as any member is.
+string(FIND "${out}" "STARTUP Camera.CopyFrom UnityEngine.Camera::CopyFrom_Injected (checked at startup only)\n" icall)
+string(FIND "${out}" "STARTUP AssetBundle.Unload UnityEngine.AssetBundle::Unload_Injected (checked at startup only)\n"
+  ownerless)
+string(FIND "${out}" "BLOCKED Animator.SetBoolID (depends on Animator, which did not resolve)\n" blocked)
+string(REGEX MATCH "missing, [0-9]+ ambiguous, [0-9]+ blocked, 5 checked at startup only, 56 checked in the scene files\n"
   counted "${out}")
-if(icall EQUAL -1 OR NOT counted)
-  message(FATAL_ERROR "the icall is not listed and counted as checked at startup only\n${out}${err}")
+if(icall EQUAL -1 OR ownerless EQUAL -1 OR blocked EQUAL -1 OR NOT counted)
+  message(FATAL_ERROR "the icalls are not listed and counted as checked at startup only\n${out}${err}")
 endif()
 message(STATUS "An icall is listed as checked at startup only.")
 

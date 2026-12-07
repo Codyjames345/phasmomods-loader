@@ -86,13 +86,16 @@ inline constexpr pm::sdk::EntryDesc Camera_get_fieldOfView{
 inline constexpr pm::sdk::EntryDesc Camera_get_aspect{.key = "Camera.get_aspect", .kind = pm::sdk::Kind::Method,
                                                       .owner = "Camera", .name = "get_aspect"};
 
-inline constexpr const char* Camera_Camera[] = {"Camera"};
+inline constexpr const char* Camera_CopyFrom_params[] = {"IntPtr", "IntPtr"};
 
 /// Copies every setting of another camera onto this one (field of view, clip planes, culling mask, depth, target,
 /// clear flags) and moves this one to the other's place: the engine function behind Camera.CopyFrom. Inferred: Unity's
-/// documented API.
+/// documented API. The build strips its extern; Unity 6000.0's own UnityEngine.CoreModule declares
+/// CopyFrom_Injected(IntPtr _unity_self, IntPtr other), both cameras by their native pointers.
 inline constexpr pm::sdk::EntryDesc Camera_CopyFrom{.key = "Camera.CopyFrom", .kind = pm::sdk::Kind::Icall,
-                                                    .name = "UnityEngine.Camera::CopyFrom", .params = Camera_Camera};
+                                                    .flags = pm::sdk::kStatic, .owner = "Camera",
+                                                    .name = "UnityEngine.Camera::CopyFrom_Injected",
+                                                    .params = Camera_CopyFrom_params};
 
 }  // namespace pm::map
 

@@ -26,8 +26,10 @@ int main() {
   same("GhostAI/ദശസറദബഹജഭ", "ദശസറദബഹജഭ", "ദശസറദബഹജഭ");
   same("Player&", "out Player", "Player&");
   CHECK(canonical_type("ref Player") == "Player&");
+  CHECK(canonical_type("in Color") == "Color&");  // Unity 6's bindings pass a struct `in`, by reference
   same("UnityEngine.Vector3", "Vector3", "Vector3");
   same("System.Void", "void", "void");
+  same("System.Void*", "void*", "void*");  // BindingsAllocator.FreeNativeOwnedMemory's param
 
   same("System.Object", "object", "object");
   same("System.String", "string", "string");

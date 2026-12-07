@@ -95,11 +95,14 @@ struct Node {
 };
 std::vector<std::unique_ptr<Node>> g_nodes;
 int g_nodeClass = 0, g_tabClass = 0;
+// Object.m_CachedPtr, past every other field: each node is its own engine object, so an icall gets the node.
+constexpr int32_t kCachedPtr = 0x2F0;
 
 Node* node(const std::string& name, Node* parent = nullptr, unsigned kinds = 0) {
   g_nodes.push_back(std::make_unique<Node>());
   Node* n = g_nodes.back().get();
   n->klass = &g_nodeClass;
+  std::memcpy(reinterpret_cast<char*>(n) + kCachedPtr, &n, sizeof n);
   n->name = name;
   n->kinds = kinds;
   if (parent) {
@@ -596,6 +599,7 @@ struct World {
     m(map::HorizontalOrVerticalLayoutGroup_get_spacing, &get_layout_spacing);
     m(map::HorizontalOrVerticalLayoutGroup_set_spacing, &set_layout_spacing);
     fake::icall(map::UnityObject_Destroy, reinterpret_cast<void*>(&destroy));
+    fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
     fake::value(map::Language_English, 0);
     for (const pm::sdk::EntryDesc* d :
          {&map::JournalController_Awake, &map::Button_Press, &map::GhostAI_Init, &map::GhostInfo_SyncValues,

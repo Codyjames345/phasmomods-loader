@@ -249,23 +249,21 @@ bool resolve(void* gameAssembly, void* unityPlayer, void* stopEvent, unsigned lo
 
 void resolve_icalls() {
   try {
+    // Only icalls whose declaration the map's resolution proved wait here (sdk::checked_at_startup): what is left is
+    // the engine's code under the name.
     std::vector<size_t> pending;
-    std::vector<const sdk::EntryDesc*> entries;
     for (size_t i = 0; i < g_resolution.results.size(); ++i)
-      if (sdk::checked_at_startup(g_resolution.results[i]) && g_resolution.results[i].desc->kind == sdk::Kind::Icall) {
+      if (sdk::checked_at_startup(g_resolution.results[i]) && g_resolution.results[i].desc->kind == sdk::Kind::Icall)
         pending.push_back(i);
-        entries.push_back(g_resolution.results[i].desc);
-      }
     if (pending.empty() || g_published.size() != g_resolution.results.size()) return;
     const sdk::IcallLookup lookup = [](const char* name) -> const void* {
       return g_resolveIcall ? g_resolveIcall(name) : nullptr;
     };
-    sdk::Resolution icalls = sdk::resolve(entries, sdk::GameModel{}, nullptr, lookup);
     size_t resolved = 0;
-    for (size_t k = 0; k < pending.size(); ++k) {
-      sdk::Result& r = g_resolution.results[pending[k]];
-      r = std::move(icalls.results[k]);
-      publish_one(pending[k]);
+    for (const size_t i : pending) {
+      sdk::Result& r = g_resolution.results[i];
+      r = sdk::resolve_icall(r, lookup);
+      publish_one(i);
       if (r.status == sdk::Status::Resolved) ++resolved;
       else PM_LOG("game map: %s %s (%s)", sdk::status_word(r.status), r.desc->key, r.detail.c_str());
     }

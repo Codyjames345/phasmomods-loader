@@ -1297,9 +1297,17 @@ void a_new_master_continues_from_the_last_shown_phase() {
 // A fake game for figure::load: the bundle and its controller, and an Animator that knows the controller's states.
 namespace fig {
 int kGameObjectClass, kAnimatorClass, kControllerClass, kClothClass;
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x38;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x40]{};
+  explicit Obj(void* k = nullptr) : klass(k) {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
 };
 Obj g_bundle, g_controller{&kControllerClass}, g_animator{&kAnimatorClass};
 std::set<std::string> g_states;
@@ -1308,9 +1316,13 @@ void* g_controllerSet = nullptr;
 bool g_unloaded = false;
 void* g_controllerType = nullptr;
 
-void* load_from_file(void*, uint32_t, uint64_t) { return &g_bundle; }
-void* load_asset(void*, void* name, void* type) {
-  return pm::api::to_utf8(name) == "assets/squatter.controller" && type == g_controllerType ? &g_controller : nullptr;
+// Unity 6's engine functions take a string as a span over its characters and return an engine object as a GC handle.
+intptr_t load_from_file(pm::api::ManagedSpanWrapper*, uint32_t, uint64_t) { return pm::fake::engine_handle(&g_bundle); }
+intptr_t load_asset(void* bundle, pm::api::ManagedSpanWrapper* name, void* type) {
+  const std::u16string_view text(static_cast<const char16_t*>(name->begin), static_cast<size_t>(name->length));
+  return bundle == &g_bundle && text == u"assets/squatter.controller" && type == g_controllerType
+             ? pm::fake::engine_handle(&g_controller)
+             : 0;
 }
 void unload(void*, bool) { g_unloaded = true; }
 void ctor(void*, void*, const void*) {}
@@ -1326,7 +1338,7 @@ int32_t hash(void* name, const void*) {
 }
 bool has_state(void*, int32_t layer, int32_t h) { return layer == 0 && g_states.contains(g_names[h]); }
 void destroy_immediate(void*, bool) {}
-void cloth_setter(void*, void*) {}
+void cloth_setter(void*, pm::api::ManagedSpanWrapper*) {}
 void cloth_flag(void*, bool) {}
 void cloth_value(void*, float) {}
 void capsules(void*, void*, const void*) {}
@@ -1341,6 +1353,7 @@ const pm::sdk::EntryDesc* const kOptionalNeeds[] = {
 void start() {
   namespace map = pm::map;
   pm::fake::reset();
+  pm::fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   pm::fake::type(map::GameObject, &kGameObjectClass);
   pm::fake::type(map::Animator, &kAnimatorClass);
   pm::fake::type(map::RuntimeAnimatorController, &kControllerClass);

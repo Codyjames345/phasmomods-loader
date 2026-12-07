@@ -33,6 +33,7 @@
 #include "game_api.h"
 #include "models.h"
 #include "runtime.h"
+#include "utf16.h"
 
 #include "check.h"
 
@@ -49,10 +50,17 @@ int kCamera, kLight, kListener;
 int kGameObject, kTransform, kAnimator, kScript, kAudio, kCollider, kRigidbody, kRenderer, kSkinned, kCloth, kCapsule,
     kMaterial, kMesh, kController, kPlayerCosmetics, kVector3, kVector2, kInt32, kBoneWeight, kMatrix, kShader;
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x58;
+void be_native(void* object) { std::memcpy(static_cast<unsigned char*>(object) + kCachedPtr, &object, sizeof object); }
+
 // A fake engine object: its class first, as a real one's.
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x60]{};
+  explicit Obj(void* k = nullptr) : klass(k) { be_native(this); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
 };
 
 // The fake scene: each GameObject's transform, children, components and state; each component's GameObject.
@@ -153,7 +161,10 @@ void f_set_position(void* t, const Vector3* at, const void*) { node(g_ownerOf[t]
 Vector3 f_get_position(void* t, const void*) { return node(g_ownerOf[t]).position; }
 phasmo::Quaternion f_get_rotation(void* t, const void*) { return node(g_ownerOf[t]).rotation; }
 Vector3 f_get_lossyScale(void* t, const void*) { return node(g_ownerOf[t]).scale; }
-void f_ctor(void* go, void* name, const void*) { node(go).name = text(name); }
+void f_ctor(void* go, void* name, const void*) {
+  be_native(go);  // the constructor makes the GameObject's engine object
+  node(go).name = text(name);
+}
 void f_set_name(void* o, void* name, const void*) {
   if (g_nodes.count(o)) node(o).name = text(name);
 }
@@ -297,15 +308,23 @@ std::map<void*, std::map<std::string, void*>> g_set;  // object -> setter -> arr
 std::map<void*, bool> g_flags;
 std::vector<std::pair<std::string, float>> g_clothSettings;
 
-void* f_LoadFromFile(void* path, uint32_t crc, uint64_t offset) {
-  g_bundlePath = text(path);
-  CHECK(crc == 0 && offset == 0);
-  return g_refuseBundle ? nullptr : g_bundle;
+// A string an engine function was given as a span over its UTF-16 characters.
+std::string span_text(const api::ManagedSpanWrapper* s) {
+  const std::u16string_view chars(static_cast<const char16_t*>(s->begin), static_cast<size_t>(s->length));
+  std::string out(pm::utf16_to_utf8(chars, nullptr, 0), '\0');
+  pm::utf16_to_utf8(chars, out.data(), out.size() + 1);
+  return out;
 }
-void* f_LoadAsset(void* bundle, void* name, void* type) {
-  return bundle == g_bundle && text(name) == "assets/test.controller" && class_of_type(type) == &kController
-             ? g_controller
-             : nullptr;
+// Unity 6's engine functions return an engine object as a GC handle.
+intptr_t f_LoadFromFile(api::ManagedSpanWrapper* path, uint32_t crc, uint64_t offset) {
+  g_bundlePath = span_text(path);
+  CHECK(crc == 0 && offset == 0);
+  return g_refuseBundle ? 0 : fake::engine_handle(g_bundle);
+}
+intptr_t f_LoadAsset(void* bundle, api::ManagedSpanWrapper* name, void* type) {
+  return bundle == g_bundle && span_text(name) == "assets/test.controller" && class_of_type(type) == &kController
+             ? fake::engine_handle(g_controller)
+             : 0;
 }
 std::map<void*, int32_t> g_hideFlags;  // Object.set_hideFlags
 void f_set_hideFlags(void* o, int32_t flags, void*) { g_hideFlags[o] = flags; }
@@ -348,13 +367,19 @@ void f_applyRootMotion(void* animator, bool on, const void*) { g_animatorSetup[a
 void f_cullingMode(void* animator, int32_t mode, const void*) { g_animatorSetup[animator].second = mode; }
 void* f_get_shader(void*, const void*) { return g_shader; }
 void* g_shaderOf = nullptr;
-void f_material_ctor(void* material, void* shader, const void*) { g_shaderOf = shader ? material : nullptr; }
+void f_material_ctor(void* material, void* shader, const void*) {
+  be_native(material);  // the constructor makes the material's engine object
+  g_shaderOf = shader ? material : nullptr;
+}
 bool f_HasProperty(void*, int32_t id) { return g_shaderProperties.count(id); }
 void f_SetColor(void* material, int32_t id, phasmo::Color* c) { g_colours[material][id] = *c; }
 void f_SetFloat(void* material, int32_t id, float v) { g_floats[material][id] = v; }
 void* f_get_sharedMaterial(void* renderer, const void*) { return g_set[renderer]["material"]; }
 void* g_meshCtor = nullptr;
-void f_mesh_ctor(void* mesh, const void*) { g_meshCtor = mesh; }
+void f_mesh_ctor(void* mesh, const void*) {
+  be_native(mesh);  // the constructor makes the mesh's engine object
+  g_meshCtor = mesh;
+}
 #define SETTER(fn, key) \
   void fn(void* o, void* v, const void*) { g_set[o][key] = v; }
 SETTER(f_set_vertices, "vertices")
@@ -370,7 +395,11 @@ SETTER(f_set_sharedMaterials, "materials")
 SETTER(f_set_capsules, "capsules")
 #undef SETTER
 void f_updateOffscreen(void* o, bool on, const void*) { g_flags[o] = on; }
-void f_coefficients(void* cloth, void* v) { g_set[cloth]["coefficients"] = v; }
+std::map<void*, std::vector<Vector2>> g_coefficients;  // Cloth.set_coefficients: the span's elements
+void f_coefficients(void* cloth, api::ManagedSpanWrapper* v) {
+  const auto* first = static_cast<const Vector2*>(v->begin);
+  g_coefficients[cloth].assign(first, first + v->length);
+}
 void f_gravity(void*, bool on) { g_clothSettings.emplace_back("gravity", on ? 1.0f : 0.0f); }
 void f_bending(void*, float v) { g_clothSettings.emplace_back("bending", v); }
 void f_stretching(void*, float v) { g_clothSettings.emplace_back("stretching", v); }
@@ -424,6 +453,7 @@ void start(bool withCloth = true) {
   g_floats.clear();
   g_colours.clear();
   g_set.clear();
+  g_coefficients.clear();
   g_flags.clear();
   g_clothSettings.clear();
   g_radius.clear();
@@ -433,6 +463,7 @@ void start(bool withCloth = true) {
   g_unloaded = nullptr;
   g_events.clear();
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   type(map::GameObject, kGameObject);
   type(map::Transform, kTransform);
   type(map::Animator, kAnimator);
@@ -822,7 +853,7 @@ void cloth_builds_the_mesh_and_its_colliders() {
   CHECK(api::RefArray{g_set[renderer]["materials"]}[0] == material && g_flags[renderer]);
   void* cloth = parts.cloth;
   CHECK(cloth && klass_of(cloth) == &kCloth);
-  const api::Array<Vector2> coefficients{g_set[cloth]["coefficients"]};
+  const std::vector<Vector2>& coefficients = g_coefficients[cloth];
   CHECK(coefficients.size() == 3 && coefficients[0].x == 0 && coefficients[1].x == 5);
   CHECK(g_clothSettings.size() == 4 && g_clothSettings[1].second == 0.3f && g_clothSettings[2].second == 0.9f);
   // The sphere is on the Ignore Raycast layer at the bone plus its offset, a sphere's height.
@@ -846,19 +877,22 @@ void cloth_builds_the_mesh_and_its_colliders() {
 // and Add, then the distance and stiffness. A build without those entries still gets its cloth, without it; a point past
 // the vertices fails the cloth, as any bad index does.
 int kList = 0;
-std::map<void*, std::vector<uint32_t>> g_listItems;
-std::vector<void*> g_selfLists;
+std::vector<std::vector<uint32_t>> g_selfLists;  // what SetSelfAndInterCollisionIndices read through each wrapper
 float g_selfDistance = 0.0f, g_selfStiffness = 0.0f;
-void f_list_ctor(void* list, int32_t, const void*) { g_listItems[list].clear(); }
-void f_list_add(void* list, uint32_t v, const void*) { g_listItems[list].push_back(v); }
-void f_self_indices(void*, void* list) { g_selfLists.push_back(list); }
+void f_list_ctor(void* list, int32_t, const void*) { fake::be_value_list(list); }
+void f_list_add(void* list, uint32_t v, const void*) { fake::list_add_value(list, static_cast<int32_t>(v)); }
+// Unity 6 passes the list as its storage: the backing array's elements and the list's Count, flags 0.
+void f_self_indices(void*, api::BlittableListWrapper* list) {
+  CHECK(list->arrayWrapper.updateFlags == 0 && list->listSize <= list->arrayWrapper.size);
+  const auto* first = static_cast<const uint32_t*>(list->arrayWrapper.data);
+  g_selfLists.emplace_back(first, first + list->listSize);
+}
 void f_self_distance(void*, float v) { g_selfDistance = v; }
 void f_self_stiffness(void*, float v) { g_selfStiffness = v; }
 
 void cloth_collides_with_itself_where_asked() {
   for (const bool withSelf : {true, false}) {
     start();
-    g_listItems.clear();
     g_selfLists.clear();
     g_selfDistance = g_selfStiffness = 0.0f;
     if (withSelf) {
@@ -882,8 +916,7 @@ void cloth_collides_with_itself_where_asked() {
     std::string why;
     CHECK(api::add_cloth(anchor, mesh, make_obj(&kMaterial), settings, {}, parts, &why));
     if (withSelf) {
-      CHECK(g_selfLists.size() == 1 && klass_of(g_selfLists[0]) == &kList);
-      CHECK(!g_selfLists.empty() && g_listItems[g_selfLists[0]] == std::vector<uint32_t>({1, 2}));
+      CHECK(g_selfLists.size() == 1 && g_selfLists[0] == std::vector<uint32_t>({1, 2}));
       CHECK(g_selfDistance == 0.02f && g_selfStiffness == 0.3f);
       // Off unless asked: no distance, or no points, sets nothing.
       g_selfLists.clear();

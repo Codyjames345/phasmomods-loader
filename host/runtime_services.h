@@ -14,6 +14,9 @@ namespace pm::runtime_services {
 void api_set_reference(void* obj, int32_t offset, void* value);
 void* api_string_new(const char* utf8);
 size_t api_string_utf8(const void* str, char* out, size_t size);
+bool api_managed_span(const void* obj, const void** begin, int32_t* length);
+bool api_managed_list(const void* list, const void** data, int32_t* capacity, int32_t* count);
+void* api_unity_object(intptr_t handle);
 size_t api_array_length(const void* arr);
 void* api_array_data(void* arr);
 void* api_array_new(const char* elementTypeKey, size_t length);

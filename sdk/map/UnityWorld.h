@@ -165,22 +165,27 @@ inline constexpr pm::sdk::EntryDesc NavMeshAgent_Warp{.key = "NavMeshAgent.Warp"
                                                       .owner = "NavMeshAgent", .name = "Warp",
                                                       .params = NavMeshAgent_SetDestination_params};
 
-// The runtime has no metadata for an icall, so its params are never matched: they fix the arity of
-// its wrapper.
-inline constexpr const char* NavMeshAgent_out_Vector3[] = {"out Vector3"};
+// The NavMeshAgent icalls' params are those of their managed externs: the agent's native pointer first (IntPtr), as
+// Unity 6000.0's own UnityEngine.AIModule declares them (sdk/api/game_api.h, Icall, says how each passes).
+inline constexpr const char* NavMeshAgent_self_out_Vector3[] = {"IntPtr", "out Vector3"};
+inline constexpr const char* NavMeshAgent_self[] = {"IntPtr"};
 
 /// The velocity the agent wants to move at, written to the Vector3 given: the engine function behind
-/// the desiredVelocity getter, whose managed body this build strips. Inferred: Unity's documented API
-/// (Custom Ghosts has called it by this name since 2026-10-20).
+/// the desiredVelocity getter, get_desiredVelocity_Injected(IntPtr _unity_self, out Vector3 ret). Inferred: Unity's
+/// documented API; Unity 6000.0's own UnityEngine.AIModule declares it; on Unity 2022.3 Custom Ghosts called its
+/// earlier shape in the game from 2026-10-20.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_desiredVelocity_Injected{
-    .key = "NavMeshAgent.get_desiredVelocity_Injected", .kind = pm::sdk::Kind::Icall,
-    .name = "UnityEngine.AI.NavMeshAgent::get_desiredVelocity_Injected", .params = NavMeshAgent_out_Vector3};
+    .key = "NavMeshAgent.get_desiredVelocity_Injected", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_desiredVelocity_Injected",
+    .params = NavMeshAgent_self_out_Vector3};
 
 /// How fast the agent turns, degrees a second: the engine function behind the angularSpeed getter,
-/// whose managed body this build strips. Inferred: Unity's documented API.
-inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_angularSpeed{.key = "NavMeshAgent.get_angularSpeed",
-                                                                  .kind = pm::sdk::Kind::Icall,
-                                                                  .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed"};
+/// get_angularSpeed_Injected(IntPtr _unity_self). Inferred: Unity's documented API; Unity 6000.0's own
+/// UnityEngine.AIModule declares it.
+inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_angularSpeed{
+    .key = "NavMeshAgent.get_angularSpeed", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed_Injected",
+    .params = NavMeshAgent_self};
 
 /// Unity's rigid body (UnityEngine.PhysicsModule). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody{.key = "Rigidbody", .name = "Rigidbody",
@@ -447,11 +452,11 @@ struct NavMeshAgent {
   static constexpr pm::api::Method<pm::map::NavMeshAgent_set_speed, void(pm::api::Ref<pm::map::NavMeshAgent>, float)> set_speed{};
   /// set_acceleration(agent, metresPerSecondSquared). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::NavMeshAgent_set_acceleration, void(pm::api::Ref<pm::map::NavMeshAgent>, float)> set_acceleration{};
-  /// get_desiredVelocity_Injected(agent, &out): the velocity it wants into `out`. Unresolved: does
-  /// nothing.
+  /// get_desiredVelocity_Injected(agent, &out): the velocity it wants into `out`. Null or destroyed agent, or
+  /// unresolved: leaves `out` as it was.
   static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_desiredVelocity_Injected, void(pm::api::Object, Vector3*)>
       get_desiredVelocity_Injected{};
-  /// get_angularSpeed(agent). Unresolved: 0.
+  /// get_angularSpeed(agent). Null or destroyed agent, or unresolved: 0.
   static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_angularSpeed, float(pm::api::Object)> get_angularSpeed{};
   /// get_speed(agent): its top speed in metres a second. Unresolved: 0.
   static constexpr pm::api::Method<pm::map::NavMeshAgent_get_speed, float(pm::api::Ref<pm::map::NavMeshAgent>)> get_speed{};

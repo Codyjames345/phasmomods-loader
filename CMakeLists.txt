@@ -585,6 +585,10 @@ add_library(pm_fake_mod_2_6 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_2_6 PRIVATE pmmod)
 target_compile_definitions(pm_fake_mod_2_6 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 6u)")
 pm_options(pm_fake_mod_2_6)
+add_library(pm_fake_mod_2_7 SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_2_7 PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_2_7 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 7u)")
+pm_options(pm_fake_mod_2_7)
 # And as built against the first contract (version 1, no minor), for gamecheck's version check.
 add_library(pm_fake_mod_1 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_1 PRIVATE pmmod)
@@ -670,6 +674,7 @@ target_link_libraries(mods_test PRIVATE minhook bcrypt)
 target_compile_definitions(mods_test PRIVATE PM_FAKE_MOD="$<TARGET_FILE:pm_fake_mod>"
   PM_FAKE_MOD_2_0="$<TARGET_FILE:pm_fake_mod_2_0>" PM_FAKE_MOD_2_1="$<TARGET_FILE:pm_fake_mod_2_1>"
   PM_FAKE_MOD_2_2="$<TARGET_FILE:pm_fake_mod_2_2>" PM_FAKE_MOD_2_6="$<TARGET_FILE:pm_fake_mod_2_6>"
+  PM_FAKE_MOD_2_7="$<TARGET_FILE:pm_fake_mod_2_7>"
   PM_FAKE_MOD_OPTIONAL="$<TARGET_FILE:pm_fake_mod_optional>" PM_FAKE_MOD_VOICE="$<TARGET_FILE:pm_fake_mod_voice>"
   PM_FAKE_MOD_PLAIN="$<TARGET_FILE:pm_fake_mod_plain>"
   PM_FAKE_MOD_ZERO="$<TARGET_FILE:pm_fake_mod_zero>" PM_FAKE_MOD_LOW="$<TARGET_FILE:pm_fake_mod_low>"
@@ -681,7 +686,7 @@ target_compile_definitions(mods_test PRIVATE PM_FAKE_MOD="$<TARGET_FILE:pm_fake_
   PM_FAKE_MOD_THROWS="$<TARGET_FILE:pm_fake_mod_throws>" PM_FAKE_MOD_THROWS_REQUIRES="$<TARGET_FILE:pm_fake_mod_throws_requires>"
   PM_FAKE_MOD_1="$<TARGET_FILE:pm_fake_mod_1>" PM_FAKE_MOD_OLD_EXPORTS="$<TARGET_FILE:pm_fake_mod_old_exports>"
   PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_2_2 pm_fake_mod_2_6 pm_fake_mod_optional pm_fake_mod_voice
+add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_2_2 pm_fake_mod_2_6 pm_fake_mod_2_7 pm_fake_mod_optional pm_fake_mod_voice
   pm_fake_mod_plain pm_fake_mod_zero pm_fake_mod_low pm_fake_mod_bundled_low pm_fake_mod_bundled_low_two
   pm_fake_mod_hash_one pm_fake_mod_hash_two pm_fake_mod_hash_three pm_fake_mod_latecomer
   pm_fake_mod_high pm_fake_mod_throws pm_fake_mod_throws_requires pm_fake_mod_old_exports)
@@ -750,6 +755,7 @@ add_test(NAME wrapper_arity_matches_entry COMMAND ${CMAKE_COMMAND} -DBUILD=${CMA
   -P ${CMAKE_SOURCE_DIR}/tests/compile_fail_test.cmake)
 set_tests_properties(wrapper_arity_matches_entry PROPERTIES ENVIRONMENT "${PM_COMPILER_ENVIRONMENT}")
 pm_test(sdk_types)
+pm_test(gc_handle_table)
 target_link_libraries(sdk_types_test PRIVATE pmsdk_resolver)
 pm_test(sdk_resolver)
 target_link_libraries(sdk_resolver_test PRIVATE pmsdk_resolver)

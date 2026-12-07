@@ -120,15 +120,19 @@ inline constexpr pm::sdk::EntryDesc SkinnedMeshRenderer{.key = "SkinnedMeshRende
                                                         .assembly = "UnityEngine.CoreModule", .ns = "UnityEngine",
                                                         .base = &Renderer};
 
-inline constexpr const char* SkinnedMeshRenderer_BakeMesh_params[] = {"Mesh", "bool"};
+// The rendering icalls' params are those of their managed externs: each engine object as its native pointer (IntPtr),
+// a string as a span (ref ManagedSpanWrapper) and a struct by reference (in or out), as Unity 6000.0's own
+// UnityEngine.CoreModule declares them (sdk/api/game_api.h, Icall, says how each passes).
+inline constexpr const char* SkinnedMeshRenderer_BakeMesh_params[] = {"IntPtr", "IntPtr", "bool"};
 
 /// The engine function behind SkinnedMeshRenderer.BakeMesh(mesh, useScale): writes the renderer's mesh,
 /// as it is posed now, into `mesh`. The runtime registers it even where the game's code strips the
-/// managed method. Inferred: Unity's documented API.
-inline constexpr pm::sdk::EntryDesc SkinnedMeshRenderer_BakeMesh{.key = "SkinnedMeshRenderer.BakeMesh",
-                                                                 .kind = pm::sdk::Kind::Icall,
-                                                                 .name = "UnityEngine.SkinnedMeshRenderer::BakeMesh",
-                                                                 .params = SkinnedMeshRenderer_BakeMesh_params};
+/// managed method: BakeMesh_Injected(IntPtr _unity_self, IntPtr mesh, bool useScale). Inferred: Unity's documented
+/// API; Unity 6000.0's own UnityEngine.CoreModule declares it.
+inline constexpr pm::sdk::EntryDesc SkinnedMeshRenderer_BakeMesh{
+    .key = "SkinnedMeshRenderer.BakeMesh", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "SkinnedMeshRenderer", .name = "UnityEngine.SkinnedMeshRenderer::BakeMesh_Injected",
+    .params = SkinnedMeshRenderer_BakeMesh_params};
 
 /// The component that holds the mesh a MeshRenderer draws (UnityEngine.CoreModule). Inferred: Unity's
 /// documented API.
@@ -190,38 +194,49 @@ inline constexpr pm::sdk::EntryDesc Material_SetTextureImpl{
     .key = "Material.SetTextureImpl", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kOptional, .owner = "Material",
     .name = "SetTextureImpl", .params = Material_SetTextureImpl_params};
 
+inline constexpr const char* Material_HasProperty_params[] = {"IntPtr", "int"};
+
 /// Whether the material's shader has the property (by its id): the engine function of
-/// Material.HasProperty(int). Inferred: Unity's documented API; Spectral Flame has called it by this
-/// name in the game since 2026-10-20.
-inline constexpr pm::sdk::EntryDesc Material_HasProperty{.key = "Material.HasProperty", .kind = pm::sdk::Kind::Icall,
-                                                         .name = "UnityEngine.Material::HasProperty",
-                                                         .params = UnityRendering_int};
+/// Material.HasProperty(int), HasProperty_Injected(IntPtr _unity_self, int nameID). Inferred: Unity's documented
+/// API; Unity 6000.0's own UnityEngine.CoreModule declares it; on Unity 2022.3 Spectral Flame called its earlier
+/// shape in the game from 2026-10-20.
+inline constexpr pm::sdk::EntryDesc Material_HasProperty{
+    .key = "Material.HasProperty", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Material",
+    .name = "UnityEngine.Material::HasProperty_Injected", .params = Material_HasProperty_params};
 
-inline constexpr const char* Material_ColorImpl_params[] = {"int", "Color"};
+inline constexpr const char* Material_GetColorImpl_params[] = {"IntPtr", "int", "out Color"};
+inline constexpr const char* Material_SetColorImpl_params[] = {"IntPtr", "int", "in Color"};
 
-/// The colour of a shader property (by its id), written to the Color its second argument points at:
-/// the engine function behind Material.GetColor. Inferred: from its name; Spectral Flame has called
-/// it by this name in the game since 2026-10-20.
-inline constexpr pm::sdk::EntryDesc Material_GetColorImpl{.key = "Material.GetColorImpl", .kind = pm::sdk::Kind::Icall,
-                                                          .name = "UnityEngine.Material::GetColorImpl_Injected",
-                                                          .params = Material_ColorImpl_params};
+/// The colour of a shader property (by its id), written to the Color its third argument points at:
+/// the engine function behind Material.GetColor, GetColorImpl_Injected(IntPtr _unity_self, int name, out Color ret).
+/// Inferred: Unity 6000.0's own UnityEngine.CoreModule declares it; on Unity 2022.3 Spectral Flame called its earlier
+/// shape in the game from 2026-10-20.
+inline constexpr pm::sdk::EntryDesc Material_GetColorImpl{
+    .key = "Material.GetColorImpl", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Material",
+    .name = "UnityEngine.Material::GetColorImpl_Injected", .params = Material_GetColorImpl_params};
 
-/// Sets the colour of a shader property (by its id) from the Color its second argument points at: the
-/// engine function behind Material.SetColor. Inferred: from its name; Spectral Flame has called it by
-/// this name in the game since 2026-10-20.
-inline constexpr pm::sdk::EntryDesc Material_SetColorImpl{.key = "Material.SetColorImpl", .kind = pm::sdk::Kind::Icall,
-                                                          .name = "UnityEngine.Material::SetColorImpl_Injected",
-                                                          .params = Material_ColorImpl_params};
+/// Sets the colour of a shader property (by its id) from the Color its third argument points at: the
+/// engine function behind Material.SetColor, SetColorImpl_Injected(IntPtr _unity_self, int name, in Color value).
+/// Inferred: Unity 6000.0's own UnityEngine.CoreModule declares it; on Unity 2022.3 Spectral Flame called its earlier
+/// shape in the game from 2026-10-20.
+inline constexpr pm::sdk::EntryDesc Material_SetColorImpl{
+    .key = "Material.SetColorImpl", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Material",
+    .name = "UnityEngine.Material::SetColorImpl_Injected", .params = Material_SetColorImpl_params};
 
-inline constexpr const char* Shader_PropertyToID_params[] = {"string"};
+/// Unity's shader (UnityEngine.CoreModule), an Object. Inferred: Unity's documented API.
+inline constexpr pm::sdk::EntryDesc Shader{.key = "Shader", .name = "Shader", .assembly = "UnityEngine.CoreModule",
+                                           .ns = "UnityEngine", .base = &UnityObject};
+
+inline constexpr const char* Shader_PropertyToID_params[] = {"ref ManagedSpanWrapper"};
 
 /// The id of a shader property's name, the same for every material while the game runs: the engine
-/// function of Shader.PropertyToID. Static. Inferred: Unity's documented API; Spectral Flame has
-/// called it by this name in the game since 2026-10-20.
-inline constexpr pm::sdk::EntryDesc Shader_PropertyToID{.key = "Shader.PropertyToID", .kind = pm::sdk::Kind::Icall,
-                                                        .flags = pm::sdk::kStatic,
-                                                        .name = "UnityEngine.Shader::PropertyToID",
-                                                        .params = Shader_PropertyToID_params};
+/// function of Shader.PropertyToID, PropertyToID_Injected(ref ManagedSpanWrapper name). Static. Inferred: Unity's
+/// documented API; Unity 6000.0's own UnityEngine.CoreModule declares it, and the game's own Shader.PropertyToID
+/// passes the name so (decompiled on 6000.0.71f1); on Unity 2022.3 Spectral Flame called its earlier shape in the
+/// game from 2026-10-20.
+inline constexpr pm::sdk::EntryDesc Shader_PropertyToID{
+    .key = "Shader.PropertyToID", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Shader",
+    .name = "UnityEngine.Shader::PropertyToID_Injected", .params = Shader_PropertyToID_params};
 
 // The flame shaders' properties (ShaderProperty entries, sdk/systems/scene.md): each a property a shader
 // of the game's has, by its name, checked offline in the shaders of the Tanglewood_Street_House
@@ -528,7 +543,7 @@ inline constexpr pm::sdk::EntryDesc SkinnedMeshRenderer_set_updateWhenOffscreen{
     .owner = "SkinnedMeshRenderer", .name = "set_updateWhenOffscreen", .params = UnityRendering_bool};
 
 inline constexpr const char* Material_Shader[] = {"Shader"};
-inline constexpr const char* Material_SetFloatImpl_params[] = {"int", "float"};
+inline constexpr const char* Material_SetFloatImpl_params[] = {"IntPtr", "int", "float"};
 
 /// The constructor Material(Shader): a new material of that shader with the shader's default values. Run it on an
 /// object the Material type made. Inferred: Unity's documented API.
@@ -540,11 +555,12 @@ inline constexpr pm::sdk::EntryDesc Material_ctor_Shader{.key = "Material.ctor(S
 inline constexpr pm::sdk::EntryDesc Material_get_shader{.key = "Material.get_shader", .kind = pm::sdk::Kind::Method,
                                                         .owner = "Material", .name = "get_shader"};
 
-/// Sets a float shader property (by its id): the engine function behind Material.SetFloat. Inferred: Unity's
-/// documented API.
-inline constexpr pm::sdk::EntryDesc Material_SetFloatImpl{.key = "Material.SetFloatImpl", .kind = pm::sdk::Kind::Icall,
-                                                          .name = "UnityEngine.Material::SetFloatImpl",
-                                                          .params = Material_SetFloatImpl_params};
+/// Sets a float shader property (by its id): the engine function behind Material.SetFloat,
+/// SetFloatImpl_Injected(IntPtr _unity_self, int name, float value). Inferred: Unity's documented API; Unity
+/// 6000.0's own UnityEngine.CoreModule declares it.
+inline constexpr pm::sdk::EntryDesc Material_SetFloatImpl{
+    .key = "Material.SetFloatImpl", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Material",
+    .name = "UnityEngine.Material::SetFloatImpl_Injected", .params = Material_SetFloatImpl_params};
 
 /// Unity's face culling modes (UnityEngine.CoreModule, UnityEngine.Rendering), the values a shader's cull property
 /// takes. Inferred: Unity's documented API.
@@ -707,7 +723,8 @@ struct Matrix4x4 {
 struct SkinnedMeshRenderer {
   /// The type: type_object() for Component.GetComponent. Unresolved: null.
   static constexpr pm::api::Type<pm::map::SkinnedMeshRenderer> type{};
-  /// BakeMesh(skinned, mesh, useScale): writes the posed mesh into `mesh`. Unresolved: does nothing.
+  /// BakeMesh(skinned, mesh, useScale): writes the posed mesh into `mesh`. Either null or destroyed: does nothing.
+  /// Unresolved: does nothing.
   static constexpr pm::api::Icall<pm::map::SkinnedMeshRenderer_BakeMesh, void(pm::api::Object, pm::api::Ref<pm::map::Mesh>, bool)> BakeMesh{};
   /// set_sharedMesh(skinned, mesh). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::SkinnedMeshRenderer_set_sharedMesh, void(pm::api::Ref<pm::map::SkinnedMeshRenderer>, pm::api::Ref<pm::map::Mesh>)> set_sharedMesh{};
@@ -746,12 +763,12 @@ struct Material {
   static constexpr pm::api::Method<pm::map::Material_GetTextureImpl, pm::api::Ref<pm::map::Texture>(pm::api::Ref<pm::map::Material>, int32_t)> GetTextureImpl{};
   /// SetTextureImpl(material, id, texture). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::Material_SetTextureImpl, void(pm::api::Ref<pm::map::Material>, int32_t, pm::api::Ref<pm::map::Texture>)> SetTextureImpl{};
-  /// HasProperty(material, id). Unresolved: false.
+  /// HasProperty(material, id). Null or destroyed material, or unresolved: false.
   static constexpr pm::api::Icall<pm::map::Material_HasProperty, bool(pm::api::Object, int32_t)> HasProperty{};
-  /// GetColorImpl(material, id, &out). Unresolved: leaves `out` as it was.
+  /// GetColorImpl(material, id, &out). Null or destroyed material, or unresolved: leaves `out` as it was.
   static constexpr pm::api::Icall<pm::map::Material_GetColorImpl, void(pm::api::Object, int32_t, Color*)> GetColorImpl{};
-  /// SetColorImpl(material, id, &colour): the Color by reference, so pass a copy. Unresolved: does
-  /// nothing.
+  /// SetColorImpl(material, id, &colour): the Color by reference, which the engine only reads. Null or destroyed
+  /// material, or unresolved: does nothing.
   static constexpr pm::api::Icall<pm::map::Material_SetColorImpl, void(pm::api::Object, int32_t, Color*)> SetColorImpl{};
   /// The type: make() for a new one, then ctor_Shader; make_array() for a Material[]. Unresolved: null.
   static constexpr pm::api::Type<pm::map::Material> type{};
@@ -759,7 +776,7 @@ struct Material {
   static constexpr pm::api::Method<pm::map::Material_ctor_Shader, void(pm::api::Ref<pm::map::Material>, pm::api::Object)> ctor_Shader{};
   /// get_shader(material). Unresolved: null.
   static constexpr pm::api::Method<pm::map::Material_get_shader, pm::api::Object(pm::api::Ref<pm::map::Material>)> get_shader{};
-  /// SetFloatImpl(material, id, value). Unresolved: does nothing.
+  /// SetFloatImpl(material, id, value). Null or destroyed material, or unresolved: does nothing.
   static constexpr pm::api::Icall<pm::map::Material_SetFloatImpl, void(pm::api::Object, int32_t, float)> SetFloatImpl{};
 };
 
@@ -782,7 +799,7 @@ struct LitShader {
 
 /// Shaders.
 struct Shader {
-  /// PropertyToID(name), `name` a System.String (pm::api::make_string). Unresolved: 0.
+  /// PropertyToID(name), `name` a System.String (pm::api::make_string), passed as its characters. Unresolved: 0.
   static constexpr pm::api::Icall<pm::map::Shader_PropertyToID, int32_t(pm::api::Object)> PropertyToID{};
 };
 

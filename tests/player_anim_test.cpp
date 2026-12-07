@@ -4,6 +4,7 @@
 // old inside the mixer. The Animator's outputs never change after the first, since a body whose output was removed
 // after each dance kept a wrong held-item pose afterwards (the user's live test, 2026-11-14). The game's side is in
 // sdk/systems/players.md, "The body". Run: build\player_anim_test.exe
+#include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -30,9 +31,17 @@ namespace anim = pm::api::anim;
 namespace map = pm::map;
 namespace fake = pm::fake;
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x38;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x40]{};
+  Obj() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
 };
 constexpr int32_t kPlayerAnimator = 0x08;
 
@@ -70,7 +79,8 @@ uintptr_t g_next = 1;
 uintptr_t id(void* handle) { return reinterpret_cast<uintptr_t>(handle); }
 bool graph_alive(uintptr_t g) { return g_graphs.count(g) && g_graphs[g].alive; }
 
-void fake_create(void*, phasmo::PlayableGraph* out) {
+// Unity 6 passes a name as a span over its characters.
+void fake_create(pm::api::ManagedSpanWrapper*, phasmo::PlayableGraph* out) {
   out->handle = reinterpret_cast<void*>(g_next);
   out->version = 1;
   g_graphs[g_next++] = Graph{};
@@ -78,7 +88,7 @@ void fake_create(void*, phasmo::PlayableGraph* out) {
 void fake_destroy(phasmo::PlayableGraph* g) { g_graphs[id(g->handle)].alive = false; }
 void fake_play(phasmo::PlayableGraph* g) { g_graphs[id(g->handle)].playing = true; }
 bool fake_valid(phasmo::PlayableGraph* g) { return graph_alive(id(g->handle)); }
-bool fake_create_output(phasmo::PlayableGraph* g, void*, phasmo::PlayableOutputHandle* out) {
+bool fake_create_output(phasmo::PlayableGraph* g, pm::api::ManagedSpanWrapper*, phasmo::PlayableOutputHandle* out) {
   out->handle = reinterpret_cast<void*>(g_next);
   out->version = 1;
   g_outputs[g_next++] = Output{.graph = id(g->handle)};
@@ -185,6 +195,7 @@ bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 void give() {
   anim::stop_all_player_anims();
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   g_graphs.clear();
   g_outputs.clear();
   g_playables.clear();

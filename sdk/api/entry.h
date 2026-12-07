@@ -112,8 +112,10 @@ struct EntryDesc {
   // no fields to go by).
   const char* type = nullptr;
   // A method's parameter types. Empty means the method is matched by name alone, at any arity, so
-  // overloads make it Ambiguous. An icall's are never matched (the runtime has no metadata for one);
-  // like a method's, they fix the number of arguments its wrapper takes (sdk/api/game_api.h).
+  // overloads make it Ambiguous. An icall's are those of the managed extern its owner declares, matched
+  // exactly (a build that stripped the extern cannot prove them: Result::undeclared); they fix the number
+  // of arguments its wrapper takes and how each one passes (sdk/api/game_api.h, Icall). An icall's `type`,
+  // when given, is the extern's return type, matched too.
   std::span<const char* const> params{};
   std::span<const char* const> fieldTypes{};  // a Type found by shape: field types it must have
   std::span<const char* const> values{};      // an enum Type found by shape: value names it must have

@@ -47,6 +47,8 @@ void reset();
 /// set_reference stores the reference and counts the write (see barrier_writes), and
 /// inside_entry answers what set_inside says, else 0. The runtime services of version 2.1 work on the fake's memory:
 /// string_new and string_utf8 convert between UTF-8 and UTF-16 as the host does; string_utf8,
+/// managed_span (a string's characters or any array's elements), managed_list (any list's storage) and unity_object
+/// (engine_handle's handles) are version 2.8's;
 /// array_length, array_data, list_count and list_items check that they were given a fake string,
 /// array or list, and answer 0 or null otherwise, logged once per kind until reset; type_object gives
 /// one fake System.Type per class; object_new gives a zeroed object of 0x200 bytes and array_new an
@@ -177,8 +179,15 @@ void* collection(int32_t count);
 void* struct_list(size_t elementSize, size_t count);
 /// A new fake System.Collections.Generic.List holding `items`, freed by reset.
 void* list(const std::vector<void*>& items);
+/// What a Unity 6 engine function returns for `object` (an IntPtr GC handle), as the host contract's unity_object
+/// reads it back: the address of a slot holding the object, or with `tagged` a handle with bit 0 set, as the runtime's
+/// own GC handles are. 0 for null. Valid until reset.
+intptr_t engine_handle(void* object, bool tagged = false);
 /// A new fake List of 32-bit values (a List<GhostType>, say) holding `values`, freed by reset.
 void* value_list(const std::vector<int32_t>& values);
+/// Makes `object`, one object_new made, an empty fake List of 32-bit values, as a List<UInt32> constructor would: the
+/// list services, list_add_value and list_values then take it. Its class becomes the fake's List class.
+void be_value_list(void* object);
 /// What a value_list holds now, in order (empty for any other list).
 std::vector<int32_t> list_values(const void* list);
 /// What a list of references holds now, in order (empty for a value_list).

@@ -2,6 +2,7 @@
 // where the camera sits, how it eases and how a wall pulls it in, and over the fake backend a view that copies the
 // player's camera, draws the body, follows the head, and on its end gives the player their own camera back exactly as
 // it was. The game's side is in sdk/systems/media.md. Run: build\third_person_test.exe
+#include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -72,9 +73,18 @@ void the_ease_is_smooth_and_bounded() {
 
 // ---- Over the fake game ----
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x78;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x80]{};
+  Obj() { be_native(); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
+  void be_native() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
 };
 template <class T>
 T& at(void* o, int32_t offset) {
@@ -156,6 +166,7 @@ void fake_destroy(void* o, float) {
 
 void give() {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   for (Obj* o : g_made) delete o;
   g_made.clear();
   g_destroyed.clear();
