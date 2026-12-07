@@ -253,11 +253,11 @@ class Resolver {
         continue;
       }
       if (fact.is == Fact::Is::IsNot) {
-        if (d.kind != Kind::Field) return missing(r, "an IsNot fact applies to a field");
+        if (d.kind != Kind::Field && d.kind != Kind::Method)
+          return missing(r, "an IsNot fact applies to a field or a method");
         const EntryDesc* other = fact.method ? entries_[index_.at(fact.method)] : nullptr;
-        if (!other || other->kind != Kind::Field || !other->owner || !d.owner ||
-            std::string_view(other->owner) != d.owner)
-          return missing(r, "an IsNot fact names a field entry of the same owner");
+        if (!other || other->kind != d.kind || !other->owner || !d.owner || std::string_view(other->owner) != d.owner)
+          return missing(r, std::format("an IsNot fact names a {} entry of the same owner", kind_name(d.kind)));
         if (fact.negate) return missing(r, "a negated IsNot fact is not supported");
         continue;
       }
@@ -824,11 +824,15 @@ class Resolver {
       }
       return unread.empty() ? Verdict::No : unreadable(unread);
     }
-    // IsNot: the candidate is not the field the other entry resolved to. It reads no code. An entry that
-    // did not resolve blocks this one before any fact runs, as every entry a fact names does.
+    // IsNot: the candidate is not the field or method the other entry resolved to (a method by its code, so an
+    // alias at the same RVA is it too). It reads no code. An entry that did not resolve blocks this one before any
+    // fact runs, as every entry a fact names does.
     if (fact.is == Fact::Is::IsNot) {
       const Result& other = result_of(fact.method);
-      return other.type == c.type && other.member == c.member ? Verdict::No : Verdict::Yes;
+      if (other.type != c.type) return Verdict::Yes;
+      const bool method = entries_[index_.at(fact.method)]->kind == Kind::Method;
+      const bool same = other.member == c.member || (method && type.methods[c.member].rva == other.rva);
+      return same ? Verdict::No : Verdict::Yes;
     }
     // Compares: the candidate's own code, read in full, holds a cmp with the enum value's number.
     // A leaf the exception table does not list is read for its calls only, so it cannot decide.

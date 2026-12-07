@@ -1805,6 +1805,60 @@ void is_not_fact_narrows_by_a_resolved_field() {
   }
 }
 
+// IsNot on a method, as GhostHuntState.KeepNearest uses it: the hunt's step calls two look-alikes, and the one
+// another entry told apart (by a caller only it has) is not the one meant. A negated call fact could not say this
+// (no call found is no proof), but a method another entry found is positively not this one. It fails closed as on a
+// field: blocked while that entry is unresolved, and it names only a method entry of the same owner.
+void is_not_fact_narrows_by_a_resolved_method() {
+  ModelBuilder m;
+  const int ai = m.type("Assembly-CSharp", "", "GhostAI");
+  m.method(ai, "Picker", "void", {}, 0x1100);
+  m.method(ai, "Hunting", "void", {}, 0x1200);
+  m.method(ai, "ദശ", "void", {}, 0x1300);
+  m.method(ai, "സറ", "void", {}, 0x1400);
+  m.field(ai, "ബഹ", "bool", 0x40);
+  Code code;
+  code.function(0x1100, join({rel(0x1100, {0xE8}, 0x1300), kRet}));
+  code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1300), rel(0x1205, {0xE8}, 0x1400), kRet}));
+  code.function(0x1300, join({kLoad40, kRet}));
+  code.function(0x1400, join({kLoad40, kLoad40, kRet}));  // not a twin of the other
+  static constexpr EntryDesc picker{.key = "GhostAI.Picker", .kind = Kind::Method, .owner = "GhostAI",
+                                    .name = "Picker"};
+  static constexpr Fact doorFacts[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"},
+                                       {.is = Fact::Is::CalledBy, .method = "GhostAI.Picker"}};
+  static constexpr EntryDesc door{.key = "GhostAI.Door", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                  .facts = doorFacts};
+  static constexpr Fact keepFacts[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"},
+                                       {.is = Fact::Is::IsNot, .method = "GhostAI.Door"}};
+  static constexpr EntryDesc keep{.key = "GhostAI.Keep", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                  .facts = keepFacts};
+  {
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &picker, &door, &keep}, m.build());
+    CHECK(r.find("GhostAI.Door")->status == Status::Resolved && r.find("GhostAI.Door")->rva == 0x1300);
+    CHECK(r.find("GhostAI.Keep")->status == Status::Resolved && r.find("GhostAI.Keep")->rva == 0x1400);
+  }
+  {  // Without it the step's two callees are both the entry.
+    static constexpr Fact calledBy[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"}};
+    static constexpr EntryDesc both{.key = "GhostAI.Keep", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                    .facts = calledBy};
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &both}, m.build());
+    CHECK(r.find("GhostAI.Keep")->status == Status::Ambiguous);
+  }
+  {  // The other entry did not resolve: nothing is accepted.
+    static constexpr EntryDesc gone{.key = "GhostAI.Door", .kind = Kind::Method, .owner = "GhostAI", .name = "നമ"};
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &gone, &keep}, m.build());
+    CHECK(r.find("GhostAI.Keep")->status == Status::Blocked);
+  }
+  {  // A method's IsNot names a method entry of the same owner, never a field.
+    static constexpr EntryDesc known{.key = "GhostAI.Known", .kind = Kind::Field, .owner = "GhostAI", .name = "ബഹ"};
+    static constexpr Fact notField[] = {{.is = Fact::Is::IsNot, .method = "GhostAI.Known"}};
+    static constexpr EntryDesc wrong{.key = "GhostAI.Wrong", .kind = Kind::Method, .owner = "GhostAI",
+                                     .type = "void", .facts = notField};
+    const Resolution r = code.run({&kGhostAI, &known, &wrong}, m.build());
+    CHECK(r.find("GhostAI.Wrong")->status == Status::Missing);
+  }
+}
+
 // IsNot over real code, as GhostAI.interactionBoost uses it: a Loads fact matches every bool a method
 // reads, and IsNot facts naming the ones already told apart leave the one meant. A bool the method comes
 // to read after an update leaves the entry Ambiguous (sdk/README.md), never a silent pick.
@@ -2599,6 +2653,7 @@ int main() {
   moves_const_fact_fails_closed();
   moves_const_fact_must_fit();
   is_not_fact_narrows_by_a_resolved_field();
+  is_not_fact_narrows_by_a_resolved_method();
   is_not_narrows_a_loads_fact_over_code();
   compares_fact_fails_closed();
   compares_fact_must_fit();

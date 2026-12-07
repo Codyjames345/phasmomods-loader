@@ -1067,6 +1067,7 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &GhostHuntState_StartPick,
     &GhostHuntState_TargetPick,
     &GhostHuntState_Chase,
+    &GhostHuntState_DoorPick,
     &GhostHuntState_KeepNearest,
     &Player_wished,
     &NavMeshPath,

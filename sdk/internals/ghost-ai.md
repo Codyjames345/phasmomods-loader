@@ -336,7 +336,7 @@ numbers are in the gitignored `re/dump`.
     `searchTarget` hiding in the closet being searched; and a step that kills players it hears, which runs
     for the Kormos's `ghostType` alone. Two other callers are uncalled look-alikes.
   - Every live writer of `target` and `searchTarget` sets one of these: the player `SetTarget` is given by
-    `GhostHuntState.TargetPick`; the player `Listen` or a door step picks, both gated by
+    `GhostHuntState.TargetPick`; the player `Listen` or the door pick (`GhostHuntState.DoorPick`) picks, both gated by
     `GhostHuntState.TargetAllows`; the hunt's kept player (`StartPick`, then `KeepNearest`); or a copy of one
     of the two fields. A Kormos-only step sets the search target from what it hears. The rest clear them.
   - So for the Banshee's `ghostType`, while its target is alive, in the house and not killed, `TargetAllows`

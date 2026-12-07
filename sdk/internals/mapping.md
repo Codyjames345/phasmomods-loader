@@ -164,12 +164,16 @@ check the entry declares.
      migrated, are the net. A negated `Compares` is refused (`Missing`): the reader sees only `cmp`
      with an immediate, not a `test` against 0, a compare of two registers, a `sub` or `dec` before a
      jump, or a jump table, so "does not compare" cannot fail closed.
-   - `IsNot` names a Field entry of the same owner: the candidate is not the field that entry resolved
+   - `IsNot` on a field names a Field entry of the same owner: the candidate is not the field that entry resolved
      to. It narrows a cross-type fact (which matches every field at the offsets its method touches, in
      any object) by fields already told apart, so an entry may name each field it knows the method also
      reads (`GhostAI.interactionBoost`, whose one writer is a coroutine no entry can name). While the
      named entry is unresolved this one is `Blocked`, and a new field the method comes to read leaves it
-     `Ambiguous`, so it fails closed.
+     `Ambiguous`, so it fails closed. On a method it names a Method entry of the same owner, for two
+     look-alikes that the same method calls where only one has a fact of its own: the other is mapped by
+     that fact and the first names it (`GhostHuntState.KeepNearest`, which is not the door step that
+     `GhostHuntState.TargetPick` also calls). This is not a negated `Calls`: it rests on an entry found
+     by a positive fact, never on a call that was not seen.
    - `negate` turns a fact around. A negated **field** fact removes a candidate only for an access
      through `this`; an access through any other register leaves it undecided. Negated `Calls` and
      `CalledBy` facts are not supported yet (the reader does not see indirect or virtual calls), and

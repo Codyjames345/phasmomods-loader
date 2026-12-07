@@ -79,9 +79,9 @@ enum class Visibility : uint8_t {
 // method: the candidate is called (or jumped to) directly from another method of its own type, which
 // the obfuscator's uncalled decoys never are. `Compares` names an EnumValue entry, not a method: the
 // candidate method's own code compares something with that value's number (a cmp with it as an
-// immediate), as a handler that acts for one ghost type tests the type it acts for. `IsNot` names a
-// Field entry of the same owner, not a method: the candidate is not the field that entry resolved to, so
-// a cross-type fact that matches several fields can be narrowed by the ones already told apart. While
+// immediate), as a handler that acts for one ghost type tests the type it acts for. `IsNot` names an
+// entry of the same kind (Field or Method) and owner: the candidate is not the member that entry resolved to, so
+// a fact that matches several members can be narrowed by the ones already told apart. While
 // that entry is unresolved this one is Blocked, as for any entry a fact names. `MovesConst` names no method: the
 // candidate method's own code moves the number `value` into a register or a place, for look-alikes that differ only in
 // their constants.

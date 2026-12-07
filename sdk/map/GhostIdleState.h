@@ -79,9 +79,11 @@ inline constexpr pm::sdk::EntryDesc GhostIdleState_HuntInsanity{
     .key = "GhostIdleState.HuntInsanity", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostIdleState", .type = "void", .facts = GhostIdleState_HuntInsanity_facts};
 
-// HuntInsanity's only caller.
+// HuntInsanity's callers: the step and, since 26953584, an uncalled look-alike override that calls obfuscated copies
+// of GhostActivity.TryInteract and the others where the step calls them.
 inline constexpr pm::sdk::Fact GhostIdleState_Execute_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostIdleState.HuntInsanity"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostIdleState.HuntInsanity"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.TryInteract"}};
 
 /// The idle state's step, its override of the state interface's update, run each frame. For the Dayan
 /// (26) it runs GhostAI.DayanPlayerChecks on the frames its FrameSkipFilter lets through. When its timer
