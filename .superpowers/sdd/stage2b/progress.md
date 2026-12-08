@@ -1078,3 +1078,30 @@ was never merged, and said "merge everything into main and continue work on the 
   Unity 6) and Task 7, the D.O.T.S. tether, the Poltergeist prop cost, MapController.mapCamera.
 SMOKE: Playable Ghost steering on Unity 6 (walk, hunt, edge of a reach); one mod per icall shape (an Animator float,
 a Cloth span, a Playables handle, a returned object).
+
+### 2026-12-08 Unity 6 live test fixes: keybinds row, every body hooked, popup through its fields (not pushed)
+
+The user's live test on 26953584: the Mods tab did nothing, the keybinds menu showed only the Emotes heading, the Dev
+Menu did not work. The user asked for no hard-coding, chose "the loader owns it" for hooking every copy of a method,
+and said "stop adding useless fallbacks" (no code path that cannot run).
+- 106932a0: a key whose defaults the game binds on every device still gets its action and an unbound row. Input
+  System's AddAction makes no binding for an empty path, so the SDK adds one empty binding through the new map entry
+  InputActionSetupExtensions.AddBinding, which a rebinding override fills. The Emotes wheel's keyboard keys were the
+  case in the log ("takes no default on device 0").
+- f7d01fe9: host contract 2.9. PmHostApi gains hook_every_body and body_original at the end. The loader makes one
+  48-byte stub per (body, detour) that stores the body's original in a TLS slot and jumps to the detour, so one detour
+  serves any number of identical bodies (ExitLevel.CheckMissions has 12, the old limit of 8 stopped the Dev Menu).
+  kMaxBodies and the per-body entry array are gone from game_api.h. A mod built for 2.8 or earlier keeps its compiled
+  per-body entries through hook_body (pm_fake_mod_2_8, mods_test). The fake makes real stubs (pmstubs library);
+  tests reach a detour with fake::enter(key).
+- bdfa9217: the waiting popup finds its message, paper and button through ErrorManager.message and ErrorManager.button
+  (new entries, decompiled), and the button label through GetComponentInChildren; counterpart() follows sibling
+  indices into the copy.
+- d355df2c: the Mods tape's label comes from the copied button by GetComponentInChildren.
+- 115/115, gamecheck -Expect exit 0. Fresh-clone package.ps1 -Channel dev run for the user's local test.
+- Still hard-coded, needs RE or live data: the popup title path ("Error Title tape/Error Title Text (TMP)"; no
+  ErrorManager field is tied to it), and the mods panel's "Buttons/News" and "Buttons/Training button"
+  (ConnectToServer.menuObjects holds the menu's buttons, but offline its elements can't be told apart).
+- Not pushed: the user runs the exe first (2026-12-08). The security review of 890ba64c did not complete.
+SMOKE: Mods tab opens; keybinds menu shows the Emotes rows unbound; Dev Menu works (mission checks hooked); waiting
+popup text and button.
