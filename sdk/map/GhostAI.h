@@ -452,7 +452,6 @@ inline constexpr pm::sdk::EntryDesc GhostState_ignite{.key = "GhostState.ignite"
 
 inline constexpr const char* GhostAI_GetNearestPlayer_params[] = {"out Player"};
 
-// Mapped for GhostDotsState.GoToNearest's fact.
 /// Gives the living player nearest the ghost, and whether there is one. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI_GetNearestPlayer{
     .key = "GhostAI.GetNearestPlayer", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,

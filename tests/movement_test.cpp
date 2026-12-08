@@ -100,7 +100,6 @@ struct StateObject {
 char g_huntClass, g_wanderClass, g_dotsClass, g_otherClass, g_playerClass;
 constexpr int32_t kHuntTarget = 0x18, kHuntSearch = 0x28;
 constexpr int32_t kWanderRadius = 0x10, kWanderHas = 0x14, kWanderPoint = 0x18;
-constexpr int32_t kDotsRadius = 0x30, kDotsHas = 0x34, kDotsPoint = 0x38;
 
 // The native function the map names: from a native agent, the CrowdAgent the crowd steers.
 int g_nativeObject = 0;
@@ -127,9 +126,6 @@ void give_entries() {
   fake::field(map::GhostWanderState_hasDestination, kWanderHas);
   fake::field(map::GhostWanderState_destination, kWanderPoint);
   fake::type(map::GhostDotsState, &g_dotsClass);
-  fake::field(map::GhostDotsState_radius, kDotsRadius);
-  fake::field(map::GhostDotsState_hasDestination, kDotsHas);
-  fake::field(map::GhostDotsState_destination, kDotsPoint);
 }
 
 bool bind() {
@@ -424,12 +420,9 @@ void a_wanders_reach_is_read_from_its_own_class() {
   wander.put(kWanderPoint, phasmo::Vector3{7, 40, 10});
   CHECK(walk::wander_reach(&wander, 1, 2, reach) && reach.radius == 10);  // on the level: y plays no part
 
+  // Build 26953584's D.O.T.S. walk keeps no radius or point: it gives no reach.
   StateObject dots{&g_dotsClass};
-  dots.put<int32_t>(kDotsRadius, 2);
-  CHECK(walk::wander_reach(&dots, 0, 0, reach) && reach.radius == 2);
-  dots.put<bool>(kDotsHas, true);
-  dots.put(kDotsPoint, phasmo::Vector3{0, 0, 5});
-  CHECK(walk::wander_reach(&dots, 0, 0, reach) && reach.radius == 5);
+  CHECK(!walk::wander_reach(&dots, 0, 0, reach));
 
   StateObject other{&g_otherClass};
   other.put<int32_t>(kWanderRadius, 9);

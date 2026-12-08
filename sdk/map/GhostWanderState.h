@@ -12,8 +12,7 @@
 
 namespace pm::map {
 
-// The wander declares exactly these eight fields. GhostDotsState declares the same and one more float, so the list
-// is exact (kExactFields).
+// The wander declares exactly these eight fields, so the list is exact (kExactFields).
 inline constexpr const char* GhostWanderState_fieldTypes[] = {"@GhostAI", "NavMeshAgent", "float", "int",
                                                               "bool",     "Vector3",      "bool",  "bool"};
 
@@ -106,49 +105,18 @@ inline constexpr pm::sdk::EntryDesc GhostWanderState_hasDestination{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostWanderState", .type = "bool",
     .facts = GhostWanderState_hasDestination_facts};
 
-// The state declares exactly these nine fields: the wander's eight and one more float, so the wander's exact list
-// never matches it, nor this one the wander.
-inline constexpr const char* GhostDotsState_fieldTypes[] = {"@GhostAI", "NavMeshAgent", "float", "int", "bool",
-                                                            "Vector3",  "float",        "bool",  "bool"};
+// The state declares exactly these six fields; no other class of the game does.
+inline constexpr const char* GhostDotsState_fieldTypes[] = {"@GhostAI", "NavMeshAgent", "float", "float", "bool", "bool"};
 
-// Its class and every member are obfuscated, so they are found by an exact shape and machine-code facts.
-/// The ghost's walk for a D.O.T.S. sighting, the state object GhostAI.ChangeState makes for GhostState.dots: a
-/// wander's walk with a radius of its own, which its constructor sets to 2. Decompiled.
+// Its class and every member are obfuscated, so it is found by its exact shape.
+/// The ghost's walk for a D.O.T.S. sighting, the state object GhostAI.ChangeState makes for GhostState.dots. Build
+/// 26953584 rewrote it: it no longer keeps a radius, a destination and a flag for one, as build 25811160's did, and
+/// how it picks its points is not mapped yet. Decompiled: its shape and its maker.
 inline constexpr pm::sdk::EntryDesc GhostDotsState{.key = "GhostDotsState",
                                                    .confidence = pm::sdk::Confidence::Decompiled,
                                                    .flags = pm::sdk::kExactFields,
                                                    .assembly = "Assembly-CSharp", .ns = "",
                                                    .fieldTypes = GhostDotsState_fieldTypes};
-
-// Of the class's void() methods those that call GetNearestPlayer are told apart by the type they compare with.
-inline constexpr pm::sdk::Fact GhostDotsState_GoToNearest_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostAI.GetNearestPlayer"},
-    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Goryo"}};
-
-// Mapped for hasDestination's fact.
-/// Sends a Goryo's D.O.T.S. walk to the nearest player and sets hasDestination. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostDotsState_GoToNearest{
-    .key = "GhostDotsState.GoToNearest", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "GhostDotsState", .type = "void", .facts = GhostDotsState_GoToNearest_facts};
-
-/// How far this walk may go from the ghost, in metres: the class's one int. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostDotsState_radius{.key = "GhostDotsState.radius", .kind = pm::sdk::Kind::Field,
-                                                          .confidence = pm::sdk::Confidence::Decompiled,
-                                                          .owner = "GhostDotsState", .type = "int"};
-
-/// The point this walk goes to: the class's one Vector3. Holds a point only while hasDestination is set. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostDotsState_destination{
-    .key = "GhostDotsState.destination", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "GhostDotsState", .type = "Vector3"};
-
-// Of the class's three bools GoToNearest stores only this one.
-inline constexpr pm::sdk::Fact GhostDotsState_hasDestination_facts[] = {
-    {.is = pm::sdk::Fact::Is::StoresConst, .method = "GhostDotsState.GoToNearest", .value = 1}};
-
-/// Whether this walk has a point it goes to, as GhostWanderState.hasDestination. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostDotsState_hasDestination{
-    .key = "GhostDotsState.hasDestination", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "GhostDotsState", .type = "bool", .facts = GhostDotsState_hasDestination_facts};
 
 }  // namespace pm::map
 
@@ -184,12 +152,6 @@ struct GhostWanderState {
 struct GhostDotsState {
   /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::GhostDotsState> type{};
-  /// How far it may go, in metres: radius.get(walk). Unresolved: 0.
-  static constexpr pm::api::Field<pm::map::GhostDotsState_radius, int32_t> radius{};
-  /// Whether it has a point it goes to: hasDestination.get(walk). Unresolved: false.
-  static constexpr pm::api::Field<pm::map::GhostDotsState_hasDestination, bool> hasDestination{};
-  /// The point it goes to, while hasDestination: destination.get(walk). Unresolved: the zero vector.
-  static constexpr pm::api::Field<pm::map::GhostDotsState_destination, Vector3> destination{};
 };
 
 /// @}

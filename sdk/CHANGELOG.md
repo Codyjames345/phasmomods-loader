@@ -79,6 +79,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `GhostActivity.TryInteractWithLightSwitch` and `GhostActivity.GetDoorToOpen` for the light and door it takes.
 - `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK`: the game removed them with its PlayStation VR code. A hand's IK
   target is now read through `VRPlayer.vrik` ([players](systems/players.md)).
+- `GhostDotsState.GoToNearest`, `.radius`, `.destination` and `.hasDestination`: the game rewrote the D.O.T.S. walk
+  without them. `GhostDotsState` itself is found by its new shape.
 
 ## [2.7] - Unreleased
 

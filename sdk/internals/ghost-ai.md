@@ -167,7 +167,9 @@ others by what they do.
 A player's walk reads the state it replaces (`mods/playable_ghost/walk_state.cpp`). `GhostState.wander` makes a
 `GhostWanderState` and `GhostState.dots` a `GhostDotsState`, whose constructors set their radius to 3 and 2. Each has
 `radius`, `hasDestination` and `destination`, and its reach is the radius or, while it has a point, the distance to that
-point when that is further (`tether::reach_of`). In a hunt, `GhostHuntState.target` empty with `GhostHuntState.searchTarget`
+point when that is further (`tether::reach_of`). Build 26953584 rewrote the D.O.T.S. walk without those three fields
+(its class now holds the GhostAI, the NavMeshAgent, two floats and two bools, and picks its points through helpers not
+mapped yet), so on that build a player's walk gets no reach from it. In a hunt, `GhostHuntState.target` empty with `GhostHuntState.searchTarget`
 alive means it searches.
 
 - **The wander state.** `GhostAI.ChangeState` case 1 (`GhostState.wander`) makes a new state object of the

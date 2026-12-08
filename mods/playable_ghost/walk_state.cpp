@@ -21,10 +21,11 @@ bool hunt_searching(void* state) {
          api::alive(GhostHuntState::searchTarget.get(state));
 }
 
+// Build 26953584 rewrote the D.O.T.S. walk (GhostDotsState) without the radius and destination the reach reads, so
+// that walk gives none until its own fix.
 bool wander_reach(void* state, float startX, float startZ, tether::Reach& out) {
-  if (phasmo::GhostWanderState::type.is(state)) out = reach_in<phasmo::GhostWanderState>(state, startX, startZ);
-  else if (phasmo::GhostDotsState::type.is(state)) out = reach_in<phasmo::GhostDotsState>(state, startX, startZ);
-  else return false;
+  if (!phasmo::GhostWanderState::type.is(state)) return false;
+  out = reach_in<phasmo::GhostWanderState>(state, startX, startZ);
   return true;
 }
 
