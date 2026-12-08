@@ -60,6 +60,7 @@ Node *fixtureManager, *fixtureMenu, *wall, *popupSource, *boardCamera, *playerCa
 Node* menuState;
 Node *activeDecor, *inactiveDecor, *unlistedDecor;
 Node *checkboxToggle, *checkboxBackground, *checkboxMark;
+Node* createLobby;  // the Create Lobby paper's CreateLobby, inactive until the paper opens
 bool locked = true;
 int freedCursor = 0;
 
@@ -70,6 +71,9 @@ constexpr int32_t kRunnersField = 0x18;         // ModyEventBase.Runners
 constexpr int32_t kEventField = 0x20;           // ModyEvent.Event
 constexpr int32_t kOnValueChangedField = 0x48;  // Toggle.onValueChanged
 constexpr int32_t kGroupField = 0x50;           // Toggle.m_Group
+constexpr int32_t kGraphicField = 0x58;         // Toggle.graphic, the tick
+constexpr int32_t kTargetGraphicField = 0x60;   // what Selectable.get_targetGraphic gives, the box
+constexpr int32_t kMicrophoneField = 0x28;      // CreateLobby.hardwareMicrophoneRequired
 constexpr int32_t kPointerClick = 4;            // DoozyBehaviourName.PointerClick
 constexpr int32_t kDisabledAnimationField = 0x28;  // UISelectableColorAnimator.DisabledAnimation
 constexpr int32_t kAnimationField = 0x30;          // ColorAnimation.Animation
@@ -194,6 +198,18 @@ void copy_animation(Node* copy) {
   }
   il2cpp::set_field<void*>(copy, kDisabledAnimationField, animationCopy);
 }
+// Object.Instantiate points a copied component's references to objects inside the copied tree at their copies.
+void remap_references(Node* copy, Node* original, std::vector<std::pair<Node*, Node*>>& pairs) {
+  pairs.emplace_back(original, copy);
+  for (size_t i = 0; i < copy->children.size() && i < original->children.size(); ++i)
+    remap_references(copy->children[i], original->children[i], pairs);
+}
+void remap_fields(const std::vector<std::pair<Node*, Node*>>& pairs) {
+  for (const auto& [from, to] : pairs)
+    for (int32_t offset : {kGraphicField, kTargetGraphicField})
+      for (const auto& [was, now] : pairs)
+        if (il2cpp::field<Node*>(to, offset) == was) il2cpp::set_field<void*>(to, offset, now);
+}
 Node* clone(Node* original, Node* parent) {
   auto* result = ui_fixture::make_node(nodes, original->name, parent);
   auto children = original->children;
@@ -233,10 +249,13 @@ void game_toggle(Node* toggle) {
 
 void play_state(void* animator, int state, const void*) { static_cast<Node*>(animator)->played.push_back(state); }
 int sceneSearches = 0;  // how many times the code looked through the scene for an object
-void* find_object(void* type, bool, const void*) {
+void* find_object(void* type, bool includeInactive, const void*) {
   ++sceneSearches;
+  if (type == phasmo::CreateLobby::type.type_object())  // its paper is shut, so only a search of inactive objects finds it
+    return createLobby && (includeInactive || ui_fixture::active_in_hierarchy(createLobby)) ? createLobby : nullptr;
   return type == phasmo::ErrorManager::type.type_object() ? fixtureManager : nullptr;
 }
+void* target_graphic(void* control, const void*) { return il2cpp::field<void*>(control, kTargetGraphicField); }
 void* get_instance(const void*) { return fixtureMenu; }
 void* world_camera(void* value, const void*) { return static_cast<Node*>(value)->camera; }
 bool focused(void* value, const void*) { return static_cast<Node*>(value)->focused; }
@@ -300,7 +319,11 @@ bool throwWhileCopying = false;  // Object.Instantiate raises a managed exceptio
 void* instantiate(void* original, void* parent, bool world) {
   if (throwWhileCopying) throw Il2CppExceptionWrapper{nullptr};
   CHECK(!world);
-  return clone(static_cast<Node*>(original), static_cast<Node*>(parent));
+  Node* copy = clone(static_cast<Node*>(original), static_cast<Node*>(parent));
+  std::vector<std::pair<Node*, Node*>> pairs;
+  remap_references(copy, static_cast<Node*>(original), pairs);
+  remap_fields(pairs);
+  return copy;
 }
 void set_active(void* value, bool on) {
   CHECK(value && static_cast<Node*>(value)->alive);
@@ -406,9 +429,11 @@ void give(const pm::sdk::EntryDesc* without) {
   method(m::Toggle_get_isOn, &is_on);
   method(m::Toggle_SetIsOnWithoutNotify, &set_on_quietly);
   method(m::Selectable_set_interactable, &set_interactable);
+  method(m::Selectable_get_targetGraphic, &target_graphic);
   for (const pm::sdk::EntryDesc* d : {&m::Canvas, &m::CameraFocusUI, &m::ErrorManager, &m::Behaviour, &m::TextMeshProUGUI,
                                       &m::Image, &m::UIButton, &m::TextLocaliserUI, &m::Button, &m::UISelectableColorAnimator,
-                                      &m::GameObject, &m::UnityEvent, &m::ModyEvent, &m::Toggle, &m::ToggleEvent})
+                                      &m::GameObject, &m::UnityEvent, &m::ModyEvent, &m::Toggle, &m::ToggleEvent,
+                                      &m::CreateLobby})
     f::type(*d, class_named(d->key));
   // The fixture's own hostgame helpers (set_enabled, components, the child walk, instantiate, set_local_scale) and its
   // runtime services (delegate_new, behind UnityAction.ctor) stand in; these only say the entries resolved.
@@ -427,6 +452,8 @@ void give(const pm::sdk::EntryDesc* without) {
   f::field(m::ModyEvent_Event, kEventField);
   f::field(m::Toggle_onValueChanged, kOnValueChangedField);
   f::field(m::Toggle_m_Group, kGroupField);
+  f::field(m::Toggle_graphic, kGraphicField);
+  f::field(m::CreateLobby_hardwareMicrophoneRequired, kMicrophoneField);
   f::field(m::UISelectableColorAnimator_DisabledAnimation, kDisabledAnimationField);
   f::field(m::ColorAnimation_Animation, kAnimationField);
   f::field(m::ColorTargetReaction_ToCustomValue, kToCustomValueField);
@@ -449,12 +476,19 @@ void reset() {
   menuState = ui_fixture::make_node(nodes, "Main menu state");
   il2cpp::set_field(fixtureMenu, 0x70, menuState);
   il2cpp::set_field<bool>(menuState, 0x38, true);
+  // As the Unity 6 build lays the paper out: the checkbox sits a level below where the older build had it, which only
+  // the paper's own field and the Toggle's own graphics find wherever it is.
+  createLobby = ui_fixture::make_node(nodes, "Create Lobby", fixtureMenu->parent);
+  createLobby->active = false;
   checkboxToggle = ui_fixture::make_node(nodes, "Toggle.1",
-      ui_fixture::make_node(nodes, "Hardware", ui_fixture::make_node(nodes, "Create Lobby", fixtureMenu->parent)));
+      ui_fixture::make_node(nodes, "Microphone Required", ui_fixture::make_node(nodes, "Hardware", createLobby)));
   add_script(checkboxToggle, "Toggle");
   il2cpp::set_field<void*>(checkboxToggle, kOnValueChangedField, game_event(1));
   checkboxBackground = ui_fixture::make_node(nodes, "Background", checkboxToggle);
   checkboxMark = ui_fixture::make_node(nodes, "Checkmark", checkboxBackground);
+  il2cpp::set_field<void*>(checkboxToggle, kTargetGraphicField, checkboxBackground);
+  il2cpp::set_field<void*>(checkboxToggle, kGraphicField, checkboxMark);
+  il2cpp::set_field<void*>(createLobby, kMicrophoneField, checkboxToggle);
   activeDecor = ui_fixture::make_node(nodes, "Pin and string", fixtureMenu);
   inactiveDecor = ui_fixture::make_node(nodes, "Hidden pin", fixtureMenu);
   unlistedDecor = ui_fixture::make_node(nodes, "Background", fixtureMenu);
@@ -1065,9 +1099,10 @@ void row_checkboxes() {
       void* event = il2cpp::field<void*>(toggle, kOnValueChangedField);
       CHECK(event && event != il2cpp::field<void*>(checkboxToggle, kOnValueChangedField) && persistentOf[event] == 0);
       CHECK(!il2cpp::field<void*>(toggle, kGroupField) && toggle->interactable);
-      auto* box = static_cast<Node*>(pm::hostgame::find_child(toggle, "Background"));
-      auto* mark = static_cast<Node*>(pm::hostgame::find_child(toggle, "Background/Checkmark"));
-      CHECK(box && mark);
+      // The copy's own graphics, which Instantiate pointed at its own children.
+      auto* box = il2cpp::field<Node*>(toggle, kTargetGraphicField);
+      auto* mark = il2cpp::field<Node*>(toggle, kGraphicField);
+      CHECK(box && mark && box->copiedFrom == checkboxBackground && mark->copiedFrom == checkboxMark);
       // Switched on whatever the lobby's own were when it was copied, which stay as they were.
       CHECK(toggle->active && box && box->active && box->enabled && mark && mark->active && mark->enabled);
       CHECK(!checkboxToggle->active && !checkboxBackground->active && !checkboxBackground->enabled);
@@ -1085,15 +1120,17 @@ void row_checkboxes() {
     }
   }
   pm::menu_panel::close(panel);
-  // Without the checkbox's parts, or with the game's toggle in a group (its copy would join it and switch the game's
-  // toggles off), no row is made.
-  for (int mode = 0; mode < 4; ++mode) {
+  // Without the checkbox's parts, the checkbox, or the paper, or with the game's toggle in a group (its copy would join
+  // it and switch the game's toggles off), no row is made.
+  for (int mode = 0; mode < 6; ++mode) {
     reset();
     CHECK(pm::menu_panel::open(panel, "Mods", "", {"Close"}));
-    if (mode == 0) checkboxMark->name = "Unavailable";
-    if (mode == 1) checkboxBackground->name = "Unavailable";
-    if (mode == 2) checkboxToggle->scripts.clear();
+    if (mode == 0) il2cpp::set_field<void*>(checkboxToggle, kGraphicField, nullptr);
+    if (mode == 1) il2cpp::set_field<void*>(checkboxToggle, kTargetGraphicField, nullptr);
+    if (mode == 2) il2cpp::set_field<void*>(createLobby, kMicrophoneField, nullptr);
     if (mode == 3) il2cpp::set_field<void*>(checkboxToggle, kGroupField, ui_fixture::make_node(nodes, "ToggleGroup"));
+    if (mode == 4) createLobby = nullptr;
+    if (mode == 5) il2cpp::set_field<void*>(checkboxToggle, kTargetGraphicField, checkboxMark);  // one Graphic for both
     const auto& children = static_cast<Node*>(panel.paper)->children;
     const size_t childrenBefore = children.size();
     CHECK(!pm::menu_panel::add_row(panel, 0, 1, "Sample", "Description"));
@@ -1106,7 +1143,9 @@ void row_checkboxes() {
   for (const pm::sdk::EntryDesc* d : {&pm::map::Toggle, &pm::map::Toggle_m_Group, &pm::map::Toggle_onValueChanged,
                                       &pm::map::Toggle_get_isOn, &pm::map::Toggle_SetIsOnWithoutNotify,
                                       &pm::map::ToggleEvent, &pm::map::ToggleEvent_ctor,
-                                      &pm::map::Selectable_set_interactable, &pm::map::Transform_set_localScale}) {
+                                      &pm::map::Selectable_set_interactable, &pm::map::Transform_set_localScale,
+                                      &pm::map::Toggle_graphic, &pm::map::Selectable_get_targetGraphic,
+                                      &pm::map::CreateLobby, &pm::map::CreateLobby_hardwareMicrophoneRequired}) {
     reset();
     give(d);
     CHECK(!pm::menu_panel::can_copy_rows());

@@ -38,6 +38,7 @@ constexpr ULONGLONG kMessageTryMostMs = 16000;  // the wait doubles up to this w
 using phasmo::Canvas;
 using phasmo::CameraFocusUI;
 using phasmo::ConnectToServer;
+using phasmo::CreateLobby;
 using phasmo::ErrorManager;
 using phasmo::Image;
 using phasmo::RectTransform;
@@ -274,18 +275,36 @@ void* text_cell(Panel& p, void* parent, float x, float width, float height, floa
   return text.raw();
 }
 
-/** A copy of the lobby paper's checkbox (Create Lobby's Toggle.1, a Toggle) under `parent`, with a new change event
- *  and no group, so none of the game's listeners runs for it. Null, with nothing left behind, when it cannot be made. */
+/** A checkbox's box: the Transform of the Graphic its colour transition acts on, as the Toggle itself holds it, so no
+ *  object's name is needed. Null when the Toggle has none. */
+api::Object checkbox_box(void* toggle) {
+  const auto box = hostgame::alive(toggle)
+                       ? phasmo::Selectable::get_targetGraphic(api::Ref<pm::map::Selectable>::unchecked(toggle))
+                       : nullptr;
+  return hostgame::alive(box.raw()) ? api::Object::unchecked(hostgame::transform_of(box.raw())) : nullptr;
+}
+
+/** A checkbox's tick: the Transform of the Graphic the Toggle shows while it is on, as the Toggle holds it. Null when it
+ *  has none. */
+api::Object checkbox_mark(void* toggle) {
+  const auto mark = hostgame::alive(toggle) ? Toggle::graphic.get(api::Object::unchecked(toggle)) : nullptr;
+  return hostgame::alive(mark.raw()) ? api::Object::unchecked(hostgame::transform_of(mark.raw())) : nullptr;
+}
+
+/** A copy of the Create Lobby paper's "microphone required" checkbox (a Toggle) under `parent`, with a new change event
+ *  and no group, so none of the game's listeners runs for it. The checkbox is the paper's own field, found through the
+ *  paper's component, which stays inactive until the paper opens: no scene path is involved, so a new menu layout
+ *  cannot lose it. Null, with nothing left behind, when it cannot be made. */
 void* toggle_row(void* parent) {
-  const auto menu = api::Object::unchecked(main_menu());  // still a void* return until 3c
-  const auto board = menu ? api::Object::unchecked(hostgame::parent(hostgame::transform_of(menu.raw()))) : nullptr;
-  const auto source = api::Object::unchecked(host::find_child(board.raw(), "Create Lobby/Hardware/Toggle.1"));
-  const auto toggle = source && can_copy_rows()
-                          ? api::Object::unchecked(hostgame::get_component(source.raw(), Toggle::type.type_object()))
-                          : nullptr;
+  const auto paper = can_copy_rows() ? phasmo::Object::FindObjectOfType(CreateLobby::type.type_object(), true) : nullptr;
+  const auto toggle = hostgame::alive(paper.raw()) ? CreateLobby::hardwareMicrophoneRequired.get(paper) : nullptr;
+  const auto source = hostgame::alive(toggle.raw()) ? api::Object::unchecked(hostgame::transform_of(toggle.raw()))
+                                                    : nullptr;
   // A toggle in a group registers its copy with it as the copy switches on, and the group would then switch the game's
   // own toggles off.
-  if (!toggle || Toggle::m_Group.get(toggle) || !host::find_child(source.raw(), "Background/Checkmark")) return nullptr;
+  const api::Object box = checkbox_box(toggle.raw());
+  const api::Object mark = checkbox_mark(toggle.raw());
+  if (!source || Toggle::m_Group.get(toggle) || !box || !mark || box == mark) return nullptr;
   const auto fresh = phasmo::ToggleEvent::type.make();
   if (!fresh) return nullptr;
   phasmo::ToggleEvent::ctor(fresh);
@@ -366,9 +385,11 @@ bool can_copy() {
 
 bool can_copy_rows() {
   return can_copy() &&
-         api::all_resolved<Toggle::type, Toggle::m_Group, Toggle::onValueChanged, Toggle::get_isOn,
+         api::all_resolved<Toggle::type, Toggle::m_Group, Toggle::onValueChanged, Toggle::get_isOn, Toggle::graphic,
                            Toggle::SetIsOnWithoutNotify, phasmo::ToggleEvent::type, phasmo::ToggleEvent::ctor,
-                           phasmo::Selectable::set_interactable, phasmo::Transform::set_localScale>();
+                           phasmo::Selectable::set_interactable, phasmo::Selectable::get_targetGraphic,
+                           phasmo::Transform::set_localScale, CreateLobby::type,
+                           CreateLobby::hardwareMicrophoneRequired>();
 }
 
 namespace {
@@ -525,9 +546,10 @@ bool add_row(Panel& p, int index, int count, const std::string& name, const std:
     ui::place(p.body, {0, 0}, {0, 0}, {kMargin, kMargin}, {inner, paper.y * (1 - kRowsShare) - kMargin});
   const auto toggle = api::Object::unchecked(toggle_row(p.paper));  // still a void* return until 3c
   const auto root = toggle ? api::Object::unchecked(hostgame::transform_of(toggle.raw())) : nullptr;
-  const auto box = root ? api::Object::unchecked(host::find_child(root.raw(), "Background")) : nullptr;
-  const auto mark = box ? api::Object::unchecked(host::find_child(box.raw(), "Checkmark")) : nullptr;
-  if (!mark) {
+  // The copy's own box and tick: Instantiate points a copied Toggle's graphics at the copied children.
+  const api::Object box = checkbox_box(toggle.raw());
+  const api::Object mark = checkbox_mark(toggle.raw());
+  if (!box || !mark) {
     if (root) hostgame::destroy(hostgame::game_object_of(root.raw()));
     return false;
   }

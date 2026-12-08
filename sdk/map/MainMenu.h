@@ -68,6 +68,19 @@ inline constexpr pm::sdk::EntryDesc ErrorManager_NextMessageButton{
     .key = "ErrorManager.NextMessageButton", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "ErrorManager", .name = "NextMessageButton"};
 
+/// The Create Lobby paper of the corkboard (Assembly-CSharp, global namespace), a MonoBehaviour. Its object stays
+/// inactive until the paper opens, so find it with Object.FindObjectOfType(type, true). Decompiled: from the class dump.
+inline constexpr pm::sdk::EntryDesc CreateLobby{.key = "CreateLobby", .confidence = pm::sdk::Confidence::Decompiled,
+                                                .name = "CreateLobby", .assembly = "Assembly-CSharp", .ns = "",
+                                                .base = &MonoBehaviour};
+
+/// The paper's "microphone required" checkbox, a Toggle the scene sets (SerializeField), outside any ToggleGroup.
+/// Decompiled: from the class dump and the Main_Menu scene's files.
+inline constexpr pm::sdk::EntryDesc CreateLobby_hardwareMicrophoneRequired{
+    .key = "CreateLobby.hardwareMicrophoneRequired", .kind = pm::sdk::Kind::Field,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "CreateLobby", .name = "hardwareMicrophoneRequired",
+    .type = "Toggle"};
+
 /// A board the camera can look at (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc CameraFocusUI{.key = "CameraFocusUI", .name = "CameraFocusUI",
                                                   .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
@@ -110,6 +123,15 @@ struct ErrorManager {
   static constexpr pm::api::Type<pm::map::ErrorManager> type{};
   /// The popup, a GameObject: errorParent.get(manager). Unresolved: null.
   static constexpr pm::api::Field<pm::map::ErrorManager_errorParent, pm::api::Ref<pm::map::GameObject>> errorParent{};
+};
+
+/// The Create Lobby paper. `paper` below is the CreateLobby.
+struct CreateLobby {
+  /// The type: type_object() for Object.FindObjectOfType (include inactive objects), is(obj). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::CreateLobby> type{};
+  /// The "microphone required" checkbox, a Toggle: hardwareMicrophoneRequired.get(paper). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::CreateLobby_hardwareMicrophoneRequired, pm::api::Object>
+      hardwareMicrophoneRequired{};
 };
 
 /// A board the camera can look at. `board` below is the CameraFocusUI.
