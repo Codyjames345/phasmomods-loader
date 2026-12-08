@@ -57,8 +57,8 @@ constexpr float kPitch = 0.96f;                // a shade low: almost, but not q
 // LightSwitch.Use is the RPC UseLightSwitch sends to every client for each use, so the host sees every one;
 // a player's use clears every flag, the ghost's set byGhost or counted. Door.NetworkedGrabbedDoor is the RPC
 // Door.GrabbedDoor sends to every client when a player grabs an unlocked door.
-// The ghost's own interactions with a given object, as the sensor's light-switch pick and the
-// idle door chance (GhostActivity.doorChance) start them: GhostAI.ChangeState(light, the switch's
+// The ghost's own interactions with a given object, as the pulse's light and door rolls
+// (GhostActivity.PulseInteraction, TryInteractWithLightSwitch) start them: GhostAI.ChangeState(light, the switch's
 // PhotonObjectInteract, forced) and ChangeState(door, the door's PhotonObjectInteract). The light state
 // switches a lit switch off, and an unlit one on when forced or 1 in 2, through
 // UseLightSwitch(true, true, false): the game's prints and EMF. The door state moves an

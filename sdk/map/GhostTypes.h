@@ -114,7 +114,7 @@ inline constexpr pm::sdk::EntryDesc GhostType_Onryo{.key = "GhostType.Onryo", .k
                                                     .confidence = pm::sdk::Confidence::Decompiled,
                                                     .owner = "GhostType", .name = "Onryo"};
 
-/// The Mare's type number. The light chance (GhostActivity.lightChance) keeps a Mare from flickering.
+/// The Mare's type number. The light interaction (GhostActivity.TryInteractWithLightSwitch) keeps a Mare from flickering.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostType_Mare{.key = "GhostType.Mare", .kind = pm::sdk::Kind::EnumValue,
                                                    .confidence = pm::sdk::Confidence::Decompiled,

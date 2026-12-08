@@ -25,7 +25,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `FireSource.blowOutWait`, `FireSource.ResetBlowOutWait` and `FireSource.RollGhostBlowOut`, and
   `DifficultyOption.SetValueText`, and the voice recognition's `SpeechRecognitionController`,
   `SpeechRecognitionController.OnVoskPhraseRecognized`, `SpeechRecognitionController.OnPhraseRecognized` and
-  `EVPRecorder.OnPhraseRecognized`.
+  `EVPRecorder.OnPhraseRecognized`, and the ghost's interaction after a pulse, `GhostActivity.PulseInteraction`,
+  `GhostActivity.InteractWithARandomDoor` and `GhostActivity.TryInteractWithLightSwitch`.
 - An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
 - `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
   against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
@@ -71,6 +72,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 - `PhraseListenerController`, its `OnPhraseRecognized` and `NetworkedReaction`: the game removed the class. Every
   phrase this client recognises now comes through `SpeechRecognitionController.OnPhraseRecognized` (same parameters).
   The ghost's reaction to its name is gone from the game; its voice commands replaced it ([voice](systems/voice.md)).
+- `GhostActivity.doorChance` and `GhostActivity.lightChance`: the game rolls its door and light chances inside the
+  interaction after a pulse now. Hook `GhostActivity.PulseInteraction` for the whole interaction, or
+  `GhostActivity.TryInteractWithLightSwitch` and `GhostActivity.GetDoorToOpen` for the light and door it takes.
 
 ## [2.7] - Unreleased
 

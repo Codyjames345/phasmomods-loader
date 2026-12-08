@@ -178,70 +178,62 @@ void bind_capturing() {
   api::bind(&g_host, missing);
 }
 
-// The game's chances as the fake runs them: each draws what g_rolls lists, through the mod's draw (which
-// stands for its hook on Random.RandomRangeInt), and records what the game got. The door chance runs the
-// light chance first when g_nest is set, and throws after its draws when g_throw is set.
-bool g_aimed = false, g_nest = false, g_throw = false;
+// The game's chances as the fake runs them, each draw through the mod's draw (which stands for its hook on
+// Random.RandomRangeInt, told whether a state change is running), recording what the game got. The pulse's
+// interaction (GhostActivity.PulseInteraction) rolls for a door and a light, draws the light or flicker, runs the
+// prop chance, then a state change that draws its own; it throws after its draws when g_throw is set.
+bool g_aimed = false, g_throw = false;
 std::vector<int> g_got;
-bool light_detour(void* activity) {
-  using F = bool (*)(void*, bool, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.lightChance"))(activity, false, nullptr);
-}
-bool fake_light_chance(void*, bool, const void*) {
-  g_got.push_back(pm::chances::draw(0, 100, 61, g_aimed));
-  g_got.push_back(pm::chances::draw(0, 4, 3, g_aimed));  // the light or flicker draw is the game's
-  return true;
-}
-bool fake_door_chance(void* activity, const void*) {
-  if (g_nest) light_detour(activity);
-  g_got.push_back(pm::chances::draw(0, 100, 57, g_aimed));
-  g_got.push_back(pm::chances::draw(0, 100, 58, g_aimed));  // the door's state change draws its own
-  if (g_throw) throw 1;
-  return true;
-}
 bool fake_prop_chance(void*, bool, const void*) {
-  g_got.push_back(pm::chances::draw(0, 100, 33, g_aimed));
+  g_got.push_back(pm::chances::draw(0, 100, 33, g_aimed, false));
   return true;
 }
-bool door(void* activity) {
-  using F = bool (*)(void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.doorChance"))(activity, nullptr);
+bool prop_detour(void* activity) {
+  using F = bool (*)(void*, bool, const void*);
+  return reinterpret_cast<F>(g_detour.at("GhostActivity.InteractWithARandomProp"))(activity, false, nullptr);
+}
+void fake_pulse(void* activity, const void*) {
+  g_got.push_back(pm::chances::draw(0, 100, 57, g_aimed, false));  // the door roll
+  g_got.push_back(pm::chances::draw(0, 100, 61, g_aimed, false));  // the light roll
+  g_got.push_back(pm::chances::draw(0, 4, 3, g_aimed, false));     // the light or flicker draw is the game's
+  prop_detour(activity);
+  g_got.push_back(pm::chances::draw(0, 100, 58, g_aimed, true));  // the state change draws its own
+  if (g_throw) throw 1;
+}
+void pulse(void* activity) {
+  using F = void (*)(void*, const void*);
+  reinterpret_cast<F>(g_detour.at("GhostActivity.PulseInteraction"))(activity, nullptr);
 }
 
-// Inside an aimed interaction each chance's own roll, the first draw of 0 to 100 after it begins, is
-// answered 0, and no other draw; a chance inside another, or one that throws, leaves the roll as it was.
+// Inside an aimed interaction each chance roll the pulse draws, and the prop chance's own, is answered 0, and no
+// other draw; a pulse that throws leaves no roll due.
 void each_chance_answers_its_own_roll_only() {
   fake::reset();
-  fake::method(map::GhostActivity_doorChance, reinterpret_cast<void*>(&fake_door_chance));
-  fake::method(map::GhostActivity_lightChance, reinterpret_cast<void*>(&fake_light_chance));
+  fake::method(map::GhostActivity_PulseInteraction, reinterpret_cast<void*>(&fake_pulse));
   fake::method(map::GhostActivity_InteractWithARandomProp, reinterpret_cast<void*>(&fake_prop_chance));
   bind_capturing();
-  CHECK(pm::chances::create_hooks() && g_detour.size() == 3);
+  CHECK(pm::chances::create_hooks() && g_detour.size() == 2);
   Obj activity;
   g_aimed = true;
   g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({0, 58}));
-  CHECK(pm::chances::draw(0, 100, 59, true) == 59);  // no chance running: the game's own
+  pulse(&activity);
+  CHECK(g_got == std::vector<int>({0, 0, 3, 0, 58}));
+  CHECK(pm::chances::draw(0, 100, 59, true, false) == 59);  // no chance running: the game's own
   g_got.clear();
-  using Prop = bool (*)(void*, bool, const void*);
-  CHECK(reinterpret_cast<Prop>(g_detour.at("GhostActivity.InteractWithARandomProp"))(&activity, false, nullptr));
-  CHECK(g_got == std::vector<int>({0}));
+  CHECK(prop_detour(&activity) && g_got == std::vector<int>({0}));
   g_aimed = false;
   g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({57, 58}));  // not aimed: every roll stands
+  pulse(&activity);
+  CHECK(g_got == std::vector<int>({57, 61, 3, 33, 58}));  // not aimed: every roll stands
   g_aimed = true;
-  g_nest = true;  // the light chance runs inside the door chance, before its roll
-  g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({0, 3, 0, 58}));
-  g_nest = false;
   g_throw = true;
   g_got.clear();
   try {
-    door(&activity);
+    pulse(&activity);
   } catch (int) {
   }
   g_throw = false;
-  CHECK(g_got == std::vector<int>({0, 58}) && pm::chances::draw(0, 100, 60, true) == 60);
+  CHECK(g_got == std::vector<int>({0, 0, 3, 0, 58}) && pm::chances::draw(0, 100, 60, true, false) == 60);
   g_aimed = false;
 }
 

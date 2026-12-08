@@ -9,16 +9,11 @@ namespace {
 
 using phasmo::GhostActivity;
 
-roll::Chance g_chance;  // a door, light or prop chance began: its roll is due (roll.h)
+roll::Chance g_chance;  // a pulse's interaction or the prop chance began: its rolls are due (roll.h)
 
-bool detour_door_chance(api::Original<GhostActivity::doorChance> original, void* activity) {
-  roll::ChanceScope roll{g_chance};
-  return original(activity);
-}
-
-bool detour_light_chance(api::Original<GhostActivity::lightChance> original, void* activity, bool force) {
-  roll::ChanceScope roll{g_chance};
-  return original(activity, force);
+void detour_pulse(api::Original<GhostActivity::PulseInteraction> original, void* activity) {
+  roll::ChanceScope roll{g_chance, true};  // its door and light rolls are its own draws
+  original(activity);
 }
 
 bool detour_prop_chance(api::Original<GhostActivity::InteractWithARandomProp> original, void* activity, bool force) {
@@ -29,11 +24,12 @@ bool detour_prop_chance(api::Original<GhostActivity::InteractWithARandomProp> or
 }  // namespace
 
 bool create_hooks() {
-  return api::hook<GhostActivity::doorChance>(&detour_door_chance, "GhostActivity.doorChance") &&
-         api::hook<GhostActivity::lightChance>(&detour_light_chance, "GhostActivity.lightChance") &&
+  return api::hook<GhostActivity::PulseInteraction>(&detour_pulse, "GhostActivity.PulseInteraction") &&
          api::hook<GhostActivity::InteractWithARandomProp>(&detour_prop_chance, "GhostActivity.InteractWithARandomProp");
 }
 
-int draw(int min, int max, int r, bool aimed) { return g_chance.draw(min, max, r, aimed); }
+int draw(int min, int max, int r, bool aimed, bool inStateChange) {
+  return g_chance.draw(min, max, r, aimed, inStateChange);
+}
 
 }  // namespace pm::chances

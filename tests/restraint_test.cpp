@@ -96,9 +96,11 @@ void normal_interaction(void* activity, bool force) {
   using F = void (*)(void*, bool, const void*);
   reinterpret_cast<F>(g_detour.at("GhostActivity.NormalInteraction"))(activity, force, nullptr);
 }
+// The ghost's interaction after a pulse, which runs its door roll: true when the roll's pick found a door.
 bool door_chance(void* activity) {
-  using F = bool (*)(void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.doorChance"))(activity, nullptr);
+  using F = void (*)(void*, const void*);
+  reinterpret_cast<F>(g_detour.at("GhostActivity.PulseInteraction"))(activity, nullptr);
+  return g_doorChancePicked != nullptr;
 }
 void try_throw(void* prop) {
   using F = void (*)(void*, bool, bool, const void*);
@@ -109,11 +111,8 @@ void try_throw(void* prop) {
 void fake_try_interact(void*, const void*) { ++g_interactBodies; }
 void fake_normal_interaction(void*, bool, const void*) { ++g_pulseBodies; }
 void* fake_get_door(void*, const void*) { return g_gamePick; }
-// GhostActivity.doorChance asks for its door once, before it acts on the door.
-bool fake_door_chance(void* activity, const void*) {
-  g_doorChancePicked = door_pick(activity);
-  return g_doorChancePicked != nullptr;
-}
+// GhostActivity.PulseInteraction's door roll asks for its door once, before it acts on the door.
+void fake_pulse_interaction(void* activity, const void*) { g_doorChancePicked = door_pick(activity); }
 void fake_try_throw(void*, bool, bool, const void*) { ++g_throwBodies; }
 // GhostAI.ChangeState: a Mimic's copy runs first (AttemptGhostTypeStateChange at its top); a hunt makes a new
 // state object unless the game ignores the change or the difficulty turns it into idling.
@@ -142,7 +141,7 @@ void start(int type, bool steered) {
   fake::method(map::GhostActivity_TryInteract, reinterpret_cast<void*>(&fake_try_interact));
   fake::method(map::GhostActivity_NormalInteraction, reinterpret_cast<void*>(&fake_normal_interaction));
   fake::method(map::GhostActivity_GetDoorToOpen, reinterpret_cast<void*>(&fake_get_door));
-  fake::method(map::GhostActivity_doorChance, reinterpret_cast<void*>(&fake_door_chance));
+  fake::method(map::GhostActivity_PulseInteraction, reinterpret_cast<void*>(&fake_pulse_interaction));
   fake::method(map::GhostAI_ChangeState, reinterpret_cast<void*>(&fake_change_state));
   fake::method(map::Prop_TryThrow, reinterpret_cast<void*>(&fake_try_throw));
   g_host = *fake::host();
