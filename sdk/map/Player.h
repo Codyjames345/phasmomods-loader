@@ -929,16 +929,18 @@ inline constexpr pm::sdk::EntryDesc MultiplayerController_spawnPoints{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "MultiplayerController", .hint = "spawnPoints",
     .type = "List<Transform>"};
 
-inline constexpr const char* LocalPlayer_TeleportPlayer_params[] = {"Vector3"};
+inline constexpr const char* LocalPlayer_SetPlayerPosition_params[] = {"Vector3"};
 
-/// TeleportPlayer(position): the game's own move of the local investigator, which PCPlayer.Teleport (the PC body of
-/// the abstract Player.Teleport) runs, as does the training room's hunt (TrainingHuntRoom). Decompiled: it raises a flag of the rig's, switches the rig's
-/// PhysicsCharacterController off, sets the rig's own transform (the root the prefab was made at) to the position,
-/// and switches the controller back on, so it also undoes a mod's switching that controller off. Local; it sends
+/// SetPlayerPosition(position): the game's own move of the local investigator on PC, which PCPlayer.Teleport (the PC
+/// body of the abstract Player.Teleport) runs through the rig's virtual table. It puts the rig's movement controller
+/// (`characterController`) at the position: the controller's Rigidbody, its interpolation's last two positions and
+/// its own transform, all at once. It does not move the rig's root or switch the controller on or off. On build
+/// 26953584 it replaced TeleportPlayer, which set the rig's root with the controller switched off. Local; it sends
 /// nothing. Decompiled.
-inline constexpr pm::sdk::EntryDesc LocalPlayer_TeleportPlayer{
-    .key = "LocalPlayer.TeleportPlayer", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "LocalPlayer", .name = "TeleportPlayer", .type = "void", .params = LocalPlayer_TeleportPlayer_params};
+inline constexpr pm::sdk::EntryDesc LocalPlayer_SetPlayerPosition{
+    .key = "LocalPlayer.SetPlayerPosition", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "LocalPlayer", .name = "SetPlayerPosition",
+    .type = "void", .params = LocalPlayer_SetPlayerPosition_params};
 
 /// The Winter's Jest seasonal event (Assembly-CSharp, global namespace). Decompiled.
 inline constexpr pm::sdk::EntryDesc WintersJestManager{.key = "WintersJestManager", .confidence = pm::sdk::Confidence::Decompiled, .name = "WintersJestManager",
@@ -1253,7 +1255,7 @@ inline constexpr pm::sdk::EntryDesc NetworkedHeadMountedSocket_CanMount{
     .type = "bool"};
 
 /// Moves the local VR rig to a point, on this client only: it sets the position of the player's own LocalPlayer (the
-/// rig's transform, as LocalPlayer.TeleportPlayer does on PC, without switching the controller off). No RPC.
+/// rig's transform; on PC the game moves the rig's controller instead, LocalPlayer.SetPlayerPosition). No RPC.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc VRPlayer_Teleport{.key = "VRPlayer.Teleport", .kind = pm::sdk::Kind::Method,
                                                       .confidence = pm::sdk::Confidence::Decompiled,
@@ -1261,7 +1263,7 @@ inline constexpr pm::sdk::EntryDesc VRPlayer_Teleport{.key = "VRPlayer.Teleport"
                                                       .params = Player_Vector3};
 
 /// The rig's movement controller, a PhysicsCharacterController: LocalPlayer's one field of that type, which
-/// LocalPlayer.TeleportPlayer switches off for the move. Decompiled.
+/// LocalPlayer.SetPlayerPosition puts at the point of the move. Decompiled.
 inline constexpr pm::sdk::EntryDesc LocalPlayer_characterController{
     .key = "LocalPlayer.characterController", .kind = pm::sdk::Kind::Field,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "LocalPlayer", .type = "@PhysicsCharacterController"};
@@ -1412,9 +1414,11 @@ struct MultiplayerController {
 
 /// This client's player rig. `rig` below is the LocalPlayer.
 struct LocalPlayer {
-  /// TeleportPlayer(rig, &position): the game's own move of the local investigator, by the rig's root; it switches
-  /// the rig's PhysicsCharacterController back on. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::LocalPlayer_TeleportPlayer, void(pm::api::Ref<pm::map::LocalPlayer>, const Vector3*)> TeleportPlayer{};
+  /// SetPlayerPosition(rig, &position): the game's own move of the local investigator on PC, by the rig's movement
+  /// controller (characterController), not its root; it leaves the controller's switches alone. Unresolved: does
+  /// nothing.
+  static constexpr pm::api::Method<pm::map::LocalPlayer_SetPlayerPosition, void(pm::api::Ref<pm::map::LocalPlayer>, const Vector3*)>
+      SetPlayerPosition{};
   /// Its networked investigator, a Player: player.get(rig). A write goes through the GC write barrier.
   /// Unresolved: null, writes nothing.
   static constexpr pm::api::Field<pm::map::LocalPlayer_player, pm::api::Object> player{};

@@ -61,6 +61,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 
 - `PhotonObjectInteract.view`: the game dropped the field, and PhotonObjectInteract is now a `MonoBehaviourPun`. Use
   `phasmo::MonoBehaviourPun::get_photonView(interact)`.
+- `LocalPlayer.TeleportPlayer`: the game's PC move is now `LocalPlayer.SetPlayerPosition` (added), which places the rig's
+  movement controller (`LocalPlayer.characterController`) rather than the rig's root and leaves the controller switched
+  as it was. A mod that moved the rig by a gap now moves the controller by it ([players](systems/players.md)).
 
 ## [2.7] - Unreleased
 

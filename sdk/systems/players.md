@@ -221,13 +221,12 @@ never sent: only the player's own client holds it. What every client does get is
 
 ## Moving the local player, and what blocks a player
 
-The game moves its own player with `LocalPlayer.TeleportPlayer` on PC (the training room's hunt does, and PCPlayer's
-`Teleport` calls it): it switches the rig's movement controller off (`LocalPlayer.characterController`, a
-`PhysicsCharacterController`), sets the rig's position and switches the controller on again. On VR, `VRPlayer.Teleport`
-sets the position of the player's own LocalPlayer, the same rig transform, without switching the controller off. The
-rig's transform need not be where the body stands, so a mod moving the body to a point moves the rig by the gap between
-them. Both act on this client only; no RPC is sent, and the position reaches other clients as any
-move does.
+The game moves its own player on PC with `LocalPlayer.SetPlayerPosition` (PCPlayer's `Teleport` calls it): it puts the
+rig's movement controller (`LocalPlayer.characterController`, a `PhysicsCharacterController`) at the point, its
+Rigidbody and its transform together, and leaves the controller switched as it was. On VR, `VRPlayer.Teleport` sets the
+position of the player's own LocalPlayer, the rig's transform. Neither need be where the body stands, so a mod moving the
+body to a point moves what the game's move sets by the gap between the body and that point (the controller on PC, the
+rig in VR). Both act on this client only; no RPC is sent, and the position reaches other clients as any move does.
 
 What blocks a player is the controller's own collision mask (`PhysicsCharacterController.collisionMask`), which its
 `Awake` works out from the Rigidbody's layer; what it stands on is `get_groundLayers`. Its capsule is

@@ -1333,7 +1333,7 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &MultiplayerController_NetworkDestroyObjects,
     &MultiplayerController_instance,
     &MultiplayerController_spawnPoints,
-    &LocalPlayer_TeleportPlayer,
+    &LocalPlayer_SetPlayerPosition,
     &WintersJestManager,
     &WintersJestManager_RPC_MakeKrampusStronger,
     &Loadout,

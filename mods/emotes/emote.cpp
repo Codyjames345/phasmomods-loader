@@ -1166,18 +1166,22 @@ void apply_local(const LocalOut& o, void* player, bool vr) {
 
 // ---- Joining a synced emote ----
 
-// Moves this client's investigator so their body stands at `to`: both of the game's moves set the rig's own position
-// (LocalPlayer.TeleportPlayer on PC, VRPlayer.Teleport in VR, sdk/systems/players.md), so the rig goes by the gap
-// between the body and the spot.
+// Moves this client's investigator so their body stands at `to`. The game's move sets the position of the rig's own
+// transform in VR (VRPlayer.Teleport) and of the rig's movement controller on PC (LocalPlayer.SetPlayerPosition,
+// LocalPlayer.characterController; sdk/systems/players.md), so the thing it moves goes by the gap between the body and
+// the spot.
 void move_body_to(void* player, Point to) {
   void* rig = game::local_player_component();
   if (!rig || !game::alive(rig) || !player) return;
-  const Vector3 body = game::position(game::transform_of(player)), at = game::position(game::transform_of(rig));
+  const bool vr = is_vr(player);
+  void* moved = vr ? rig : static_cast<void*>(phasmo::LocalPlayer::characterController.get(rig));
+  if (!moved || !game::alive(moved)) return;
+  const Vector3 body = game::position(game::transform_of(player)), at = game::position(game::transform_of(moved));
   const Vector3 dest{at.x + to.x - body.x, at.y + to.y - body.y, at.z + to.z - body.z};
-  if (is_vr(player))
+  if (vr)
     phasmo::VRPlayer::Teleport(player, &dest);
   else
-    phasmo::LocalPlayer::TeleportPlayer(rig, &dest);
+    phasmo::LocalPlayer::SetPlayerPosition(rig, &dest);
 }
 
 // Each frame of the glide into the partner's spot: the body moved along it and turned with it, until it is there.
