@@ -854,6 +854,7 @@ struct InputActionSetupExtensions {
   /// The BindingSyntax AddBinding returns, a struct returned by value. Its fields are not mapped, so it is kept as
   /// room enough for it and not read: the new binding's index is the count of its map's bindings before the call.
   struct BindingSyntax {
+    /// Storage for the returned struct; never read.
     alignas(8) unsigned char bytes[64];
   };
   /// AddBinding(action, path, interactions, processors, groups): the BindingSyntax, not read. Unresolved: does
