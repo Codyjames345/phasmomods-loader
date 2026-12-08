@@ -37,11 +37,12 @@ inline constexpr pm::sdk::EntryDesc SteamUserStats_GetAchievement{
     .name = "GetAchievement"};
 
 /// Asks Steam for this player's achievements: true when the call was made. The answer comes later, as a callback, and the
-/// game then rereads every achievement's unlocked flag from GetAchievement. Static. Reads only. Decompiled.
+/// game then rereads every achievement's unlocked flag from GetAchievement. Static. Reads only. The Steamworks.NET that
+/// build 26953584 ships has no such method, so it stays unresolved there (Optional). Decompiled.
 inline constexpr pm::sdk::EntryDesc SteamUserStats_RequestCurrentStats{
     .key = "SteamUserStats.RequestCurrentStats", .kind = pm::sdk::Kind::Method,
-    .confidence = pm::sdk::Confidence::Decompiled, .flags = pm::sdk::kStatic, .owner = "SteamUserStats",
-    .name = "RequestCurrentStats"};
+    .confidence = pm::sdk::Confidence::Decompiled, .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+    .owner = "SteamUserStats", .name = "RequestCurrentStats"};
 
 }  // namespace pm::map
 

@@ -22,7 +22,9 @@ inline constexpr pm::sdk::EntryDesc MapController_instance{
     .key = "MapController.instance", .kind = pm::sdk::Kind::Field, .flags = pm::sdk::kStatic | pm::sdk::kOptional,
     .owner = "MapController", .type = "@MapController"};
 
-/// The camera that draws the floor plans into a RenderTexture. Optional. Inferred: from its name.
+/// The camera that drew the floor plans into a RenderTexture, up to build 25811160. Build 26953584 has no such camera:
+/// its MapController draws the map in the UI (a RectTransform of its own), so this stays unresolved there. Optional.
+/// Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc MapController_mapCamera{.key = "MapController.mapCamera",
                                                             .kind = pm::sdk::Kind::Field, .flags = pm::sdk::kOptional,
                                                             .owner = "MapController", .name = "mapCamera"};

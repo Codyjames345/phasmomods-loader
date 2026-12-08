@@ -386,10 +386,13 @@ inline constexpr pm::sdk::EntryDesc GameMyAudioManager_masterVolumeValueText{
 inline constexpr pm::sdk::EntryDesc GameMyAudioManager_ApplyButton{
     .key = "GameMyAudioManager.ApplyButton", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GameMyAudioManager", .name = "ApplyButton"};
-/// The page leaving the screen. A mod hooks it to put back what was not applied. Read from the class dump.
+/// The page leaving the screen, up to build 25811160. A mod hooks it to put back what was not applied. Build 26953584 has
+/// no such method: the page derives from a settings page base (GameSettingsUI) that listens to two of the journal's
+/// events and, on one of them, reloads the stored settings into the page, which is what puts back an unapplied change.
+/// Optional, so it stays unresolved there. Read from the class dump.
 inline constexpr pm::sdk::EntryDesc GameMyAudioManager_OnDisable{
     .key = "GameMyAudioManager.OnDisable", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "GameMyAudioManager", .name = "OnDisable"};
+    .flags = pm::sdk::kOptional, .owner = "GameMyAudioManager", .name = "OnDisable"};
 
 /// A reference to an action, as a ScriptableObject a component can hold. Inferred: the Input System's documented API.
 inline constexpr pm::sdk::EntryDesc InputActionReference{.key = "InputActionReference", .name = "InputActionReference",
