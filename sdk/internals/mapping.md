@@ -126,7 +126,14 @@ check the entry declares.
      pushed it, or an epilogue's load from the stack (through `rsp`, or through `r11` after
      `lea r11, [rsp+..]`) followed only by other restores, the frame's release and the return or tail
      jump (a `jmp` back to the function's own start is such a tail call: it runs the function
-     afresh). In a static method or a method of another type no
+     afresh). A register also holds `this` at an access when it does on every path from the
+     function's start to that access, following its jumps and branches: rcx at entry, passed on by
+     64-bit register copies, lost at any other write (a call loses the volatile registers), and lost
+     where paths meet unless every one of them still holds it. A switch case starts with none. So a
+     method that copies `this` into `rdi` and later reuses `rdi` for another object still counts its
+     accesses through `rdi` before the reuse (`Equipment.GrabNetworked` on build 26953584). The paths
+     do not include an exception's return into the method after a `catch`, which comes back with the
+     registers as they were where the exception was thrown. In a static method or a method of another type no
      register is known to hold the owner, so a positive fact matches an access at the field's
      offset through any register. Such a cross-owner fact is weak: give the entry a second,
      independent fact as well. Two kinds of access never count, whatever the method: one through a

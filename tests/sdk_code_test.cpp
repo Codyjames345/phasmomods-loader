@@ -206,7 +206,8 @@ void rip_and_rsp_are_not_field_accesses() {
   CHECK(f.accesses.size() == 1 && f.accesses[0].disp == 0x18);
 }
 
-// Whether each access's base provably holds `this` (rcx at entry), flow-insensitively.
+// Whether each access's base provably holds `this` (rcx at entry): throughout the function, or on
+// every path that reaches the access.
 std::vector<bool> this_bases(std::initializer_list<uint8_t> b) {
   std::vector<bool> out;
   for (const Access& a : facts(b).accesses) out.push_back(a.thisBase);
@@ -235,14 +236,30 @@ void this_registers() {
     CHECK(other.accesses[1].base == 0 && !other.accesses[1].thisBase);
   }
 
-  // A register written by anything but a copy of this is not this anywhere in the function.
-  // mov rdi, rcx; mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]
-  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10}) ==
-         std::vector<bool>{false, false}));
+  // A register written later by something else still holds this before that write, the load that
+  // overwrites it included (it reads its base first), but not after it.
+  // mov rdi, rcx; mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]; mov byte ptr [rdi+8], 1
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10, 0xC6, 0x47, 0x08, 0x01}) ==
+         std::vector<bool>{true, true, false}));
+  // The paths meet: a copy, then a branch over a call that keeps rdi, then the access, then rdi
+  // overwritten (GrabNetworked's shape on 26953584).
+  // mov rdi, rcx; test edx, edx; jne +5; call; mov byte ptr [rdi+8], 0; mov rdi, [rdi+0x20]; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x85, 0xD2, 0x75, 0x05, 0xE8, 0xF4, 0x0F, 0x00, 0x00, 0xC6, 0x47, 0x08,
+                     0x00, 0x48, 0x8B, 0x7F, 0x20, 0xC3}) == std::vector<bool>{true, true}));
+  // ... but not where one of the paths has overwritten it:
+  // mov rdi, rcx; test edx, edx; jne +4; mov rdi, [rdi+0x20]; mov byte ptr [rdi+8], 0; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x85, 0xD2, 0x75, 0x04, 0x48, 0x8B, 0x7F, 0x20, 0xC6, 0x47, 0x08, 0x00,
+                     0xC3}) == std::vector<bool>{true, false}));
+  // ... nor in a loop whose back edge brings it overwritten:
+  // mov rdi, rcx; L: mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]; test rdi, rdi; jne L; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10, 0x48, 0x85, 0xFF, 0x75,
+                     0xF3, 0xC3}) == std::vector<bool>{false, false}));
   // mov rdi, rcx; xor edi, edi; mov byte ptr [rdi+8], 1
   CHECK((this_bases({0x48, 0x8B, 0xF9, 0x31, 0xFF, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
-  // mov byte ptr [rcx+8], 1; call: rcx is volatile across it.
-  CHECK((this_bases({0xC6, 0x41, 0x08, 0x01, 0xE8, 0xFB, 0x0F, 0x00, 0x00}) == std::vector<bool>{false}));
+  // rcx is volatile across a call: this before it, not after.
+  // mov byte ptr [rcx+8], 1; call; mov byte ptr [rcx+8], 1
+  CHECK((this_bases({0xC6, 0x41, 0x08, 0x01, 0xE8, 0xFB, 0x0F, 0x00, 0x00, 0xC6, 0x41, 0x08, 0x01}) ==
+         std::vector<bool>{true, false}));
   // A copy of rcx before anything writes it still holds this after a call:
   // mov rdi, rcx; call; mov byte ptr [rdi+8], 1
   CHECK((this_bases({0x48, 0x8B, 0xF9, 0xE8, 0xF8, 0x0F, 0x00, 0x00, 0xC6, 0x47, 0x08, 0x01}) ==
@@ -257,8 +274,8 @@ void this_registers() {
                      0x01}) == std::vector<bool>{false}));
   // mov edi, ecx: a 32-bit copy drops the upper half.
   CHECK((this_bases({0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
-  // mov rdi, rcx; mov byte ptr [rdi+8], 1; pop rdi with no push of rdi.
-  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x5F}) == std::vector<bool>{false}));
+  // mov rdi, rcx; pop rdi with no push of rdi; mov byte ptr [rdi+8], 1
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x5F, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
   // An argument register never written holds no this: mov byte ptr [rdx+8], 1
   CHECK((this_bases({0xC6, 0x42, 0x08, 0x01}) == std::vector<bool>{false}));
   // Copies among themselves, never from rcx: mov rdi, rsi; mov rsi, rdi; mov byte ptr [rdi+8], 1

@@ -494,6 +494,62 @@ uint16_t this_registers(std::span<const uint8_t> fn, uint64_t rva, const std::ve
   return static_cast<uint16_t>(holds);
 }
 
+// Which registers hold `this` just before each instruction, a bit each, on every path that reaches it
+// from the function's start: rcx at entry, carried by 64-bit register copies, and dropped by any other
+// write (a call drops the volatile ones, a pop or an epilogue's load drops the one it restores). Where
+// paths meet, a register holds `this` only if it does on each of them. A switch case, reached from a
+// table this pass does not follow, starts with none, and so does code no path reaches. An exception's
+// return into the function after a catch is not among the paths (the unwind data is not read here);
+// it brings the registers as they were where the exception was thrown.
+std::vector<uint16_t> this_flow(std::span<const uint8_t> fn, uint64_t rva, const std::vector<Insn>& code) {
+  const size_t n = code.size();
+  std::vector<uint16_t> in(n, 0);
+  std::vector<bool> reached(n, false);
+  if (n == 0 || code[0].offset != 0) return in;
+  std::vector<int32_t> index(fn.size() + 1, -1);  // an instruction's index by its offset
+  for (size_t i = 0; i < n; ++i) index[code[i].offset] = static_cast<int32_t>(i);
+  const auto at = [&](uint64_t target) -> int32_t {
+    return target >= rva && target < rva + fn.size() ? index[target - rva] : -1;
+  };
+  std::vector<size_t> work;
+  const auto meet = [&](int32_t k, uint16_t state) {
+    if (k < 0) return;
+    const uint16_t next = reached[k] ? static_cast<uint16_t>(in[k] & state) : state;
+    if (reached[k] && next == in[k]) return;
+    reached[k] = true;
+    in[k] = next;
+    work.push_back(static_cast<size_t>(k));
+  };
+  for (const Insn& c : code)
+    if (c.kind == Kind::Entry) meet(at(entry_at(fn, c.offset)), 0);
+  meet(0, 1u << kRcx);
+  while (!work.empty()) {
+    const size_t i = work.back();
+    work.pop_back();
+    const Insn& c = code[i];
+    if (!c.ok()) continue;  // data or an instruction not read: nothing is known to run after it
+    const hde64s& h = c.hs;
+    uint16_t out = in[i];
+    if (h.rex_w && (h.opcode == 0x89 || h.opcode == 0x8B) && h.modrm_mod == 3) {
+      const int reg = h.modrm_reg | h.rex_r << 3, rm = h.modrm_rm | h.rex_b << 3;
+      const auto [to, from] = h.opcode == 0x8B ? std::pair(reg, rm) : std::pair(rm, reg);
+      out = static_cast<uint16_t>((out & ~(1u << to)) | ((in[i] >> from & 1) << to));
+    } else {
+      out &= static_cast<uint16_t>(~register_writes(c));
+    }
+    const bool relative = (h.flags & F_RELATIVE) && h.opcode != 0xE8;  // jcc, jmp, loop; not call
+    const bool jump = h.opcode == 0xE9 || h.opcode == 0xEB;
+    if (relative && !self_tail_jump(c, rva)) meet(at(branch_target(c)), out);
+    const bool ends = jump || h.opcode == 0xC2 || h.opcode == 0xC3 || h.opcode == 0xCC || h.opcode == 0xF4 ||
+                      (h.opcode == 0x0F && h.opcode2 == 0x0B) ||
+                      (h.opcode == 0xFF && (h.modrm_reg == 4 || h.modrm_reg == 5));
+    if (!ends && i + 1 < n) meet(static_cast<int32_t>(i + 1), out);
+  }
+  for (size_t i = 0; i < n; ++i)
+    if (!reached[i]) in[i] = 0;
+  return in;
+}
+
 constexpr int kChainDepth = 3;  // field loads followed back from an access, at most
 
 // The field loads that gave register `reg` its value just before instruction i, back to this
@@ -769,7 +825,9 @@ CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva) {
       facts.normalized.push_back(hex(p, in.len));
     }
   }
+  // An access's base holds this when it does throughout the function, or on every path to the access.
   const uint16_t self = this_registers(fn, rva, code);
+  const std::vector<uint16_t> flow = this_flow(fn, rva, code);
   for (Access& a : facts.accesses) a.thisBase = (self >> a.base & 1) != 0;
   // Which accesses go through a register just loaded from a fixed address (Access::global).
   const std::vector<bool> landed = landing_places(fn, rva, code);
@@ -777,6 +835,7 @@ CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva) {
   for (size_t i = 0; i < code.size() && next < facts.accesses.size(); ++i) {
     if (code[i].at != facts.accesses[next].at) continue;
     Access& a = facts.accesses[next++];
+    a.thisBase = a.thisBase || (flow[i] >> a.base & 1) != 0;
     for (size_t j = i; j > 0 && !landed[code[j].offset];) {
       const Insn& w = code[--j];
       if (w.kind != Kind::Instruction) break;
