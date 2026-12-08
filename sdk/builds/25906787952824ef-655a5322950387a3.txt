@@ -1,4 +1,4 @@
 # A game build the offline check passed. tools/gamecheck.ps1 writes this file.
 gameassembly=25906787952824ef08c2e93c0d7e9ec399b166238932a4be631dad75ac73c7ad
 unityplayer=655a5322950387a3f394ca8d0fa0ed0350ee9ae9f8a9b9e6a501d192e1f8e0bd
-map=a33884446f01eec5
+map=a0cd170b99be8867

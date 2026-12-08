@@ -166,7 +166,8 @@ together. This changes nothing for the investigators' own rewards.
 * They see from the ghost's head with their own camera, turned with the mouse.
 * Movement uses the game's movement bindings relative to where they look. Native speed, acceleration
   and avoidance are kept by replacing only the steering direction inside Unity's crowd simulation
-  (the host's `steer_agent`, `host/steer_stub.asm`); the destination stays the native state's own. The ghost moves only where a
+  (the host's `steer_agent`, a detour of the crowd's steer-direction function, `host/steering.cpp`); the destination
+  stays the native state's own. The ghost moves only where a
   vanilla ghost moves (`mods/playable_ghost/tether.h`): in a wander (states 1 and 21, a hop of the state's radius,
   usually three metres, or as far as the point it chose, as a Banshee's towards its target) the
   player walks anywhere within that wander's reach until it ends natively; in a hunt the player

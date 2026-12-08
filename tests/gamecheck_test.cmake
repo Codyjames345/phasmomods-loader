@@ -56,10 +56,10 @@ message(STATUS "--mods names the mod that would be switched off and what it lack
 
 # The host's own steering entries are no mod's: without a UnityPlayer.dll its native sites are missing, and the
 # HOST line names them, after the summary.
-string(REGEX MATCH "HOST steering unavailable: [^\n]*UnityPlayer\\.SteerSite[^\n]*\n" hostLine "${out}")
+string(REGEX MATCH "HOST steering unavailable: [^\n]*UnityPlayer\\.SteerDirectionCall[^\n]*\n" hostLine "${out}")
 string(FIND "${out}" "HOST steering" hostAt)
 if(NOT hostLine OR hostAt LESS summary)
-  message(FATAL_ERROR "no HOST steering line naming UnityPlayer.SteerSite after the summary\n${out}${err}")
+  message(FATAL_ERROR "no HOST steering line naming UnityPlayer.SteerDirectionCall after the summary\n${out}${err}")
 endif()
 message(STATUS "The HOST line names the steering entries this build lacks.")
 

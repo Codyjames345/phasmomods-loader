@@ -254,9 +254,9 @@ void steering_needs_no_entry_of_the_mod() {
   phasmo::NavMeshAgent::steer(&agent, 1.0f, 0.0f);
   CHECK(fake::steer_asks().size() == 1);
   unsigned char code = 0;
-  fake::native_site(map::UnityPlayer_SteerSite, &code);
-  CHECK(fake::host()->game_entry(map::UnityPlayer_SteerSite.key) == nullptr);
-  CHECK(fake::host_entry(map::UnityPlayer_SteerSite.key) != nullptr);
+  fake::native_site(map::UnityPlayer_SteerDirectionCall, &code);
+  CHECK(fake::host()->game_entry(map::UnityPlayer_SteerDirectionCall.key) == nullptr);
+  CHECK(fake::host_entry(map::UnityPlayer_SteerDirectionCall.key) != nullptr);
 }
 
 // Before bind there is no host to ask.

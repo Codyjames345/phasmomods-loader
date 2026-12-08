@@ -609,7 +609,7 @@ std::vector<uint8_t> bytes_of(std::string_view pattern) {
 // native site stays missing, saying so.
 void native_sites_resolve_over_unity_player() {
   ImageBuilder b;
-  b.function(0x2000, bytes_of(pm::map::UnityPlayer_SteerSite.pattern));
+  b.function(0x2000, bytes_of(pm::map::UnityPlayer_SteerPositionField.pattern));
   b.function(0x3000, bytes_of(pm::map::UnityPlayer_GetInternalAgent.pattern));
   const std::vector<uint8_t> image = b.build();
   auto* const loaded =
@@ -621,22 +621,28 @@ void native_sites_resolve_over_unity_player() {
   CHECK(VirtualProtect(loaded, image.size(), PAGE_EXECUTE_READ, &old));
   reset();
   CHECK(pm::gamemap::resolve(module(), loaded, nullptr, 60000));
-  const PmGameEntry* steer = pm::gamemap::entry("UnityPlayer.SteerSite");
-  CHECK(steer && steer->kind == PM_ENTRY_NATIVE_SITE && steer->code == loaded + 0x2000);
-  CHECK(pm::api::host_only::game_entry("UnityPlayer.SteerSite") == steer);
+  // The call-target entry reads its own address from the matched bytes: with the rel32 wildcarded to 0
+  // the pinned call jumps to the byte after itself, still inside the image, so that is what resolves.
+  const PmGameEntry* lea = pm::gamemap::entry("UnityPlayer.SteerPositionField");
+  CHECK(lea && lea->kind == PM_ENTRY_NATIVE_SITE && lea->code == loaded + 0x2010);  // the lea, at patternOffset
+  const PmGameEntry* fn = pm::gamemap::entry("UnityPlayer.SteerDirectionCall");
+  CHECK(fn && fn->kind == PM_ENTRY_NATIVE_SITE && fn->code == loaded + 0x2021);  // the call at patternOffset, plus 5
+  CHECK(pm::api::host_only::game_entry("UnityPlayer.SteerDirectionCall") == fn);
   const PmGameEntry* agent = pm::gamemap::entry("UnityPlayer.NavMeshAgent.GetInternalAgent");
   CHECK(agent && agent->kind == PM_ENTRY_NATIVE_SITE && agent->code == loaded + 0x3000);
   // Only the host acts on a native site: the host contract never gives one to a mod, as with an export.
-  CHECK(pm::gamemap::mod_entry("UnityPlayer.SteerSite") == nullptr);
+  CHECK(pm::gamemap::mod_entry("UnityPlayer.SteerDirectionCall") == nullptr);
   CHECK(pm::gamemap::mod_entry("UnityPlayer.NavMeshAgent.GetInternalAgent") == nullptr);
-  CHECK(logged(std::format("game map: 2/{} resolved", std::size(pm::map::kAllEntries)).c_str()));
+  CHECK(logged(std::format("game map: 3/{} resolved", std::size(pm::map::kAllEntries)).c_str()));
 
   void* const unreadable[] = {nullptr, const_cast<uint8_t*>(image.data())};
   for (void* unityPlayer : unreadable) {
     reset();
     CHECK(pm::gamemap::resolve(module(), unityPlayer, nullptr, 60000));
-    CHECK(pm::gamemap::entry("UnityPlayer.SteerSite") == nullptr);
-    CHECK(logged("game map: MISSING UnityPlayer.SteerSite (no UnityPlayer image)"));
+    CHECK(pm::gamemap::entry("UnityPlayer.SteerDirectionCall") == nullptr);
+    CHECK(pm::gamemap::entry("UnityPlayer.SteerPositionField") == nullptr);
+    CHECK(logged("game map: MISSING UnityPlayer.SteerDirectionCall (no UnityPlayer image)"));
+    CHECK(logged("game map: MISSING UnityPlayer.SteerPositionField (no UnityPlayer image)"));
     CHECK(logged("game map: the loaded UnityPlayer cannot be read; every native site stays missing"));
   }
   VirtualFree(loaded, 0, MEM_RELEASE);

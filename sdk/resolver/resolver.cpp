@@ -223,6 +223,7 @@ class Resolver {
     Result& r = out_.results[i];
     if (index_.at(d.key) != i) return missing(r, "duplicate key");
     if (blocked(d, r)) return;
+    if ((d.flags & kCallTarget) && d.kind != Kind::NativeSite) return missing(r, "a call target is a native site rule");
     if (d.kind == Kind::Icall) return resolve_icall_declaration(d, r);
     if (d.kind == Kind::Export) return resolve_by_name_outside_metadata(d, r);
     if (d.kind == Kind::Scene || d.kind == Kind::Layer || d.kind == Kind::AnimatorParam ||
@@ -1202,7 +1203,24 @@ class Resolver {
       return;
     }
     r.status = Status::Resolved;
-    r.rva = matches.front() + d.patternOffset;
+    if (!(d.flags & kCallTarget)) {
+      r.rva = matches.front() + d.patternOffset;
+      return;
+    }
+    // A call target: the entry is the function the call at patternOffset jumps to. The pattern pins the
+    // call's opcode at that offset, and its rel32 is read from the matched bytes, so neither the call's nor
+    // the function's address is a constant in the map.
+    const uint64_t call = matches.front() + static_cast<uint64_t>(d.patternOffset);
+    if ((*pattern)[static_cast<size_t>(d.patternOffset)] != 0xE8)
+      return missing(r, std::format("the call-target pattern holds no E8 at its offset {}", d.patternOffset));
+    if (static_cast<size_t>(d.patternOffset) + 5 > pattern->size())
+      return missing(r, std::format("the call at the pattern's offset {} does not fit inside the pattern", d.patternOffset));
+    int32_t rel32 = 0;
+    std::memcpy(&rel32, code.data() + (call + 1 - start), sizeof rel32);
+    const uint64_t target = call + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel32));  // it may jump back
+    if (target < start || target >= start + code.size())
+      return missing(r, std::format("the call at {:#x} targets {:#x}, outside {}", call, target, within));
+    r.rva = target;
   }
 
   // A Scene, Layer, AnimatorParam or ShaderProperty entry: a fact of the scene and asset files, which

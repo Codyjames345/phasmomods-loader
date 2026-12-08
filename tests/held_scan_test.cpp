@@ -44,6 +44,7 @@ const Exempt kNotObjects[] = {
     {"core/mod_exports.h", "address", "a mod DLL's exported function, a code address"},
     {"host/hooks.cpp", "at", "a hooked function's or a relay's code address"},
     {"host/hooks.cpp", "detour", "a detour's code address"},
+    {"host/steering.cpp", "g_hooked", "the hooked steer-direction function's code address, as hooks.cpp keeps it"},
     {"mods/custom_ghosts/draugr_rule.h", "holder", "a survey's view of who carries a thing, made and read in one call"},
     {"mods/custom_ghosts/squatter.cpp", "player", "the chase's read of the players (Seen), made and read in one frame"},
     {"mods/custom_ghosts/squatter.cpp", "room", "the chase's read of the players (Seen), made and read in one frame"},

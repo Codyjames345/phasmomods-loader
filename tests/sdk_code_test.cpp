@@ -561,6 +561,102 @@ void native_site_malformed_is_missing() {
   for (const Result& r : {native(d, &image), shortPattern}) CHECK(r.rva == 0);
 }
 
+// A call target (kCallTarget): the entry names not the matched site but the function the call pinned inside
+// the pattern jumps to. These bytes are the crowd steering loop's shape: cmp dword [rbx+disp32],0; je;
+// lea r8,[rbx+disp32]; lea rdx,[rbx+disp32]; lea rcx,[rsp+disp8]; call rel32. The displacements and the rel32
+// are wildcards, so a build that moves the fields or the function still matches; what the pattern pins is the
+// call and its register roles (rbx the agent, rdx the position, r8 the target, rcx where the answer goes).
+// The shape is the map's; the field offsets and the distance in it are made up.
+constexpr const char* kCallSitePattern =
+    "83 BB ?? ?? ?? ?? 00 74 34 4C 8D 83 ?? ?? ?? ?? 48 8D 93 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ??";
+const std::vector<uint8_t> kCallSiteBytes = {
+    0x83, 0xBB, 0x3C, 0x02, 0x00, 0x00, 0x00, 0x74, 0x34, 0x4C, 0x8D, 0x83, 0x08, 0x02, 0x00, 0x00, 0x48,
+    0x8D, 0x93, 0x40, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x4C, 0x24, 0x38, 0xE8, 0xDF, 0x01, 0x00, 0x00, 0xC3};
+
+// The entry at the call (its E8 is 28 bytes into the match) is the function the call jumps to: the call ends
+// at 0x2021 and its rel32 of 0x1DF lands on 0x2200. The same pattern without the flag, at the lea's byte 16,
+// is where that loop reads the agent's position from: its own instruction.
+void call_target_resolves_to_the_function() {
+  ImageBuilder b;
+  b.function(0x2000, kCallSiteBytes);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  const Result r = native(target, &image);
+  CHECK(r.status == Status::Resolved && r.rva == 0x2200);
+  const Result lea = native(site(".text", kCallSitePattern, 16), &image);
+  CHECK(lea.status == Status::Resolved && lea.rva == 0x2010);
+  // A call that jumps back: the rel32 is signed, as every call's is. The audited build's steering call
+  // reaches 0xD50 backwards, so the fixture mirrors that distance.
+  ImageBuilder back;
+  std::vector<uint8_t> near = kCallSiteBytes;
+  near[29] = 0xB1;
+  near[30] = 0xF2;
+  near[31] = 0xFF;
+  near[32] = 0xFF;
+  back.function(0x5000, near);
+  const std::vector<uint8_t> backMapped = back.build();
+  const CodeImage backImage(backMapped);
+  EntryDesc backTarget = site(".text", kCallSitePattern, 28);
+  backTarget.flags = kCallTarget;
+  const Result r2 = native(backTarget, &backImage);
+  CHECK(r2.status == Status::Resolved && r2.rva == 0x42D2);  // 0x5021 - 0xD4F
+}
+
+// The pattern's lea names the position as rbx's field; one that reads it through another register is another
+// call site, and nothing matches: this is why the roles are fixed while the displacements wander.
+void call_target_near_miss_is_missing() {
+  ImageBuilder b;
+  std::vector<uint8_t> miss = kCallSiteBytes;
+  miss[18] = 0x81;  // lea rax,[rcx+disp32]: neither rbx nor rdx
+  b.function(0x2000, miss);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  const Result r = native(site(".text", kCallSitePattern, 16), &image);
+  CHECK(r.status == Status::Missing && r.detail == "the pattern is not in .text");
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  CHECK(native(target, &image).status == Status::Missing);
+}
+
+// A call whose rel32 leaves the searched code is refused: an entry may not name code the resolver never read.
+void call_target_outside_the_code_is_missing() {
+  ImageBuilder b;
+  std::vector<uint8_t> far = kCallSiteBytes;
+  far[29] = 0x00;
+  far[30] = 0x00;
+  far[31] = 0x00;
+  far[32] = 0x0F;  // 0x0F000000 ahead: past the end of .text
+  b.function(0x2000, far);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  const Result r = native(target, &image);
+  CHECK(r.status == Status::Missing);
+  CHECK(r.detail == "the call at 0x201c targets 0xf002021, outside .text");
+  CHECK(r.rva == 0);
+}
+
+// The rule needs its E8 at patternOffset and the whole call inside the pattern, and belongs to native sites
+// alone: a map header that asks for it elsewhere is malformed, not half-honoured.
+void call_target_malformed_is_missing() {
+  ImageBuilder b;
+  b.function(0x2000, kCallSiteBytes);
+  b.exported = {{"UnityMain", 0x2000}};
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc noE8 = site(".text", kCallSitePattern, 0);  // the cmp's 83 is not a call
+  noE8.flags = kCallTarget;
+  CHECK(native(noE8, &image).detail == "the call-target pattern holds no E8 at its offset 0");
+  EntryDesc shortPattern = site("UnityMain", "E8 ?? ?? ??");  // the rel32 lies past the pattern's end
+  shortPattern.flags = kCallTarget;
+  CHECK(native(shortPattern, &image).detail == "the call at the pattern's offset 0 does not fit inside the pattern");
+  EntryDesc wrongKind{.key = "Type.X", .kind = Kind::Type, .flags = kCallTarget, .name = "X"};
+  CHECK(native(wrongKind, &image).detail == "a call target is a native site rule");
+}
+
 // The .text section by name: the bytes the loader maps there and where.
 void section_by_name() {
   ImageBuilder b;
@@ -680,6 +776,10 @@ int main() {
   native_site_twice_is_ambiguous();
   native_site_within_an_export();
   native_site_malformed_is_missing();
+  call_target_resolves_to_the_function();
+  call_target_near_miss_is_missing();
+  call_target_outside_the_code_is_missing();
+  call_target_malformed_is_missing();
   section_by_name();
   return g_failures ? 1 : 0;
 }

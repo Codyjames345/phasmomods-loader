@@ -520,7 +520,8 @@ void a_native_stub_in_a_mod_is_found() {
   CHECK(native_in_mod("mods/example/patch.cpp", "NtProtectVirtualMemory(h, &at, &n, kRwx, &old);\n") ==
         "names NtProtectVirtualMemory");
   CHECK(native_in_mod("mods/example/patch.cpp", "VirtualProtect(at, 8, kRwx, &old);\n") == "names VirtualProtect");
-  CHECK(native_in_mod("mods/example/patch.cpp", "use(map::UnityPlayer_SteerSite);\r\n") == "names UnityPlayer_SteerSite");
+  CHECK(native_in_mod("mods/example/patch.cpp", "use(map::UnityPlayer_SteerDirectionCall);\r\n") ==
+        "names UnityPlayer_SteerDirectionCall");
   CHECK(native_in_mod("mods/example/patch.cpp", "use(map::GameAssembly_il2cpp_shutdown);\n") == "names GameAssembly_il2cpp_shutdown");
   // Not in a comment or a string, and not a name that only begins the same.
   CHECK(native_in_mod("mods/example/fine.cpp", "// VirtualProtect\nconst char* s = \"VirtualAlloc\";\nint VirtualProtected;\n").empty());
