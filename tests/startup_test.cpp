@@ -116,7 +116,7 @@ FARPROC WINAPI proc_address(HMODULE, LPCSTR name) {
 #include "../host/main.cpp"
 #include "../host/il2cpp.cpp"
 pm::build::Hashes startedWith;
-pm::engine::Versions runningVersions{"2022.3.40f1", 31};
+pm::engine::Versions runningVersions{"6000.0.71f1", 31};
 #undef GetTickCount64
 #undef GetModuleHandleW
 #undef WaitForSingleObject
@@ -238,7 +238,7 @@ void reset() {
   parkedAttached = restoredWhileEnabled = false;
   messages.clear();
   frame = nullptr;
-  runningVersions = {"2022.3.40f1", 31};
+  runningVersions = {"6000.0.71f1", 31};
   suiteDone = false;
   rolledBack = 0;
   rolledBackTo = -1;
@@ -260,20 +260,20 @@ void stays_inactive(const pm::engine::Versions& versions, const char* found) {
   deliverFrame = true;
   run_worker();
   CHECK(attached == 0 && mapped == 0 && created == 0 && starts == 0 && ticks == 0 && activeLogs == 0 && !enabled);
-  CHECK(logged("ModHost inactive: this loader's layouts were written for Unity 2022.3.x and metadata version 31"));
+  CHECK(logged("ModHost inactive: this loader's layouts were written for Unity 6000.0.x and metadata version 31"));
   CHECK(logged(found));
 }
 
 // Another Unity, or one its files do not say, reaches none of the layouts compiled in for this one.
 void unknown_engine_version_stays_inactive() {
-  stays_inactive({"6000.0.23f1", 31}, "this game is on Unity 6000.0.23f1 and metadata version 31");
-  stays_inactive({"2022.2.9f1", 31}, "this game is on Unity 2022.2.9f1");
+  stays_inactive({"2022.3.40f1", 31}, "this game is on Unity 2022.3.40f1 and metadata version 31");
+  stays_inactive({"6000.1.2f1", 31}, "this game is on Unity 6000.1.2f1");
   stays_inactive({"", 31}, "this game is on Unity (unknown)");
 }
 
 void unknown_metadata_version_stays_inactive() {
-  stays_inactive({"2022.3.40f1", 32}, "and metadata version 32");
-  stays_inactive({"2022.3.40f1", -1}, "and metadata version (unknown)");
+  stays_inactive({"6000.0.71f1", 32}, "and metadata version 32");
+  stays_inactive({"6000.0.71f1", -1}, "and metadata version (unknown)");
 }
 
 // Only the frame is hooked before the player answers: the suite makes every other hook on "I agree", so the worker makes
@@ -298,7 +298,7 @@ void declined_leaves_no_hook_in_the_game() {
 // A patch on the branch keeps the layouts: the host runs, as on any other new build.
 void a_patch_on_the_branch_runs() {
   reset();
-  runningVersions = {"2022.3.62f2", 31};
+  runningVersions = {"6000.0.23f1", 31};
   deliverFrame = releaseFrame = true;
   run_worker();
   CHECK(mapped == 1 && starts == 1 && activeLogs == 1);

@@ -4,7 +4,8 @@
 #include <cstdint>
 
 // Minimal IL2CPP runtime access through GameAssembly.dll's exported API.
-// Layouts below match Unity 2022.3 / metadata v31 (the build this mod targets).
+// Layouts below match Unity 6000.0 / metadata v31 (core/engine_version.h); they are unchanged from Unity 2022.3, read
+// from the runtime's exports and Unity 6000.0.71f1's own libil2cpp headers.
 // IL2CPP raises managed exceptions as Il2CppExceptionWrapper (sdk/api/managed_exception.h).
 #include "managed_exception.h"
 

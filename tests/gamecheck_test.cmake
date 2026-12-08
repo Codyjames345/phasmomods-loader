@@ -94,7 +94,7 @@ set(modsErr "${err}")
 set(engines "${CMAKE_CURRENT_LIST_DIR}/fixtures/engine")
 # With the externs of the build's Unity version (tools/engine_externs.ps1), each stripped icall must be declared there
 # exactly as its entry says: name, static or instance, parameters, and the return type when the entry names one.
-set(rightExterns "# unity 2022.3.40f1
+set(rightExterns "# unity 6000.0.71f1
 UnityEngine.Camera::CopyFrom_Injected static System.Void (System.IntPtr, System.IntPtr)
 UnityEngine.Camera::CopyFrom instance System.Void (UnityEngine.Camera)
 UnityEngine.Camera::WorldToViewportPoint_Injected static System.Void (System.IntPtr, UnityEngine.Vector3&, UnityEngine.Camera/MonoOrStereoscopicEye, UnityEngine.Vector3&)
@@ -113,7 +113,7 @@ function(run_externs name text)
   set(err "${err}" PARENT_SCOPE)
 endfunction()
 run_externs(right "${rightExterns}")
-string(FIND "${out}" "EXTERNS 6 stripped by this build, 6 proven from Unity 2022.3.40f1's assemblies, 0 wrong\n" proven)
+string(FIND "${out}" "EXTERNS 6 stripped by this build, 6 proven from Unity 6000.0.71f1's assemblies, 0 wrong\n" proven)
 string(FIND "${out}" "EXTERN " named)
 if(proven EQUAL -1 OR NOT named EQUAL -1)
   message(FATAL_ERROR "the stripped externs are not proven from the engine's\n${out}${err}")
@@ -127,11 +127,11 @@ string(REPLACE "LoadAsset_Internal_Injected static System.IntPtr" "LoadAsset_Int
 string(REPLACE "CopyFrom_Injected" "CopyFromOther_Injected" wrongAll "${wrongReturn}")
 run_externs(wrong "${wrongAll}")
 foreach(said
-    "EXTERN AssetBundle.LoadFromFile_Internal: Unity 2022.3.40f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadFromFile_Internal_Injected(ref ManagedSpanWrapper, uint, ulong)\n"
-    "EXTERN AssetBundle.Unload: Unity 2022.3.40f1's assemblies declare no static UnityEngine.AssetBundle::Unload_Injected(IntPtr, bool)\n"
-    "EXTERN AssetBundle.LoadAsset_Internal: Unity 2022.3.40f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadAsset_Internal_Injected(IntPtr, ref ManagedSpanWrapper, Type)\n"
-    "EXTERN Camera.CopyFrom: Unity 2022.3.40f1's assemblies declare no static UnityEngine.Camera::CopyFrom_Injected(IntPtr, IntPtr)\n"
-    "EXTERNS 6 stripped by this build, 2 proven from Unity 2022.3.40f1's assemblies, 4 wrong\n")
+    "EXTERN AssetBundle.LoadFromFile_Internal: Unity 6000.0.71f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadFromFile_Internal_Injected(ref ManagedSpanWrapper, uint, ulong)\n"
+    "EXTERN AssetBundle.Unload: Unity 6000.0.71f1's assemblies declare no static UnityEngine.AssetBundle::Unload_Injected(IntPtr, bool)\n"
+    "EXTERN AssetBundle.LoadAsset_Internal: Unity 6000.0.71f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadAsset_Internal_Injected(IntPtr, ref ManagedSpanWrapper, Type)\n"
+    "EXTERN Camera.CopyFrom: Unity 6000.0.71f1's assemblies declare no static UnityEngine.Camera::CopyFrom_Injected(IntPtr, IntPtr)\n"
+    "EXTERNS 6 stripped by this build, 2 proven from Unity 6000.0.71f1's assemblies, 4 wrong\n")
   string(FIND "${out}" "${said}" at)
   if(at EQUAL -1)
     message(FATAL_ERROR "no line \"${said}\"\nexit ${code}\n${out}${err}")
@@ -141,15 +141,15 @@ if(NOT code EQUAL 1)
   message(FATAL_ERROR "wrong externs: gamecheck exited ${code}, expected 1\n${out}${err}")
 endif()
 # Externs of another Unity version prove nothing: the check refuses them, and that fails it.
-string(REPLACE "# unity 2022.3.40f1" "# unity 6000.0.71f1" otherUnity "${rightExterns}")
+string(REPLACE "# unity 6000.0.71f1" "# unity 2022.3.40f1" otherUnity "${rightExterns}")
 run_externs(other-unity "${otherUnity}")
-string(FIND "${out}" "EXTERNS refused: the engine's externs are Unity 6000.0.71f1's, and this build is Unity 2022.3.40f1's\n" refused)
+string(FIND "${out}" "EXTERNS refused: the engine's externs are Unity 2022.3.40f1's, and this build is Unity 6000.0.71f1's\n" refused)
 if(refused EQUAL -1 OR NOT code EQUAL 1)
   message(FATAL_ERROR "externs of another Unity version were not refused: exit ${code}\n${out}${err}")
 endif()
 # A file with no version line, or a line that is not an extern, is unreadable input; so are externs without the build's
 # data folder, whose version they must match.
-string(REPLACE "# unity 2022.3.40f1\n" "" noVersion "${rightExterns}")
+string(REPLACE "# unity 6000.0.71f1\n" "" noVersion "${rightExterns}")
 run_externs(no-version "${noVersion}")
 set(noVersionCode "${code}")
 run_externs(malformed "${rightExterns}not an extern\n")
@@ -431,7 +431,7 @@ foreach(data "other-unity" "other-metadata" "no-such-folder")
 endforeach()
 execute_process(COMMAND "${GAMECHECK}" --dump "${DUMP}" --image "${GAMECHECK}" --no-method-tables --game-data "${engines}/known"
   RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
-string(FIND "${out}" "ENGINE 2022.3.40f1, metadata 31\n" said)
+string(FIND "${out}" "ENGINE 6000.0.71f1, metadata 31\n" said)
 if(said EQUAL -1)
   message(FATAL_ERROR "the check does not name the versions it accepts\n${out}${err}")
 endif()
