@@ -508,3 +508,33 @@ Third round (the user, same day, final):
   the lobby list; after a high-tier dev session with cheats on, money, XP, level, kept equipment,
   stats, apocalypse, quests and achievements read identical before and after; the dummy is found
   by the hunt's senses and seen by ESP, while the player-list UI and networked messages ignore it.
+
+## The menu in lobbies (the user, 2026-11-14)
+
+The user lifted the single player sandbox. These rules replace "Sandbox rules" above, and the parts of "Progression
+protection" and "Tests" that depend on it.
+
+1. **Like any other mod.** The Dev Menu opens in single player and in rooms. It stays `developerOnly`: it shows, loads
+   and joins a lobby's list only with `developer=1` in `launcher.ini`, as today. In a room it follows the lobby rules
+   like every mod: the host's list is the lobby's list, so a joiner needs it, and therefore `developer=1`, when the
+   host runs it, and it is off in public lobbies as every mod is.
+2. **Progress is off for the whole lobby whenever the Dev Menu is enabled there**, whether or not anyone opens it. Every
+   client in that lobby runs it (rule 1), so each one suppresses its own player's progress for as long as the mod runs
+   in that room: XP, money, kept equipment, stats, the apocalypse, daily and weekly quests, and Steam achievements, as
+   "Progression protection" lists. In single player the same holds whenever the mod runs. The unmapped write sites that
+   section names (stats, quests, the apocalypse) are found by RE and suppressed before the menu opens in a room. Until
+   each is cited, the menu stays single-player only.
+3. **The store switches work everywhere** (unlock all, free shop, no consumables spent), for the player whose switch is
+   on. Rule 2 still protects the save: no wallet, stock or progress write reaches it while the mod runs.
+4. **No refusals, ever.** Offline the client is the master, so every row took the game's own master path. In a room, a
+   row runs only where the game's own code would take that path on this client in vanilla play. Every row is read
+   against the decompiled code and tagged: local to this client, master only, or the owner of the object only. A row
+   this client may not run shows greyed with its reason, as the menu's other refusals do. Nothing calls an RPC body or
+   sends an RPC by name, and no check of the game's on who sent an RPC is touched (CLAUDE.md).
+5. **Pausing.** Pause-while-open and the timeScale rows freeze only this client's own simulation. In a room that would
+   desynchronise the contract, so they stay single player only, greyed in a room with their reason.
+
+Every greyed reason and any new row label is player-facing text: the user writes it, and it goes in as
+`PM_TEXT_TODO` until then. The Tests above gain: every row's room tag tested against the fake (master, non-master,
+offline), the progress suppression on every client while the mod runs in a room, and smoke checks in a private
+lobby with a friend who also has `developer=1`.
