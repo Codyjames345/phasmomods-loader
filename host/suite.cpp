@@ -26,6 +26,7 @@
 #include "content_target.h"
 #include "content_text.h"
 #include "content_types.h"
+#include "body_stubs.h"
 #include "entry_hooks.h"
 #include "GhostController.h"
 #include "game_api.h"
@@ -243,6 +244,25 @@ bool api_hook_body(const char* key, uint32_t bodyIndex, void* detour, void** ori
     return false;
   }
 }
+bool api_hook_every_body(const char* key, void* detour, void** original, const char* name, bool allTwins) {
+  try {
+    const PmGameEntry* e = method_entry(key);
+    if (!e) {
+      PM_LOG("suite: game entry %s is unknown, unresolved or not a method; nothing hooked", key ? key : "?");
+      mods::start_error("the game entry " + std::string(key ? key : "?") + " is unknown, unresolved or not a method");
+      return false;
+    }
+    const bool hooked =
+        entry_hooks::hook_every_body(e->code, {e->twins, e->twinCount}, detour, original, name ? name : key, allTwins);
+    if (!hooked) mods::start_error("the game entry " + std::string(key) + " could not be hooked");
+    return hooked;
+  } catch (...) {
+    PM_LOG("suite: exception while hooking game entry %s", key ? key : "?");
+    mods::start_error("hooking the game entry " + std::string(key ? key : "?") + " threw");
+    return false;
+  }
+}
+void* api_body_original() { return body_stubs::current(); }
 uint32_t api_body_count(const char* key) {
   try {
     const PmGameEntry* e = method_entry(key);
@@ -850,8 +870,8 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
   marshal.list = &api_managed_list;
   marshal.unity_object = &api_unity_object;
   icall::set_marshal(marshal);
-  // Positional: a member added to PmHostApi after log_level fails this until it is given here too.
-  static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
+  // Positional: a member added to PmHostApi after body_original fails this until it is given here too.
+  static_assert(offsetof(PmHostApi, body_original) + sizeof(PmHostApi::body_original) == sizeof(PmHostApi),
                 "g_api lists every PmHostApi member");
   g_api = {PMMOD_API_VERSION, gameAssembly, unityPlayer, g_dataDirectory.c_str(),
            &api_log, &api_create_hook, &api_enable_hooks, &api_send, &api_set_receiver,
@@ -872,7 +892,7 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
            &api_content_player_move, &api_content_interaction_lost, &api_content_roll_taken, &api_steer_agent,
            &api_abandon_ghost_spawn, &api_dictionary_int_entries, &api_mod_started, &api_show_message,
            &api_content_flags_of, &api_mod_name, &api_unity_action_new, &api_mod_entry, &api_content_packs,
-           &api_content_pack_failed, &api_log_level};
+           &api_content_pack_failed, &api_log_level, &api_hook_every_body, &api_body_original};
   // The host's own game side of content reaches the game through the map, like a mod: the game API
   // bound to the host's contract. Without every entry it needs, custom content stays off.
   std::string unbound;

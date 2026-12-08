@@ -162,17 +162,17 @@ void yokai_mutes_the_positional_voices_it_would_not_hear() {
 
 // The detours a test's code hooked, by entry key, through a capturing host (as tests/hooks_test.cpp does).
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
 void bind_capturing() {
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   api::bind(&g_host, missing);
@@ -190,7 +190,7 @@ bool fake_prop_chance(void*, bool, const void*) {
 }
 bool prop_detour(void* activity) {
   using F = bool (*)(void*, bool, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.InteractWithARandomProp"))(activity, false, nullptr);
+  return reinterpret_cast<F>(fake::enter("GhostActivity.InteractWithARandomProp"))(activity, false, nullptr);
 }
 void fake_pulse(void* activity, const void*) {
   g_got.push_back(pm::chances::draw(0, 100, 57, g_aimed, false));  // the door roll
@@ -202,7 +202,7 @@ void fake_pulse(void* activity, const void*) {
 }
 void pulse(void* activity) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostActivity.PulseInteraction"))(activity, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostActivity.PulseInteraction"))(activity, nullptr);
 }
 
 // Inside an aimed interaction each chance roll the pulse draws, and the prop chance's own, is answered 0, and no

@@ -61,10 +61,10 @@ std::vector<Photon*> room;  // PhotonNetwork.get_PlayerList
 std::vector<std::string> events;
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -122,7 +122,7 @@ void body_type_body(void*, int32_t position, const void*) { bodyTypes.push_back(
 
 // The game reaching its own methods, through the mod's hooks.
 void* spot_lookup(void* photon) {
-  return reinterpret_cast<void* (*)(void*, void*, const void*)>(detours.at(
+  return reinterpret_cast<void* (*)(void*, void*, const void*)>(fake::enter(
       map::Network_GetSpotPlayerFromPhotonPlayer.key))(&network, photon, nullptr);
 }
 void* lookup(void* photon) { return player_from_photon_body(&network, photon, nullptr); }
@@ -161,7 +161,7 @@ void* get_player_list(const void*) {
 }
 void leaves(Photon& p) {
   room.erase(std::remove(room.begin(), room.end(), &p), room.end());
-  reinterpret_cast<void (*)(void*, void*, const void*)>(detours.at(map::Network_OnPlayerLeftRoom.key))(&network, &p,
+  reinterpret_cast<void (*)(void*, void*, const void*)>(fake::enter(map::Network_OnPlayerLeftRoom.key))(&network, &p,
                                                                                                     nullptr);
 }
 
@@ -236,8 +236,8 @@ void reset() {
   fake::field(map::PlayerSpot_photonPlayer, kPhoton);
   fake::field(map::PlayerSpot_player, kPlayer);
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   detours.clear();
   std::string missing;
   CHECK(pm::api::bind(&capturing, missing));
@@ -373,7 +373,7 @@ void the_present_is_placed_as_over_the_investigators_alone() {
   pm::outlist::take_out(2);
   const auto call = [] {
     return reinterpret_cast<phasmo::Vector3 (*)(void*, const void*)>(
-        detours.at(map::KrampusPresent_GetFurthestSpawnPositionFromPlayers.key))(&network, nullptr);
+        fake::enter(map::KrampusPresent_GetFurthestSpawnPositionFromPlayers.key))(&network, nullptr);
   };
   const float investigatorsOnly = furthest_spawn({&wisher, &alice, &bob});
   CHECK(investigatorsOnly == 90.0f);
@@ -398,7 +398,7 @@ void the_present_is_placed_as_over_the_investigators_alone() {
 void the_body_type_ignores_the_held_spots_position() {
   reset();
   auto body_type = [](int32_t position) {
-    reinterpret_cast<void (*)(void*, int32_t, const void*)>(detours.at(map::PlayerCharacter_SetPlayerBodyType.key))(
+    reinterpret_cast<void (*)(void*, int32_t, const void*)>(fake::enter(map::PlayerCharacter_SetPlayerBodyType.key))(
         &alice, position, nullptr);
   };
   body_type(-1);

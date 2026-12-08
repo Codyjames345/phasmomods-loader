@@ -88,10 +88,10 @@ int g_attemptBodies = 0, g_grabBodies = 0;
 std::vector<void*> g_reported;  // the doors on_attempt reported
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
@@ -177,15 +177,15 @@ void fake_request_ownership(void* view, const void*) {
 // A player's try at `d` through the hooked game methods.
 void attempt(void* d) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("Door.AttemptToUnlockDoor"))(d, nullptr);
+  reinterpret_cast<F>(fake::enter("Door.AttemptToUnlockDoor"))(d, nullptr);
 }
 void grab(void* d) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("Door.GrabbedDoor"))(d, nullptr);
+  reinterpret_cast<F>(fake::enter("Door.GrabbedDoor"))(d, nullptr);
 }
 
 // The game's door calls, through whatever hook the code under test made on each, else straight to the game's body.
-void* entry_of(const char* key, void* body) { return g_detour.count(key) ? g_detour.at(key) : body; }
+void* entry_of(const char* key, void* body) { return g_detour.count(key) ? fake::enter(key) : body; }
 void unlock(void* d) {
   using F = void (*)(void*, bool, const void*);
   reinterpret_cast<F>(entry_of("Door.UnlockDoor", reinterpret_cast<void*>(&fake_unlock)))(d, true, nullptr);
@@ -364,8 +364,8 @@ void start(bool master = true, bool friendly = false) {
   g_networkedBodies = 0;
   g_throwInWish = false;
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   CHECK(pm::api::bind(&g_host, missing));

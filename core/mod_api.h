@@ -31,7 +31,7 @@ extern "C" {
 /// The host contract's minor version this header describes. Within a major version a host runs mods
 /// built for its own minor version or an older one.
 /// @since Contract 2.0
-#define PMMOD_API_MINOR 8u
+#define PMMOD_API_MINOR 9u
 /// Major in the high 16 bits, minor in the low 16. Version 1 (the first contract) had no minor.
 /// @since Contract 2.0
 #define PMMOD_API_VERSION ((PMMOD_API_MAJOR << 16) | PMMOD_API_MINOR)
@@ -512,7 +512,7 @@ struct PmHostApi {
   /// Each body has its own chain: the newest detour on a body runs first for the calls that enter
   /// through that body, and its `original` reaches the next detour of that body's chain, or the body
   /// itself. A detour that serves several bodies must therefore be a separate function per body, so it
-  /// knows which body's `original` to call (the game API's hook<M> makes one per body).
+  /// knows which body's `original` to call, or be given to hook_every_body (version 2.9), which tells it.
   /// @since Contract 2.1
   /// @{
 
@@ -925,6 +925,35 @@ struct PmHostApi {
   /// an older host. Any thread, like log.
   /// @since Contract 2.7
   void (*log_level)(uint32_t level, const char* line);
+  /// @}
+  /// @name One detour for every body
+  /// Added in version 2.9, after log_level: a hook on any number of bodies with one detour. Some methods
+  /// have more bodies than a mod can make detours for, and a future build may add more, so the host
+  /// makes the difference between bodies instead of the mod: it hooks each body through a stub of its
+  /// own that tells the detour which body's chain the call goes on.
+  /// @since Contract 2.9
+  /// @{
+
+  /// A MinHook detour on the method entry `key` names, not yet enabled (enable_hooks enables it): on
+  /// body 0, the canonical body, or with `allTwins` on every body (as hook_body names them), each in
+  /// that body's own chain, as hook_body puts it. The one `detour` serves every body: it must call
+  /// body_original before anything else it does, and continue the call through what that returns,
+  /// which is the next detour of the chain of the body the call came in through, or that body. The
+  /// detour receives the call's arguments untouched, so it is written as the method itself is, with
+  /// the MethodInfo last. `original` receives body 0's, for a call outside the detour (it is the
+  /// same as body_original during a call that came in through body 0). Nothing is hooked unless
+  /// every body is. A second hook of the same `detour` on the method is refused. False when the
+  /// entry is unknown, unresolved or not a method, or when the host cannot hook a body (it logs why).
+  /// Main thread.
+  /// @since Contract 2.9
+  bool (*hook_every_body)(const char* key, void* detour, void** original, const char* name, bool allTwins);
+  /// During a call of a detour given to hook_every_body, before the detour has made any other call:
+  /// the next link of the chain of the body the call came in through (the next detour, or the body
+  /// itself), called with the same arguments and the MethodInfo last. Its value is the thread's, and
+  /// any hooked call the detour makes may change it, so read it first. Null on a thread no such call
+  /// has entered. Any thread a hooked call runs on.
+  /// @since Contract 2.9
+  void* (*body_original)(void);
   /// @}
 };
 

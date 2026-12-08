@@ -46,19 +46,8 @@ bool install(const PmGameEntry* (*lookup)(const char* key)) {
       PM_LOG("context: %s did not resolve; calls of it are not tracked", t.key);
       continue;
     }
-    const std::vector<void*> bodies = entry_hooks::bodies(e->code, {e->twins, e->twinCount});
-    if (bodies.size() > api::kMaxBodies) {
-      PM_LOG("context: %s has %zu bodies, more than the %u a hook covers; calls of it are not tracked", t.key,
-             bodies.size(), api::kMaxBodies);
-      continue;
-    }
-    // Every body or none: a failure removes the bodies hooked before it.
-    const size_t start = hooks::mark();
-    bool hooked = true;
-    for (uint32_t i = 0; hooked && i < bodies.size(); ++i)
-      hooked = hooks::create(bodies[i], t.entry(i), &t.originals[i], t.key);
-    if (!hooked) {
-      hooks::rollback_to(start);
+    // Every body or none: hook_every_body removes the bodies hooked before a failure.
+    if (!entry_hooks::hook_every_body(e->code, {e->twins, e->twinCount}, t.detour, nullptr, t.key, true)) {
       PM_LOG("context: %s could not be hooked; calls of it are not tracked", t.key);
       ok = false;
       continue;

@@ -42,7 +42,7 @@ namespace pm::fake {
 void reset();
 
 /// A complete host contract in which only the game functions are live: game_entry answers from the
-/// entries given below (never a native site, as the host's never does), hook_entry and hook_body record the hook (see hooked) and hand back the fake
+/// entries given below (never a native site, as the host's never does), hook_entry, hook_body and hook_every_body record the hook (see hooked) and hand back the fake
 /// method as `original` (a fake method has one body: body_count is 1, and hook_body takes body 0
 /// only) and refuse a detour already hooked on that method, as the host's hook table does,
 /// set_reference stores the reference and counts the write (see barrier_writes), and
@@ -284,8 +284,13 @@ void contract_ghost(int32_t identity, int32_t behaviour, bool master = true);
 /// Runs the tick of the rules running now, as the host does every frame.
 void tick_rules();
 
-/// The keys hooked through hook_entry or hook_body since reset, in order, once per body hooked.
+/// The keys hooked through hook_entry, hook_body or hook_every_body since reset, in order, once per body hooked.
 std::vector<std::string> hooked();
+/// What the game would call for the method entry `key` hooked through hook_every_body: the host's stub
+/// (host/body_stubs.h) on the fake method's one body, which leads into the detour with the fake
+/// method's code as its `original`. Call it with the method's raw arguments and a MethodInfo (null
+/// will do) last. Null when nothing is hooked on it.
+void* enter(const char* key);
 /// How many managed references were stored through set_reference or a reference static_field (the GC
 /// write barrier) since reset.
 int barrier_writes();

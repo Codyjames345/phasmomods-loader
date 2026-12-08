@@ -47,6 +47,7 @@ const Exempt kExemptFiles[] = {
     {"host/game_map.", "resolves the map's entries, so it names the game"},
     {"host/hooks.cpp", "the one place that creates hooks"},
     {"host/code_memory.h", "reads and patches code, so it holds addresses"},
+    {"host/body_stubs.", "writes the stubs through which one detour serves every body, so it holds machine code"},
     {"host/scene_engine.cpp", "the scene engine reads the game's scene facts"},
     {"host/runtime_services.", "the runtime services' bodies: the IL2CPP layer's face to the mods and the host, naming no "
                                "game member but the journal sync controllers' generic base's Initialise, which "

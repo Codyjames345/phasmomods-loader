@@ -51,10 +51,10 @@ void* level = &menu;
 std::vector<std::string> events;
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -68,7 +68,7 @@ void set_volume(float, const void*) { events.push_back("silence"); }
 void* get_network(const void*) { return &network; }
 
 void call(const pm::sdk::EntryDesc& entry) {
-  reinterpret_cast<void (*)(void*, const void*)>(detours.at(entry.key))(&menu, nullptr);
+  reinterpret_cast<void (*)(void*, const void*)>(fake::enter(entry.key))(&menu, nullptr);
 }
 
 void reset() {
@@ -86,8 +86,8 @@ void reset() {
   fake::field(map::Network_sceneChanging, kSceneChanging);
   fake::field(map::LoadingController_ready, kReady);
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   detours.clear();
   std::string missing;
   CHECK(pm::api::bind(&capturing, missing));

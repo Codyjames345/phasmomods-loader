@@ -344,9 +344,9 @@ void dropped_content_keeps_its_owner_off(const fs::path& data) {
 }
 
 // A mod built against an older minor version of contract 2 (`minor`, from `dll`) loads and starts in
-// the 2.8 host: the contract only grew at the end.
+// the 2.9 host: the contract only grew at the end.
 void older_minor_still_loads(const fs::path& data, const char* dll, uint32_t minor) {
-  CHECK(PMMOD_API_VERSION == ((2u << 16) | 8u));
+  CHECK(PMMOD_API_VERSION == ((2u << 16) | 9u));
   pm::log::set_sink(&capture, "");
   g_lines.clear();
   pm::mods::set_installed(data, fake_install(dll));
@@ -375,6 +375,10 @@ void mod_built_for_2_6_still_loads(const fs::path& data) { older_minor_still_loa
 
 // Contract 2.8 added nothing to PmHostApi; a 2.7 mod loads as before.
 void mod_built_for_2_7_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_7, 7); }
+
+// Contract 2.9 added hook_every_body and body_original at the end of PmHostApi; a 2.8 mod never reaches them, and its
+// typed hooks still go through hook_body, which the host keeps.
+void mod_built_for_2_8_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_8, 8); }
 
 // An engine function (icall) takes its managed extern's arguments in every contract: the host bridges each to what the
 // running engine's bindings declare (host/icall_bridge.h), so a mod built before Unity 6 gets the same icall entries
@@ -1639,6 +1643,7 @@ int main() {
   mod_built_for_2_2_still_loads(data);
   mod_built_for_2_6_still_loads(data);
   mod_built_for_2_7_still_loads(data);
+  mod_built_for_2_8_still_loads(data);
   mod_built_before_unity6_gets_icalls(data);
   loads_mod_with_new_exports(data);
   loads_mod_with_old_exports_and_logs_once(data);

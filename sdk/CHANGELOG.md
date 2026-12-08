@@ -6,6 +6,25 @@ a host runs a mod built for the same major version and a minor no newer than its
 major version `PmHostApi` and every published struct only grow at the end, and every content struct begins with its
 `size`, so a mod built for an older minor keeps loading.
 
+## [2.9] - Unreleased
+
+### Added
+
+- `hook_every_body` and `body_original` at the end of `PmHostApi`: one detour on any number of a method's bodies. The
+  host hooks each body through a stub of its own that tells the detour which body's chain the call goes on.
+- `InputActionSetupExtensions.AddBinding`, with the `BindingSyntax` it returns.
+
+### Changed
+
+- `pm::api::hook<M>` hooks every body of a method, however many the game build has, all or none. Unity 6's build
+  copies some methods up to 25 times, past the 8 the game API could hook before, which kept the Dev Menu off.
+- A mod key whose every default the game already binds still gets its keybinds row, with no key until the player
+  picks one. Before, it had no action and no row on that device.
+
+### Removed
+
+- `pm::api::kMaxBodies`: there is no limit on a method's bodies any more.
+
 ## [2.8] - Unreleased
 
 The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on it.

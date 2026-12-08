@@ -72,39 +72,39 @@ bool g_turnsToIdle = false;      // the difficulty turns a hunt into idling
 bool g_throwAimAnswer = true;    // what the Lithobolia's hunt throw answers
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
 
 void* door_pick(void* activity) {
   using F = void* (*)(void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.GetDoorToOpen"))(activity, nullptr);
+  return reinterpret_cast<F>(fake::enter("GhostActivity.GetDoorToOpen"))(activity, nullptr);
 }
 void change_state(void* ai, int state, void* target = nullptr, bool flag = false) {
   using F = void (*)(void*, int32_t, void*, bool, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostAI.ChangeState"))(ai, state, target, flag, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostAI.ChangeState"))(ai, state, target, flag, nullptr);
 }
 void try_interact(void* activity) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostActivity.TryInteract"))(activity, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostActivity.TryInteract"))(activity, nullptr);
 }
 void normal_interaction(void* activity, bool force) {
   using F = void (*)(void*, bool, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostActivity.NormalInteraction"))(activity, force, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostActivity.NormalInteraction"))(activity, force, nullptr);
 }
 // The ghost's interaction after a pulse, which runs its door roll: true when the roll's pick found a door.
 bool door_chance(void* activity) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostActivity.PulseInteraction"))(activity, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostActivity.PulseInteraction"))(activity, nullptr);
   return g_doorChancePicked != nullptr;
 }
 void try_throw(void* prop) {
   using F = void (*)(void*, bool, bool, const void*);
-  reinterpret_cast<F>(g_detour.at("Prop.TryThrow"))(prop, false, false, nullptr);
+  reinterpret_cast<F>(fake::enter("Prop.TryThrow"))(prop, false, false, nullptr);
 }
 
 // The game's bodies.
@@ -145,8 +145,8 @@ void start(int type, bool steered) {
   fake::method(map::GhostAI_ChangeState, reinterpret_cast<void*>(&fake_change_state));
   fake::method(map::Prop_TryThrow, reinterpret_cast<void*>(&fake_try_throw));
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   pm::api::bind(&g_host, missing);

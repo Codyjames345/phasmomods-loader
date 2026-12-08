@@ -670,7 +670,7 @@ struct World {
   template <auto& M, class Fn>
   static Fn hooked() {
     using W = std::remove_cvref_t<decltype(M)>;
-    return reinterpret_cast<Fn>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0));
+    return reinterpret_cast<Fn>(fake::enter(W::desc.key));
   }
 };
 

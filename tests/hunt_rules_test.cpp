@@ -85,25 +85,25 @@ int g_setDestinations = 0, g_warps = 0;
 Vector3 g_lastDestination{};
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
 
 bool sees(void* player) {
   using F = bool (*)(void*, void*, bool, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostHuntState.Sees"))(&g_hunt, player, false, nullptr);
+  return reinterpret_cast<F>(fake::enter("GhostHuntState.Sees"))(&g_hunt, player, false, nullptr);
 }
 bool hears(void* player) {
   using F = bool (*)(void*, void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostHuntState.Hears"))(&g_hunt, player, nullptr);
+  return reinterpret_cast<F>(fake::enter("GhostHuntState.Hears"))(&g_hunt, player, nullptr);
 }
 bool senses_gear(void* player) {
   using F = bool (*)(void*, void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostHuntState.SensesGear"))(&g_hunt, player, nullptr);
+  return reinterpret_cast<F>(fake::enter("GhostHuntState.SensesGear"))(&g_hunt, player, nullptr);
 }
 
 void game_other(void*, const void*) {}  // a hooked method these rules do not reach here
@@ -216,8 +216,8 @@ void world() {
   fake::method(map::NavMeshAgent_Warp, reinterpret_cast<void*>(&game_warp));
   give_the_path_entries();
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   pm::api::bind(&g_host, missing);
@@ -331,7 +331,7 @@ void only_its_ai_is_walked() {
     CHECK(steered ? g_setDestinations == 0 : g_setDestinations == 1);
     const phasmo::Vector3 asked{40, 0, 40};
     using F = bool (*)(void*, const phasmo::Vector3*, const void*);
-    reinterpret_cast<F>(g_detour.at("NavMeshAgent.SetDestination"))(&g_agent, &asked, nullptr);
+    reinterpret_cast<F>(fake::enter("NavMeshAgent.SetDestination"))(&g_agent, &asked, nullptr);
     CHECK(g_lastDestination.x == (steered ? 40.0f : g_lastDestination.x));  // the player's agent: the game's call
     CHECK(steered || g_lastDestination.x < 10.0f);                          // its AI's: on along the trail
   });

@@ -303,9 +303,10 @@ using WPageSync = std::remove_cvref_t<decltype(phasmo::JournalController::PageSy
 // It is sent by `sender` (null: not known).
 void sync_page(void* journal, int32_t page, void* sender) {
   MessageInfo info{0, sender, phasmo::JournalController::photonView.get(journal)};
-  using B = api::detail::Bodies<WPageSync, api::detail::Hooked<WPageSync>>;
-  if (!B::original[0]) return page_sync(journal, page, &info, nullptr);  // nothing hooked: the game's own
-  B::entries[0](journal, page, &info, nullptr);
+  using Call = void (*)(void*, int32_t, void*, const void*);
+  const auto hooked = reinterpret_cast<Call>(fake::enter(WPageSync::desc.key));
+  if (!hooked) return page_sync(journal, page, &info, nullptr);  // nothing hooked: the game's own
+  hooked(journal, page, &info, nullptr);
 }
 void* owner_of(void* journal) {
   void* view = phasmo::JournalController::photonView.get(journal);
@@ -1689,7 +1690,7 @@ void one_localisation_hook_answers_every_side() {
   using Call = bool (*)(void*, void**, bool, const void*);
   const auto text = [](std::string_view key) -> std::optional<std::string> {
     void* out = nullptr;
-    const auto call = reinterpret_cast<Call>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0));
+    const auto call = reinterpret_cast<Call>(fake::enter(W::desc.key));
     if (!call(api::make_string(key), &out, true, nullptr) || !out) return std::nullopt;
     return api::to_utf8(out);
   };

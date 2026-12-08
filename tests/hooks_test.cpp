@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "code_memory.h"
+#include "body_stubs.h"
 #include "entry_hooks.h"
 #include "game_api.h"
 #include "hooks.h"
@@ -298,6 +299,10 @@ bool test_hook_body(const char* key, uint32_t index, void* detour, void** origin
   const PmGameEntry* e = test_entry(key);
   return e && pm::entry_hooks::hook_body(e->code, {e->twins, e->twinCount}, index, detour, original, name);
 }
+bool test_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  const PmGameEntry* e = test_entry(key);
+  return e && pm::entry_hooks::hook_every_body(e->code, {e->twins, e->twinCount}, detour, original, name, all);
+}
 uint32_t test_body_count(const char* key) {
   const PmGameEntry* e = test_entry(key);
   return e ? static_cast<uint32_t>(pm::entry_hooks::bodies(e->code, {e->twins, e->twinCount}).size()) : 0;
@@ -313,6 +318,8 @@ PmHostApi test_host() {
   host.game_entry = &test_entry;
   host.hook_body = &test_hook_body;
   host.body_count = &test_body_count;
+  host.hook_every_body = &test_hook_every_body;
+  host.body_original = &pm::body_stubs::current;
   return host;
 }
 
@@ -403,12 +410,28 @@ void second_typed_hook_refused() {
   pm::hooks::rollback_to(before);
 }
 
-// A method with more bodies than a typed hook has slots for: an all-twins hook is refused with a log
-// line and nothing patched. A CanonicalOnly hook needs one slot and is made.
+// A method with many bodies, as the obfuscator makes them (the game has methods with 25): twelve
+// real functions, each a body of its own, which the one detour serves through the host's stubs.
+template <int N>
 __declspec(noinline) int many_body(int x, const void*) {
-  step("M");
+  static const char name[] = {'M', static_cast<char>('a' + N), 0};  // a different string each: no two fold
+  step(name);
   volatile int y = x;
   return y + 23;
+}
+constexpr int kManyBodies = 12;
+template <int... N>
+std::vector<GameFn> many_bodies(std::integer_sequence<int, N...>) {
+  return {&many_body<N>...};
+}
+const std::vector<GameFn>& many() {
+  static const std::vector<GameFn> bodies = many_bodies(std::make_integer_sequence<int, kManyBodies>{});
+  return bodies;
+}
+std::vector<void*> many_twins() {
+  std::vector<void*> twins;
+  for (size_t i = 1; i < many().size(); ++i) twins.push_back(reinterpret_cast<void*>(many()[i]));
+  return twins;
 }
 constexpr pm::sdk::EntryDesc kMany{.key = "Test.Many", .kind = pm::sdk::Kind::Method};
 constexpr pm::api::Method<kMany, int(int)> Many{};
@@ -416,31 +439,44 @@ int many_detour(pm::api::Original<Many> original, int x) {
   step("DM");
   return original(x);
 }
-// Never called: the twins only have to be distinct addresses.
-const char g_notCode[16] = {};
-std::vector<void*> eight_twins() {
-  std::vector<void*> twins;
-  for (int i = 1; i <= 8; ++i) twins.push_back(const_cast<char*>(g_notCode + i));
-  return twins;
+constexpr pm::sdk::EntryDesc kMany2{.key = "Test.Many", .kind = pm::sdk::Kind::Method};
+constexpr pm::api::Method<kMany2, int(int)> Many2{};
+int many2_detour(pm::api::Original<Many2> original, int x) {
+  step("DN");
+  return original(x);
 }
-
-void more_than_eight_bodies_refused() {
-  g_log.clear();
-  const size_t before = pm::hooks::mark();
-  CHECK(!pm::api::hook<Many>(&many_detour, "many", pm::api::Twins::All));
-  CHECK(pm::hooks::mark() == before);
-  CHECK(logged("Test.Many has 9 bodies, more than the 8 a hook covers; nothing was hooked"));
-  CHECK(pm::api::hook<Many>(&many_detour, "many", pm::api::Twins::CanonicalOnly));
-  CHECK(pm::hooks::mark() - before == 1);
-  CHECK(pm::hooks::enable_all());
+std::string many_trace(size_t body) {
   g_trace.clear();
-  GameFn volatile through = &many_body;
-  CHECK(through(1, nullptr) == 24 && g_trace == "DM M");
+  GameFn volatile through = many()[body];
+  CHECK(through(1, nullptr) == 24);
+  return g_trace;
+}
+std::string body_name(size_t body) { return std::string("M") + static_cast<char>('a' + body); }
+
+// Every body is hooked with the one detour, and each call continues on the chain of the body it came
+// in through: another mod's hook on one body runs only for calls through that body.
+void many_bodies_share_one_detour() {
+  const size_t before = pm::hooks::mark();
+  CHECK(pm::api::hook<Many>(&many_detour, "many", pm::api::Twins::All));
+  CHECK(pm::hooks::mark() - before == static_cast<size_t>(kManyBodies));
+  CHECK(pm::api::hook<Many2>(&many2_detour, "many 2", pm::api::Twins::CanonicalOnly));
+  CHECK(pm::hooks::enable_all());
+  CHECK(many_trace(0) == "DN DM Ma");
+  for (size_t i = 1; i < many().size(); ++i) CHECK(many_trace(i) == "DM " + body_name(i));
+  // Outside a detour, below_hook continues under this mod's hook on body 0.
+  g_trace.clear();
+  CHECK(pm::api::below_hook<Many>()(1) == 24 && g_trace == "Ma");
+  pm::hooks::rollback_to(before);
+  for (size_t i = 0; i < many().size(); ++i) CHECK(many_trace(i) == body_name(i));
+  // Hooked again after the rollback, through the same stubs.
+  CHECK(pm::api::hook<Many>(&many_detour, "many again", pm::api::Twins::All));
+  CHECK(pm::hooks::enable_all());
+  CHECK(many_trace(7) == "DM Mh");
   pm::hooks::rollback_to(before);
 }
 
-// A typed hook that the host refuses on a later body is partial: the body hooked before it stays
-// hooked (the contract cannot unhook it) but runs no detour, as if nothing were hooked.
+// A typed hook that the host refuses on a later body hooks nothing: the bodies hooked before it are
+// removed again, so the method runs as if nothing were hooked.
 __declspec(noinline) int partial_body(int x, const void*) {
   step("P");
   volatile int y = x;
@@ -466,17 +502,16 @@ void* unhookable_twin() {
   return code;
 }
 
-void partial_hook_runs_no_detour() {
+void refused_body_hooks_nothing() {
   g_log.clear();
   const size_t before = pm::hooks::mark();
   CHECK(!pm::api::hook<Partial>(&partial_detour, "partial", pm::api::Twins::All));
-  CHECK(logged("Test.Partial is hooked on 1 of its 2 bodies only"));
-  CHECK(pm::hooks::mark() - before == 1);
+  CHECK(pm::hooks::mark() == before);
+  CHECK(logged("removed 1 hook(s)"));
   CHECK(pm::hooks::enable_all());
   g_trace.clear();
   GameFn volatile through = &partial_body;
   CHECK(through(1, nullptr) == 26 && g_trace == "P");
-  pm::hooks::rollback_to(before);
 }
 
 // The mods restart: every per-body hook since the mark goes, newest first, and each body's chain is
@@ -547,10 +582,10 @@ const PmGameEntry* fake_lookup(const char* key) {
   entry.code = reinterpret_cast<void*>(&tracked);
   entry.twins = twins;
   entry.twinCount = 1;
-  static const std::vector<void*> many = eight_twins();
+  static const std::vector<void*> many = many_twins();
   static PmGameEntry manyEntry{};
   manyEntry.kind = PM_ENTRY_METHOD;
-  manyEntry.code = reinterpret_cast<void*>(&many_body);
+  manyEntry.code = reinterpret_cast<void*>(::many()[0]);
   manyEntry.twins = many.data();
   manyEntry.twinCount = static_cast<uint32_t>(many.size());
   if (std::string(key) == "Test.F") return &entry;
@@ -567,12 +602,12 @@ void tracking_counts_every_body() {
   CHECK(pm::context::tracking_failed("Test.F"));  // not installed yet
   CHECK(pm::context::install(&fake_lookup));
   CHECK(!pm::context::tracking_failed("Test.F"));
-  CHECK(pm::context::tracking_failed("Test.ManyTracked"));  // more bodies than a hook covers
-  CHECK(!pm::context::tracking_failed("Test.Untracked"));   // not one the host tracks
+  CHECK(!pm::context::tracking_failed("Test.ManyTracked"));  // any number of bodies
+  CHECK(!pm::context::tracking_failed("Test.Untracked"));    // not one the host tracks
   CHECK(!pm::context::tracking_failed(nullptr));
-  CHECK(pm::hooks::mark() - before == 2);  // one hook per body of Test.F, none on Test.ManyTracked
-  CHECK(logged("Test.ManyTracked has 9 bodies, more than the 8 a hook covers"));
+  CHECK(pm::hooks::mark() - before == 2 + static_cast<size_t>(kManyBodies));  // one hook per body of each
   CHECK(pm::hooks::enable_all());
+  for (size_t i = 0; i < many().size(); ++i) CHECK(many_trace(i) == body_name(i));  // tracked, and each body runs
   CHECK(call_tracked(&tracked, 1) == 2);
   CHECK(g_depthInside == 1);
   CHECK(g_depthElsewhere == 0);  // another thread never sees this one's depth
@@ -988,7 +1023,7 @@ int main() {
   folded_twin_hooked_once();
 
   give("Test.Twin", reinterpret_cast<void*>(&body_a), {reinterpret_cast<void*>(&body_b)});
-  give("Test.Many", reinterpret_cast<void*>(&many_body), eight_twins());
+  give("Test.Many", reinterpret_cast<void*>(many()[0]), many_twins());
   give("Test.Partial", reinterpret_cast<void*>(&partial_body), {unhookable_twin()});
   const PmHostApi host = test_host();
   std::string missing;
@@ -997,8 +1032,8 @@ int main() {
   mixed_policies_now_coexist();
   raw_create_on_a_twin();
   second_typed_hook_refused();
-  more_than_eight_bodies_refused();
-  partial_hook_runs_no_detour();
+  many_bodies_share_one_detour();
+  refused_body_hooks_nothing();
   rollback_per_body();
   tracking_counts_every_body();
   abandon_raises_only_under_the_spawn();

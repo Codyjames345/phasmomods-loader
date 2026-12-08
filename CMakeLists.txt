@@ -44,6 +44,12 @@ add_library(pmicall STATIC host/icall_bridge.cpp)
 target_include_directories(pmicall PUBLIC host sdk/api)
 target_include_directories(pmicall PRIVATE core sdk/map)
 pm_options(pmicall)
+# The stubs through which one detour serves every body of a method (host/body_stubs.h): the host hooks
+# through them, and the fake game does the same, so every test's hooked call goes through a real stub.
+add_library(pmstubs STATIC host/body_stubs.cpp)
+target_include_directories(pmstubs PUBLIC host)
+target_include_directories(pmstubs PRIVATE core)
+pm_options(pmstubs)
 target_link_libraries(pmsdk_resolver PUBLIC minhook)
 target_include_directories(pmsdk_resolver PRIVATE third_party/minhook/src/hde)
 pm_options(pmsdk_resolver)
@@ -107,7 +113,7 @@ add_library(ModHost SHARED
   sdk/runtime/scene_facts.cpp)
 # host/hooks.cpp checks a native site's bytes with HDE64, vendored inside MinHook.
 target_include_directories(ModHost PRIVATE host sdk/map sdk/runtime third_party/minhook/src/hde)
-target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver pmicall minhook bcrypt)
+target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver pmicall pmstubs minhook bcrypt)
 pm_options(ModHost)
 # PM_HOST: host-only parts of the game API (pm::api::host_only), which mods never see.
 target_compile_definitions(ModHost PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
@@ -268,7 +274,7 @@ function(pm_test name)
   # The shipped string tables, which tests read through tests/text_fixture.h.
   target_compile_definitions(${name}_test PRIVATE PM_TEXT_DIR="${CMAKE_SOURCE_DIR}")
   pm_options(${name}_test)
-  target_link_libraries(${name}_test PRIVATE pmicall)
+  target_link_libraries(${name}_test PRIVATE pmicall pmstubs)
   add_test(NAME ${name} COMMAND ${name}_test)
 endfunction()
 
@@ -598,6 +604,11 @@ add_library(pm_fake_mod_2_7 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_2_7 PRIVATE pmmod)
 target_compile_definitions(pm_fake_mod_2_7 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 7u)")
 pm_options(pm_fake_mod_2_7)
+# Contract 2.9 added hook_every_body and body_original at the end of PmHostApi.
+add_library(pm_fake_mod_2_8 SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_2_8 PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_2_8 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 8u)")
+pm_options(pm_fake_mod_2_8)
 # And as built against the first contract (version 1, no minor), for gamecheck's version check.
 add_library(pm_fake_mod_1 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_1 PRIVATE pmmod)
@@ -684,6 +695,7 @@ target_compile_definitions(mods_test PRIVATE PM_FAKE_MOD="$<TARGET_FILE:pm_fake_
   PM_FAKE_MOD_2_0="$<TARGET_FILE:pm_fake_mod_2_0>" PM_FAKE_MOD_2_1="$<TARGET_FILE:pm_fake_mod_2_1>"
   PM_FAKE_MOD_2_2="$<TARGET_FILE:pm_fake_mod_2_2>" PM_FAKE_MOD_2_6="$<TARGET_FILE:pm_fake_mod_2_6>"
   PM_FAKE_MOD_2_7="$<TARGET_FILE:pm_fake_mod_2_7>"
+  PM_FAKE_MOD_2_8="$<TARGET_FILE:pm_fake_mod_2_8>"
   PM_FAKE_MOD_OPTIONAL="$<TARGET_FILE:pm_fake_mod_optional>" PM_FAKE_MOD_VOICE="$<TARGET_FILE:pm_fake_mod_voice>"
   PM_FAKE_MOD_PLAIN="$<TARGET_FILE:pm_fake_mod_plain>"
   PM_FAKE_MOD_ZERO="$<TARGET_FILE:pm_fake_mod_zero>" PM_FAKE_MOD_LOW="$<TARGET_FILE:pm_fake_mod_low>"
@@ -695,7 +707,7 @@ target_compile_definitions(mods_test PRIVATE PM_FAKE_MOD="$<TARGET_FILE:pm_fake_
   PM_FAKE_MOD_THROWS="$<TARGET_FILE:pm_fake_mod_throws>" PM_FAKE_MOD_THROWS_REQUIRES="$<TARGET_FILE:pm_fake_mod_throws_requires>"
   PM_FAKE_MOD_1="$<TARGET_FILE:pm_fake_mod_1>" PM_FAKE_MOD_OLD_EXPORTS="$<TARGET_FILE:pm_fake_mod_old_exports>"
   PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_2_2 pm_fake_mod_2_6 pm_fake_mod_2_7 pm_fake_mod_optional pm_fake_mod_voice
+add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_2_2 pm_fake_mod_2_6 pm_fake_mod_2_7 pm_fake_mod_2_8 pm_fake_mod_optional pm_fake_mod_voice
   pm_fake_mod_plain pm_fake_mod_zero pm_fake_mod_low pm_fake_mod_bundled_low pm_fake_mod_bundled_low_two
   pm_fake_mod_hash_one pm_fake_mod_hash_two pm_fake_mod_hash_three pm_fake_mod_latecomer
   pm_fake_mod_high pm_fake_mod_throws pm_fake_mod_throws_requires pm_fake_mod_old_exports)

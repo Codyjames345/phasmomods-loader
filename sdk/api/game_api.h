@@ -224,13 +224,13 @@ constexpr A raw_bridge_to(P&& p) {
     return static_cast<A>(p);
   }
 }
-// Hooks bodies 0 to n - 1 of the method entry `key` through the host contract's hook_body, where n
-// is 1, or with `allTwins` its body_count: body i with entry(i), its `original` into originals[i].
-// Stops at the first body the host refuses. False (logged) before bind, without a detour, when the
-// method has more bodies than kMaxBodies (each with nothing hooked), or when a body was refused (the
-// host logs why); `created` is how many bodies were hooked, from body 0 on.
-bool hook_bodies(const char* key, bool hasDetour, void* (*entry)(uint32_t), void** originals, const char* name,
-                 bool allTwins, uint32_t& created);
+// Hooks body 0 of the method entry `key`, or with `allTwins` every body, through the host contract's
+// hook_every_body with the one entry `code`, all or none; `original` receives body 0's. False
+// (logged) before bind, without a detour, or when the host refused (it logs why).
+bool hook_bodies(const char* key, bool hasDetour, void* code, void** original, const char* name, bool allTwins);
+// The host contract's body_original: in an entry hooked through hook_every_body, the next link of the
+// entered body's chain. Null before bind.
+void* body_original();
 // The host contract's inside_entry, or 0 before bind.
 int32_t inside(const char* key);
 // The host contract's scene_find and animator_param (version 2.1), or null and false before bind.
@@ -1049,11 +1049,6 @@ struct GhostSpawnAbandon {
 /// whichever body the game calls), or only the canonical body.
 enum class Twins { All, CanonicalOnly };
 
-/// The most bodies (the canonical body and its twins) a typed hook covers: the game API makes one
-/// entry function per body, and it makes this many. An all-twins hook on a method with more bodies
-/// is refused (logged) and hooks nothing.
-inline constexpr uint32_t kMaxBodies = 8;
-
 template <class W>
 struct OriginalOf;
 
@@ -1105,11 +1100,13 @@ using Original = OriginalOf<std::remove_cvref_t<decltype(M)>>;
 
 namespace detail {
 
-// One entry function per body slot, for the Method wrapper W and the handler H that runs for each
-// call (H::run(original, args...)): body_entry<I> is what is hooked on body I, and `original[I]` is
-// what continues that body's chain. Each body_entry<I> reads its own slot, so no two of them are the
-// same code and the linker never folds them into one. Each holds a hooks::Guard while it runs. The
-// entry functions the game calls take and return the game's raw types (a void* for every handle in
+// The one entry function hooked on every body of a method, for the Method wrapper W and the handler H
+// that runs for each call (H::run(original, args...)). The host hooks each body through a stub of its
+// own that tells the entry which body's chain the call goes on (core/mod_api.h, hook_every_body): the
+// entry reads that `original` first, before anything could make another hooked call on this thread.
+// A handler may give its own reader (the host's call tracking reads its stubs directly, bound or
+// not). `original` is body 0's, for a call made outside a detour (below_hook). The entry holds a
+// hooks::Guard while it runs. It takes and returns the game's raw types (a void* for every handle in
 // the wrapper's R and A...): the game never sees a handle, and H::run gets the wrapper's typed
 // arguments and gives back its typed result, converted at this boundary.
 template <class W, class H>
@@ -1118,26 +1115,20 @@ struct Bodies;
 template <const sdk::EntryDesc& D, class R, class... A, class H>
 struct Bodies<Method<D, R(A...)>, H> {
   using Code = raw_t<R> (*)(raw_t<A>..., const void*);
-  static inline Code original[kMaxBodies] = {};
+  static inline Code original = nullptr;
 
-  template <uint32_t I>
-  static raw_t<R> body_entry(raw_t<A>... a, const void* method) {
+  static raw_t<R> entry(raw_t<A>... a, const void* method) {
+    Code next;
+    if constexpr (requires { H::body_original(); }) next = reinterpret_cast<Code>(H::body_original());
+    else next = reinterpret_cast<Code>(body_original());
     hooks::Guard guard;
     if constexpr (std::is_void_v<R>) {
-      H::run(OriginalOf<Method<D, R(A...)>>{original[I], method}, detail::from_raw<A>(a)...);
+      H::run(OriginalOf<Method<D, R(A...)>>{next, method}, detail::from_raw<A>(a)...);
     } else {
-      return detail::to_raw(H::run(OriginalOf<Method<D, R(A...)>>{original[I], method}, detail::from_raw<A>(a)...));
+      return detail::to_raw(H::run(OriginalOf<Method<D, R(A...)>>{next, method}, detail::from_raw<A>(a)...));
     }
   }
-
-  template <uint32_t... I>
-  static constexpr std::array<Code, kMaxBodies> make(std::integer_sequence<uint32_t, I...>) {
-    return {&body_entry<I>...};
-  }
-  static constexpr std::array<Code, kMaxBodies> entries = make(std::make_integer_sequence<uint32_t, kMaxBodies>{});
-
-  // The entry function hooked on body `i`, below kMaxBodies.
-  static void* entry(uint32_t i) { return reinterpret_cast<void*>(entries[i]); }
+  static void* code() { return reinterpret_cast<void*>(&entry); }
 };
 
 // The handler of hook<M>: the mod's detour (typed, or raw through the transitional bridge), given the
@@ -1189,11 +1180,9 @@ struct Hooked<Method<D, R(A...)>> {
 /// that entered through another. The hook is created, not enabled: the host contract's
 /// enable_hooks enables it. `name` names the hook in the log (the entry's key when null). A mod
 /// hooks a method once: a second hook<M> is refused (the host logs it) and the first keeps its
-/// detour. False when M did not resolve (logged once), when `detour` is null, when an all-twins hook
-/// meets a method with more than kMaxBodies bodies (logged, nothing hooked), or when the host could
-/// not hook a body (it logs why). After such a partial failure the bodies hooked before it stay
-/// hooked (the contract cannot unhook them) but run no detour: each passes the call straight on, as
-/// if nothing were hooked, until the host removes them when the mod's start fails. Main thread.
+/// detour. Any number of bodies is hooked, all or none of them. False, with nothing hooked, when M
+/// did not resolve (logged once), when `detour` is null, or when the host could not hook a body (it
+/// logs why). Main thread.
 /// @tparam M The Method wrapper to hook, for example phasmo::GhostAI::ChangeState.
 /// @param detour The detour, called for every call of the method on this client, on the thread the game
 ///   calls it on (the main thread for the game's own code).
@@ -1217,12 +1206,9 @@ bool hook(typename detail::Hooked<std::remove_cvref_t<decltype(M)>>::Detour deto
   static_assert(W::desc.kind == sdk::Kind::Method || W::desc.kind == sdk::Kind::Inflated, "hook takes a Method wrapper");
   if (!W::use::entry()) return false;
   using B = detail::Bodies<W, detail::Hooked<W>>;
-  uint32_t created = 0;
-  const bool ok = detail::hook_bodies(W::desc.key, detour != nullptr, &B::entry, reinterpret_cast<void**>(B::original),
-                                      name ? name : W::desc.key, twins == Twins::All, created);
-  // Before anything enables the new hooks. A partial hook runs no detour, and any detour left from
-  // an earlier attempt goes with it.
-  if (created > 0) detail::Hooked<W>::detour = ok ? detour : nullptr;
+  const bool ok = detail::hook_bodies(W::desc.key, detour != nullptr, B::code(), reinterpret_cast<void**>(&B::original),
+                                      name ? name : W::desc.key, twins == Twins::All);
+  if (ok) detail::Hooked<W>::detour = detour;  // before anything enables the new hooks
   return ok;
 }
 
@@ -1260,12 +1246,9 @@ bool hook(Detour detour, const char* name, Twins twins = Twins::All) {
   static_assert(W::desc.kind == sdk::Kind::Method || W::desc.kind == sdk::Kind::Inflated, "hook takes a Method wrapper");
   if (!W::use::entry()) return false;
   using B = detail::Bodies<W, detail::Hooked<W>>;
-  uint32_t created = 0;
-  const bool ok = detail::hook_bodies(W::desc.key, detour != nullptr, &B::entry, reinterpret_cast<void**>(B::original),
-                                      name ? name : W::desc.key, twins == Twins::All, created);
-  // Before anything enables the new hooks. A partial hook runs no detour, and any raw detour left
-  // from an earlier attempt goes with it.
-  if (created > 0) detail::Hooked<W>::raw_detour = ok ? detour : nullptr;
+  const bool ok = detail::hook_bodies(W::desc.key, detour != nullptr, B::code(), reinterpret_cast<void**>(&B::original),
+                                      name ? name : W::desc.key, twins == Twins::All);
+  if (ok) detail::Hooked<W>::raw_detour = detour;  // before anything enables the new hooks
   return ok;
 }
 
@@ -1280,7 +1263,7 @@ template <auto& M>
 Original<M> below_hook() {
   using W = std::remove_cvref_t<decltype(M)>;
   const PmGameEntry* e = W::use::entry();
-  return {detail::Bodies<W, detail::Hooked<W>>::original[0], e ? e->method : nullptr};
+  return {detail::Bodies<W, detail::Hooked<W>>::original, e ? e->method : nullptr};
 }
 
 /// Whether a call of the game method M names is running on this thread, as the host's hook on it

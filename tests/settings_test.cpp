@@ -235,7 +235,7 @@ void fake_page_method(void*, void*) {}
 
 template <class W>
 void call_hooked(void* page) {
-  reinterpret_cast<void (*)(void*, const void*)>(pm::api::detail::Bodies<W, pm::api::detail::Hooked<W>>::entry(0))(
+  reinterpret_cast<void (*)(void*, const void*)>(fake::enter(W::desc.key))(
       page, nullptr);
 }
 using WApply = std::remove_cvref_t<decltype(phasmo::GameMyAudioManager::ApplyButton)>;

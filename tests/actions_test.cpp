@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "check.h"
+#include "body_stubs.h"
 #include "fake_game.h"
 #include "hooks.h"
 
@@ -70,7 +71,7 @@ bool g_rollTakenInExecute = false;
 std::map<std::string, void*> g_detour;  // the hooks made, each entry's by its key
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
 using ChangeState_t = void (*)(void*, int, void*, bool, const void*);
 using IdleExecute_t = void (*)(void*, const void*);
@@ -83,7 +84,7 @@ void native_change(void*, int state, void*, bool, const void*) {
 }
 // Its entry, as a mod's call reaches it: through this mod's hook.
 void entry_change(void* ghost, int state, void* interact, bool flag, const void* method) {
-  reinterpret_cast<ChangeState_t>(g_detour.at(map::GhostAI_ChangeState.key))(ghost, state, interact, flag, method);
+  reinterpret_cast<ChangeState_t>(fake::enter(map::GhostAI_ChangeState.key))(ghost, state, interact, flag, method);
 }
 void chain_change(int state, void* interact) { entry_change(&g_ghost, state, interact, false, nullptr); }
 // The interaction chain of the sensor's pulse: a repeat of a mod's first, whatever the aim; otherwise what the
@@ -95,7 +96,7 @@ void native_pulse(void*, bool, const void*) {
     return;
   }
   void* detected = fake::list({&g_aimed, &g_elsewhere});
-  reinterpret_cast<DetectedComponents_t>(g_detour.at(map::Sensor_GetDetectedComponents.key))(nullptr, detected, nullptr);
+  reinterpret_cast<DetectedComponents_t>(fake::enter(map::Sensor_GetDetectedComponents.key))(nullptr, detected, nullptr);
   const std::vector<void*> left = fake::list_items_of(detected);
   g_detectedAfterFilter = left.size();
   if (!left.empty()) chain_change(g_chosenState, &g_interact);
@@ -110,14 +111,20 @@ void* native_twin(void*, bool, const void*) { return nullptr; }
 
 // A hook on the entries this mod hooks: its detour stands in for the entry, and its original is the game's body under
 // it, as MinHook gives. A mod's call of the entry reaches the detour (entry_change).
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   const std::string k = key;
-  if (k == map::GhostAI_ChangeState.key) *original = reinterpret_cast<void*>(&native_change);
-  if (k == map::GhostIdleState_Execute.key) *original = reinterpret_cast<void*>(&native_idle_execute);
-  if (k == map::GhostActivity_TryInteract.key) *original = reinterpret_cast<void*>(&native_try_interact);
-  if (k == map::Random_RandomRangeInt.key) *original = reinterpret_cast<void*>(&native_random);
+  void* native = nullptr;
+  if (k == map::GhostAI_ChangeState.key) native = reinterpret_cast<void*>(&native_change);
+  if (k == map::GhostIdleState_Execute.key) native = reinterpret_cast<void*>(&native_idle_execute);
+  if (k == map::GhostActivity_TryInteract.key) native = reinterpret_cast<void*>(&native_try_interact);
+  if (k == map::Random_RandomRangeInt.key) native = reinterpret_cast<void*>(&native_random);
+  // The body's stub hands the detour the same original (host/body_stubs.h).
+  if (native) {
+    *original = native;
+    CHECK(pm::body_stubs::set_original(fake::enter(key), native));
+  }
   if (k == map::Sensor_GetDetectedComponents.key) *original = reinterpret_cast<void*>(&native_detected);
   return true;
 }
@@ -171,8 +178,8 @@ void start(void (*insanityBody)(void*, const void*) = &no_insanity) {
   fake::method(map::GhostActivity_TwinInteraction, reinterpret_cast<void*>(&native_twin));
   g_executeBody = &plain_idle_execute;
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   bind();
   content::GhostDef def;
@@ -351,7 +358,7 @@ void inner_insanity(void* idle, const void* m) {
 }
 void idle_execute_with_bonus(void* idle, const void*) {
   using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostIdleState.HuntInsanity"))(idle, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostIdleState.HuntInsanity"))(idle, nullptr);
   if (!g_bonusInside) put(g_idle, kIdleInsanity, 35 + kBonus);  // the other mod's detour, around this mod's
   g_rollTakenInExecute = actions::roll_taken();
 }
@@ -364,7 +371,7 @@ void the_hunt_modifier_reads_every_mods_bonus_in_any_order() {
     g_executeBody = &idle_execute_with_bonus;
     put(g_net, kSpots, fake::list({&g_spotA}));  // the team is a, at insanity 35
     put(g_sanityA, kInsanity, 35.0f);
-    reinterpret_cast<IdleExecute_t>(g_detour.at(map::GhostIdleState_Execute.key))(&g_idle, nullptr);
+    reinterpret_cast<IdleExecute_t>(fake::enter(map::GhostIdleState_Execute.key))(&g_idle, nullptr);
     actions::g_huntAvailable = true;
     put(g_sanityA, kInsanity, 36.0f);
     CHECK(actions::g_huntModifier == kBonus);
@@ -379,7 +386,7 @@ void the_roll_is_taken_only_while_the_player_holds_it() {
   start();
   const auto taken_in_a_roll = [] {
     g_rollTakenInExecute = false;
-    reinterpret_cast<IdleExecute_t>(g_detour.at(map::GhostIdleState_Execute.key))(&g_idle, nullptr);
+    reinterpret_cast<IdleExecute_t>(fake::enter(map::GhostIdleState_Execute.key))(&g_idle, nullptr);
     return g_rollTakenInExecute;
   };
   CHECK(!actions::roll_taken());  // outside the roll

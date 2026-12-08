@@ -82,7 +82,7 @@ using WSummary = std::remove_cvref_t<decltype(phasmo::DifficultyUIManager::Summa
 using WName = std::remove_cvref_t<decltype(phasmo::Enum::ToString)>;
 template <class W>
 void* hooked() {
-  return api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0);
+  return fake::enter(W::desc.key);
 }
 
 int32_t type_of(void* d) { return phasmo::Difficulty::ghostTypeOverride.get(d); }

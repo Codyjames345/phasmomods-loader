@@ -61,10 +61,10 @@ bool privateRoom = true;
 int dictionary;
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -78,7 +78,7 @@ unsigned long long test_clock() { return clockMs; }
 void* lastChangedTo = nullptr;
 
 int32_t call_pick_type(void* dict) {
-  return reinterpret_cast<int32_t (*)(void*, const void*)>(detours.at(map::GhostController_PickType.key))(dict, nullptr);
+  return reinterpret_cast<int32_t (*)(void*, const void*)>(fake::enter(map::GhostController_PickType.key))(dict, nullptr);
 }
 int32_t room_index_of(Object& o) {
   int32_t index = 0;
@@ -88,7 +88,7 @@ int32_t room_index_of(Object& o) {
 // The creation RPC, through its hook: the ghost takes the traits' room as they are then.
 void call_create_ghost(void* self) {
   Object messageInfo;
-  reinterpret_cast<void (*)(void*, bool, int32_t, void*, const void*)>(detours.at(map::GhostController_CreateGhost.key))(
+  reinterpret_cast<void (*)(void*, bool, int32_t, void*, const void*)>(fake::enter(map::GhostController_CreateGhost.key))(
       self, false, 0, &messageInfo, nullptr);
 }
 void create_ghost_body(void* self, bool, int32_t, void*, const void*) {
@@ -188,8 +188,8 @@ pm::session::Session reset() {
   pm::round::teardown();
   give_entries();
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   capturing.content_flags_of = &test_flags_of;
   rolls.clear();
   detours.clear();
@@ -222,10 +222,10 @@ pm::session::Session reset() {
 }
 
 void call_spawn() {
-  reinterpret_cast<void (*)(void*, const void*)>(detours.at(map::GhostController_Spawn.key))(&controller, nullptr);
+  reinterpret_cast<void (*)(void*, const void*)>(fake::enter(map::GhostController_Spawn.key))(&controller, nullptr);
 }
 void call_change(void* to) {
-  reinterpret_cast<void (*)(void*, void*, const void*)>(detours.at(map::GhostController_ChangeFavouriteRoomTo.key))(&controller, to, nullptr);
+  reinterpret_cast<void (*)(void*, void*, const void*)>(fake::enter(map::GhostController_ChangeFavouriteRoomTo.key))(&controller, to, nullptr);
 }
 
 // The spawn is held: the native roll reached, what it could give offered (positive weights, numbers the session can
@@ -332,7 +332,7 @@ void the_claim_window_follows_the_wanders_change() {
 void the_trucks_warp_is_left_out() {
   auto s = reset();
   pm::round::tick(s);
-  const auto warp = reinterpret_cast<void (*)(void*, const void*)>(detours.at(map::GhostController_WarpGhostToFavouriteRoom.key));
+  const auto warp = reinterpret_cast<void (*)(void*, const void*)>(fake::enter(map::GhostController_WarpGhostToFavouriteRoom.key));
   warp(&controller, nullptr);
   CHECK(warps == 1);
   fake::set_inside(map::LiftButton_NetworkedUse, 1);
@@ -345,7 +345,7 @@ void the_trucks_warp_is_left_out() {
 void the_truck_waits_for_the_choice() {
   auto s = reset();
   pm::round::tick(s);
-  const auto press = reinterpret_cast<void (*)(void*, void*, const void*)>(detours.at(map::LiftButton_AttemptUse.key));
+  const auto press = reinterpret_cast<void (*)(void*, void*, const void*)>(fake::enter(map::LiftButton_AttemptUse.key));
   Object infoStruct;
   press(&button, &infoStruct, nullptr);
   CHECK(presses == 1);  // nobody is choosing
@@ -456,8 +456,8 @@ void a_ghost_no_player_plays_is_never_theirs() {
 void without_a_ghost_player_the_roll_stands() {
   give_entries();
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   capturing.content_flags_of = &test_flags_of;
   detours.clear();
   std::string missing;

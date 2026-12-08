@@ -340,7 +340,7 @@ void hook_detour_gets_handles() {
   using W = std::remove_cvref_t<decltype(typedHook)>;
   using Entry = void* (*)(void*, int32_t, const void*);  // what the game calls: raw in, raw out
   void* ghost[1] = {kGhostClass};
-  void* const result = reinterpret_cast<Entry>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0))(ghost, 3,
+  void* const result = reinterpret_cast<Entry>(fake::enter(W::desc.key))(ghost, 3,
                                                                                                         nullptr);
   CHECK(g_detours == 1);
   CHECK(g_detourGhost == ghost && g_detourCount == 3);    // the detour got a handle for the raw call
@@ -359,7 +359,7 @@ void raw_detour_still_hooks_a_typed_method() {
   using W = std::remove_cvref_t<decltype(rawHook)>;
   using Entry = void* (*)(void*, int32_t, const void*);  // what the game calls: raw in, raw out
   void* ghost[1] = {kGhostClass};
-  void* const result = reinterpret_cast<Entry>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0))(ghost, 3,
+  void* const result = reinterpret_cast<Entry>(fake::enter(W::desc.key))(ghost, 3,
                                                                                                         nullptr);
   CHECK(g_rawDetours == 1);
   CHECK(g_rawDetourGhost == ghost && g_rawDetourCount == 3);    // the detour kept the game's raw pointers
@@ -368,7 +368,7 @@ void raw_detour_still_hooks_a_typed_method() {
   // The same method is hooked once: a typed hook over a raw one is refused, and the raw detour keeps
   // its place (the host's existing refusal, through hook_bodies).
   CHECK(!api::hook<rawHook>(&late_typed_detour, "second"));
-  CHECK(reinterpret_cast<Entry>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0))(ghost, 4, nullptr) ==
+  CHECK(reinterpret_cast<Entry>(fake::enter(W::desc.key))(ghost, 4, nullptr) ==
         &g_cameraBody);
   CHECK(g_rawDetours == 2 && g_lateDetours == 0);
 }
@@ -380,7 +380,7 @@ void a_void_raw_detour_runs_the_body_once() {
   using WV = std::remove_cvref_t<decltype(rawHookVoid)>;
   using Entry = void (*)(void*, const void*);
   void* ghost[1] = {kGhostClass};
-  reinterpret_cast<Entry>(api::detail::Bodies<WV, api::detail::Hooked<WV>>::entry(0))(ghost, nullptr);
+  reinterpret_cast<Entry>(fake::enter(WV::desc.key))(ghost, nullptr);
   CHECK(g_rawVoidDetours == 1 && g_rawVoidBodies == 1);
 }
 

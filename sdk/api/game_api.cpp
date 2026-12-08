@@ -74,9 +74,7 @@ const void* virtual_method(const void* obj, const char* methodKey) {
   return g_host ? g_host->virtual_method(obj, methodKey) : nullptr;
 }
 
-bool hook_bodies(const char* key, bool hasDetour, void* (*entry)(uint32_t), void** originals, const char* name,
-                 bool allTwins, uint32_t& created) {
-  created = 0;
+bool hook_bodies(const char* key, bool hasDetour, void* code, void** original, const char* name, bool allTwins) {
   if (!g_host) {
     PM_LOG("%s cannot be hooked before the game API is bound", key);
     return false;
@@ -85,18 +83,10 @@ bool hook_bodies(const char* key, bool hasDetour, void* (*entry)(uint32_t), void
     PM_LOG("%s: the hook was given no detour; nothing was hooked", key);
     return false;
   }
-  const uint32_t count = allTwins ? g_host->body_count(key) : 1;
-  if (count > kMaxBodies) {
-    PM_LOG("%s has %u bodies, more than the %u a hook covers; nothing was hooked", key, count, kMaxBodies);
-    return false;
-  }
-  for (; created < count; ++created)
-    if (!g_host->hook_body(key, created, entry(created), &originals[created], name)) break;
-  if (created == count && count > 0) return true;
-  if (created > 0) PM_LOG("%s is hooked on %u of its %u bodies only", key, created, count);
-  else if (count == 0) PM_LOG("%s is not a method the host can hook; nothing was hooked", key);
-  return false;
+  return g_host->hook_every_body(key, code, original, name, allTwins);
 }
+
+void* body_original() { return g_host ? g_host->body_original() : nullptr; }
 
 int32_t inside(const char* key) { return g_host ? g_host->inside_entry(key) : 0; }
 

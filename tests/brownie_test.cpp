@@ -90,10 +90,10 @@ struct Sensors {
 } g_sensors;
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
@@ -131,7 +131,7 @@ void play(void* ghost, float volume = 1.0f) {
   at<float>(g_footstep, kFootstepReach) = kReach;
   g_noise = Obj{};
   using F = void (*)(void*, float, void*, const void*);
-  reinterpret_cast<F>(g_detour.at("Footstep.Play"))(&g_footstep, volume, &g_playName, nullptr);
+  reinterpret_cast<F>(fake::enter("Footstep.Play"))(&g_footstep, volume, &g_playName, nullptr);
 }
 
 float audio() { return at<float>(g_noise, kNoiseAudio); }
@@ -199,8 +199,8 @@ void start(bool master, bool steered, bool hunting) {
   fake::method(map::Component_GetComponent, reinterpret_cast<void*>(&fake_get_component));
   fake::method(map::Collider_set_enabled, reinterpret_cast<void*>(&fake_collider_set_enabled));
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   pm::api::bind(&g_host, missing);

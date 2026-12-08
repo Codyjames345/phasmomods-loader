@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "body_stubs.h"
 #include "log.h"
 
 namespace pm::entry_hooks {
@@ -35,6 +36,26 @@ bool hook(void* canonical, std::span<void* const> twins, void* detour, void** or
       return false;
     }
   }
+  return true;
+}
+
+bool hook_every_body(void* canonical, std::span<void* const> twins, void* detour, void** original, const char* name,
+                     bool allTwins) {
+  const std::vector<void*> all = bodies(canonical, twins);
+  const size_t count = allTwins ? all.size() : 1;
+  const size_t start = hooks::mark();
+  void* first = nullptr;
+  for (size_t i = 0; i < count; ++i) {
+    void* const stub = body_stubs::make(all[i], detour);
+    void* next = nullptr;
+    if (!stub || !hooks::create(all[i], stub, &next, name) || !body_stubs::set_original(stub, next)) {
+      if (!stub) PM_LOG("hooks: %s refused: no stub for body %zu of %zu", name, i, count);
+      hooks::rollback_to(start);
+      return false;
+    }
+    if (i == 0) first = next;
+  }
+  if (original) *original = first;
   return true;
 }
 

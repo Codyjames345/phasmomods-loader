@@ -53,10 +53,10 @@ bool inRoom = true, offline = false, steppedOut = true, comesBack = true;
 std::vector<std::string> events;
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -64,7 +64,7 @@ bool capture_hook_body(const char* key, uint32_t index, void* detour, void** ori
 bool exitThrows = false, gameExitThrows = false, investigatorDead = false;
 void missions_body(const void*) { events.push_back("missions"); }
 void challenges_body(const void*) { events.push_back("challenges"); }
-void call_check(const pm::sdk::EntryDesc& entry) { reinterpret_cast<void (*)(const void*)>(detours.at(entry.key))(nullptr); }
+void call_check(const pm::sdk::EntryDesc& entry) { reinterpret_cast<void (*)(const void*)>(fake::enter(entry.key))(nullptr); }
 // The game's body, as far as the mod meets it: it calls the two checks through their hooks.
 // ExitLevel.Exit writes the death status only when this client's investigator is dead.
 void exit_body(void*, void*, const void*) {
@@ -95,12 +95,12 @@ void* get_settings(const void*) { return &settings; }
 int32_t actor_number(void* player, const void*) { return read<int32_t>(*static_cast<Object*>(player), kActor); }
 
 void call_exit() {
-  reinterpret_cast<void (*)(void*, void*, const void*)>(detours.at(map::ExitLevel_Exit.key))(&exitLevel, &messageInfo,
+  reinterpret_cast<void (*)(void*, void*, const void*)>(fake::enter(map::ExitLevel_Exit.key))(&exitLevel, &messageInfo,
                                                                                             nullptr);
 }
 
 void call_game_exit() {
-  reinterpret_cast<void (*)(void*, void*, const void*)>(detours.at(map::GameController_Exit.key))(
+  reinterpret_cast<void (*)(void*, void*, const void*)>(fake::enter(map::GameController_Exit.key))(
       &controller, &messageInfo, nullptr);
 }
 
@@ -123,8 +123,8 @@ void reset() {
   fake::field(map::LevelValues_eventsBlocked, kBlocked);
   fake::field(map::PhotonMessageInfo_Sender, kSender);
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   detours.clear();
   std::string missing;
   CHECK(pm::api::bind(&capturing, missing));

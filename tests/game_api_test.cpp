@@ -408,7 +408,7 @@ void under_body(void*, const void* method) {
   g_underMethod = method;
 }
 void entered_body(void*, const void*) { ++g_entered; }
-bool under_host_hook(const char*, uint32_t, void*, void** original, const char*) {
+bool under_host_hook(const char*, void*, void** original, const char*, bool) {
   *original = reinterpret_cast<void*>(&under_body);
   return true;
 }
@@ -423,7 +423,7 @@ void below_hook_goes_under_the_mods_own_hook() {
   fake::reset();
   fake::method(map::GhostAI_UnAppear, reinterpret_cast<void*>(&entered_body));
   PmHostApi host = *fake::host();
-  host.hook_body = &under_host_hook;
+  host.hook_every_body = &under_host_hook;
   api::bind(&host, missing);
   const PmGameEntry* e = api::Use<map::GhostAI_UnAppear>::entry();
   CHECK(api::hook<phasmo::GhostAI::UnAppear>(&under_detour, "under", api::Twins::CanonicalOnly));
@@ -445,7 +445,7 @@ void hook_by_entry() {
   using Entry = void (*)(void*, const void*);
   int ghost = 0;
   g_sawGhost = nullptr;
-  reinterpret_cast<Entry>(api::detail::Bodies<W, api::detail::Hooked<W>>::entry(0))(&ghost, nullptr);
+  reinterpret_cast<Entry>(fake::enter(W::desc.key))(&ghost, nullptr);
   CHECK(g_detourCalls == 1 && g_sawGhost == &ghost);
   CHECK(!api::hook<phasmo::GhostAI::UnAppear>(nullptr, "no detour"));
   CHECK(count_logged("GhostAI.UnAppear: the hook was given no detour; nothing was hooked") == 1);

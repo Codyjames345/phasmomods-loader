@@ -1805,7 +1805,7 @@ void the_mimic_leaves_out_what_it_may_not_copy() {
 namespace through_detours {
 
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;  // the detour the host hooked, by entry key
 FlameWorld* g_w = nullptr;
 int32_t g_evidenceGiven = 3;
@@ -1813,8 +1813,8 @@ std::vector<int32_t> g_rolls, g_given;
 std::vector<std::string> g_events;
 bool g_throw = false;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
@@ -1834,7 +1834,7 @@ void game_pick(void* controller, const void*) {
   if (g_evidenceGiven < 1) return;
   void* data = g_w->world.entry_of(phasmo::GhostController::behaviourType.get(controller));
   using List = void* (*)(void*, const void*);
-  void* list = reinterpret_cast<List>(g_detour.at("GhostData.GetEvidenceList"))(data, nullptr);
+  void* list = reinterpret_cast<List>(fake::enter("GhostData.GetEvidenceList"))(data, nullptr);
   std::vector<int32_t> given = fake::list_values(list);
   if (g_throw) throw std::runtime_error("the game's pick threw");
   for (int32_t i = 0; i < 3 - g_evidenceGiven; ++i) {
@@ -1853,8 +1853,8 @@ void hook(FlameWorld& w) {
   fake::method(pm::map::GhostController_PickEvidence, reinterpret_cast<void*>(&game_pick));
   fake::method(pm::map::GhostData_GetEvidenceList, reinterpret_cast<void*>(&game_evidence_list));
   g_host = *fake::host();
-  g_fakeHookBody = g_host.hook_body;
-  g_host.hook_body = &capture_hook_body;
+  g_fakeHookBody = g_host.hook_every_body;
+  g_host.hook_every_body = &capture_hook_every_body;
   g_detour.clear();
   std::string missing;
   api::bind(&g_host, missing);
@@ -1867,7 +1867,7 @@ void pick(FlameWorld& w, int32_t behaviour) {
   phasmo::GhostController::behaviourType.set(w.world.controller, behaviour);
   g_events.clear();
   using Pick = void (*)(void*, const void*);
-  reinterpret_cast<Pick>(g_detour.at("GhostController.PickEvidence"))(w.world.controller, nullptr);
+  reinterpret_cast<Pick>(fake::enter("GhostController.PickEvidence"))(w.world.controller, nullptr);
 }
 
 }  // namespace through_detours
@@ -1913,7 +1913,7 @@ void evidence_priority_restored_when_pick_throws() {
   g_throw = false;
   CHECK(threw && phasmo::GhostController::behaviourType.get(w.world.controller) == w.hydra);
   using List = void* (*)(void*, const void*);
-  reinterpret_cast<List>(g_detour.at("GhostData.GetEvidenceList"))(w.world.entry_of(w.hydra), nullptr);
+  reinterpret_cast<List>(fake::enter("GhostData.GetEvidenceList"))(w.world.entry_of(w.hydra), nullptr);
   CHECK(phasmo::GhostController::behaviourType.get(w.world.controller) == w.hydra);
 }
 

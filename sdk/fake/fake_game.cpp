@@ -1,5 +1,7 @@
 #include "fake_game.h"
 
+#include "body_stubs.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -147,6 +149,22 @@ bool hook_body(const char* key, uint32_t bodyIndex, void* detour, void** origina
   if (original) *original = e->code;
   return true;
 }
+
+// A fake method has one body, its code. The one detour goes on it through a stub of the host's own
+// (host/body_stubs.h) whose `original` is that code, as the host's hook on the body would make it:
+// what the game would call is the stub.
+std::map<std::string, void*> g_everyBody;  // key -> the stub hook_every_body put on it
+bool hook_every_body(const char* key, void* detour, void** original, const char*, bool) {
+  const PmGameEntry* e = game_entry(key);
+  if (!e || e->kind != PM_ENTRY_METHOD || !detour || repeated(key, detour)) return false;
+  void* const stub = pm::body_stubs::make(e->code, detour);
+  if (!stub || !pm::body_stubs::set_original(stub, e->code)) return false;
+  g_hooked.emplace_back(key);
+  g_everyBody[key] = stub;
+  if (original) *original = e->code;
+  return true;
+}
+void* body_original() { return pm::body_stubs::current(); }
 
 uint32_t body_count(const char* key) {
   const PmGameEntry* e = game_entry(key);
@@ -617,8 +635,8 @@ uint32_t fields_of_type(const char* typeKey, const void* obj, const char* fieldT
 // The host contract's mod_entry: the fake game installs no mods, so the list is empty.
 bool mod_entry(int32_t, PmModEntry*) { return false; }
 
-// Positional: a member added to PmHostApi after log_level fails this until it is given here too.
-static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
+// Positional: a member added to PmHostApi after body_original fails this until it is given here too.
+static_assert(offsetof(PmHostApi, body_original) + sizeof(PmHostApi::body_original) == sizeof(PmHostApi),
               "kHost lists every PmHostApi member");
 // Not const: data_directory() points its dataDirectory at a test's folder.
 PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &enable_hooks, &send,
@@ -636,7 +654,7 @@ PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &e
                       &content_player_move, &content_interaction_lost, &content_roll_taken, &steer_agent,
                       &abandon_ghost_spawn, &dictionary_int_entries, &mod_started, &show_message,
                       &content_flags_of, &mod_name, &unity_action_new, &mod_entry, &content_packs,
-                      &content_pack_failed, &log_level};
+                      &content_pack_failed, &log_level, &hook_every_body, &body_original};
 
 // The engine object behind a fake Unity object, as the host reads it: its Object.m_CachedPtr at the offset the test
 // gave that field entry. Null without one.
@@ -671,6 +689,7 @@ void reset() {
   g_statics.clear();
   g_hooked.clear();
   g_detours.clear();
+  g_everyBody.clear();
   g_barrierWrites = 0;
   g_memory.clear();
   g_elementBytes.clear();
@@ -994,6 +1013,11 @@ void contract_ghost(int32_t identity, int32_t behaviour, bool master) {
 void tick_rules() { g_acting->tick(); }
 
 std::vector<std::string> hooked() { return g_hooked; }
+
+void* enter(const char* key) {
+  const auto it = key ? g_everyBody.find(key) : g_everyBody.end();
+  return it == g_everyBody.end() ? nullptr : it->second;
+}
 
 int barrier_writes() { return g_barrierWrites; }
 

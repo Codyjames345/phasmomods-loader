@@ -33,10 +33,10 @@ int paidXp = -1, paidFunds = -1, pays = 0;
 std::string lastNotice, lastBody;
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -118,8 +118,8 @@ void give_entries() {
   put<void*>(objective, 0x10, &objectiveValues);
   put<int32_t>(objectiveValues, 0x10, 1000);
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   detours.clear();
   std::string missing;
   CHECK(pm::api::bind(&capturing, missing));
@@ -131,14 +131,14 @@ void reward_screen(int32_t xp, int32_t funds) {
   const auto hooked = detours.find("SingleplayerProfile.AddXPAndFunds");
   CHECK(hooked != detours.end());
   if (hooked == detours.end()) return;
-  reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(hooked->second)(&profile, xp, funds, nullptr);
+  reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(fake::enter(hooked->first.c_str()))(&profile, xp, funds, nullptr);
 }
 
 void call_hooked(const char* key, void* self, int32_t type, int32_t amount) {
   const auto hooked = detours.find(key);
   CHECK(hooked != detours.end());
   if (hooked == detours.end()) return;
-  reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(hooked->second)(self, type, amount, nullptr);
+  reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(fake::enter(hooked->first.c_str()))(self, type, amount, nullptr);
 }
 
 /** The game runs one step of a state machine through the hooked MoveNext `key`. */
@@ -146,7 +146,7 @@ void run_machine(const char* key) {
   const auto hooked = detours.find(key);
   CHECK(hooked != detours.end());
   if (hooked == detours.end()) return;
-  reinterpret_cast<void (*)(void*, const void*)>(hooked->second)(&values, nullptr);
+  reinterpret_cast<void (*)(void*, const void*)>(fake::enter(hooked->first.c_str()))(&values, nullptr);
 }
 
 /** The game calls one of the reward screen's hooked methods, with no arguments but the screen. */
@@ -154,7 +154,7 @@ void screen_calls(const char* key) {
   const auto hooked = detours.find(key);
   CHECK(hooked != detours.end());
   if (hooked == detours.end()) return;
-  reinterpret_cast<void (*)(void*, const void*)>(hooked->second)(&screen, nullptr);
+  reinterpret_cast<void (*)(void*, const void*)>(fake::enter(hooked->first.c_str()))(&screen, nullptr);
 }
 void hooked_build_rows(void*) { screen_calls("RewardManager.BuildRows"); }
 void reset_screen() { starts = saved = saves = shown = screenMoney = screenXp = skips = nexts = 0; }
@@ -368,7 +368,7 @@ int main() {
   const auto event_row = [] {
     const auto hooked = detours.find("RewardManager.EventRow");
     CHECK(hooked != detours.end());
-    return reinterpret_cast<phasmo::RewardEventRow (*)(void*, const void*)>(hooked->second)(&screen, nullptr);
+    return reinterpret_cast<phasmo::RewardEventRow (*)(void*, const void*)>(fake::enter(hooked->first.c_str()))(&screen, nullptr);
   };
   pm::reward::contract_started();
   eventRows = 0;

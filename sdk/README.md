@@ -516,9 +516,10 @@ of the body the call came in through, so typed hooks of either policy, and raw h
 coexist on one method in any order: a hook on the canonical body alone never runs for a call through
 a twin. That stops holding once a 2.0 mod's all-twins `hook_entry` is on the method: its one detour
 continues every call on the canonical body's chain, so a call through a twin also runs the hooks on
-the canonical body below it (the limit `hook_entry` documents in `core/mod_api.h`). The
-game API makes one entry function per body for this, up to `pm::api::kMaxBodies` (8); an all-twins
-hook on a method with more bodies is refused and logged, with nothing hooked. A twin folded onto the
+the canonical body below it (the limit `hook_entry` documents in `core/mod_api.h`). The game API
+gives the host one entry function, and the host hooks every body through a small stub of its own
+that tells the entry which body's chain the call goes on (`hook_every_body`, contract 2.9), so a
+method with any number of twins is hooked, all of its bodies or none. A twin folded onto the
 canonical address is one body, hooked once.
 
 `pm::api::inside<M>()` tells whether a call of M is running on this thread, from a thread-local depth
@@ -529,9 +530,9 @@ that requires one whose hook could not be made stays off, and the log names the 
 false for that reason alone while a mod runs.
 It replaces return-address checks, which break when several mods chain detours on one function.
 
-### The host contract, version 2.7
+### The host contract, version 2.9
 
-`PMMOD_API_VERSION` is a major number in the high 16 bits and a minor in the low 16 (2.7 today).
+`PMMOD_API_VERSION` is a major number in the high 16 bits and a minor in the low 16 (2.9 today).
 `pm_api_compatible(host, mod)` accepts a mod of the same major and a minor no newer than the host's.
 Within a major, `PmHostApi` and every published struct only grow at the end; a new major refuses
 older mods. Version 2.0 added these members, after the services of version 1:
@@ -859,11 +860,19 @@ evidence in the world stays its mod's job.
   row says `why`, and it is not in the lobby's list; asked anywhere else it logs and changes nothing. The
   fake backend answers the first from `pm::fake::content_packs` and lists every second call, in order, in
   `pm::fake::failed_packs`.
-- Version 2.7 added `log_level(level, line)`, the last member: one line of the shared log at a level, `PM_LOG_TRACE`,
+- Version 2.7 added `log_level(level, line)`: one line of the shared log at a level, `PM_LOG_TRACE`,
   `PM_LOG_DEBUG`, `PM_LOG_INFO`, `PM_LOG_WARN`, `PM_LOG_ERROR` or `PM_LOG_ALERT` (`PmLogLevel`, SMAPI's `LogLevel`).
   `log` writes at info, and a level the contract does not know is written as info. A mod reaches it through
   `PM_LOG_AT` (`core/log.h`; see "The loader's services", above). The fake backend's `log_level`, like its `log`,
   writes nothing.
+- Version 2.8 added no member.
+- Version 2.9 added `hook_every_body(key, detour, original, name, allTwins)` and `body_original()`, the last members:
+  one detour on any number of a method's bodies. The host hooks each body through a stub of its own that puts that
+  body's `original` in a thread-local slot and jumps to the detour, which reads it with `body_original()` before
+  anything else it does. All bodies are hooked or none. `hook<M>` is built on these, so a game build that copies a
+  method more times than before needs no mod rebuild. A mod built for 2.8 or earlier keeps its own per-body entries
+  through `hook_body`. The fake backend hooks through the host's real stubs, and `pm::fake::enter(key)` gives the stub
+  the game would call.
 
 Which rules run. The host keeps the contract ghost's acting-as type (`sdk/runtime/content_acting.h`):
 its behaviour type, or its identity when the behaviour type is "no type" (a custom ghost). The Mimic's

@@ -161,10 +161,10 @@ void* draugr_answer() {
 
 // The detours the host hooked, by entry key, through a capturing host (as tests/hooks_test.cpp does).
 PmHostApi g_host{};
-bool (*g_fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*g_fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 std::map<std::string, void*> g_detour;
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!g_fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!g_fakeHookBody(key, detour, original, name, all)) return false;
   g_detour[key] = detour;
   return true;
 }
@@ -173,7 +173,7 @@ bool capture_hook_body(const char* key, uint32_t index, void* detour, void** ori
 // Man card call it with the player about to die.
 void new_banshee_target(void* ghost, void* dying) {
   using F = void (*)(void*, void*, const void*);
-  reinterpret_cast<F>(g_detour.at("GhostAI.SetNewBansheeTarget"))(ghost, dying, nullptr);
+  reinterpret_cast<F>(fake::enter("GhostAI.SetNewBansheeTarget"))(ghost, dying, nullptr);
 }
 // The game's kill: it calls the re-target with the victim before the death begins, and the victim is
 // marked dead only later (CompleteDeathSequenceNetworked), so neither isDead nor the killed list is set yet.
@@ -206,8 +206,8 @@ struct Hunt {
     fake::method(map::GhostHuntState_Exit, reinterpret_cast<void*>(&fake_exit));
     fake::method(map::GhostAI_SetNewBansheeTarget, reinterpret_cast<void*>(&fake_new_banshee_target));
     g_host = *fake::host();
-    g_fakeHookBody = g_host.hook_body;
-    g_host.hook_body = &capture_hook_body;
+    g_fakeHookBody = g_host.hook_every_body;
+    g_host.hook_every_body = &capture_hook_every_body;
     g_detour.clear();
     std::string missing;
     pm::api::bind(&g_host, missing);
@@ -273,19 +273,19 @@ struct Hunt {
   bool start() {
     hunting = true;
     using F = bool (*)(void*, const void*);
-    return reinterpret_cast<F>(g_detour.at("GhostHuntState.StartPick"))(&hunt, nullptr);
+    return reinterpret_cast<F>(fake::enter("GhostHuntState.StartPick"))(&hunt, nullptr);
   }
   // One frame of the chase with no target: KeepNearest (the hunt is not of the Banshee's type), then the
   // target pick: Listen (whom it hears and TargetAllows passes), the kept player when seen, else SightPick.
   void* chase() {
     using Keep = void (*)(void*, const void*);
-    reinterpret_cast<Keep>(g_detour.at("GhostHuntState.KeepNearest"))(&hunt, nullptr);
+    reinterpret_cast<Keep>(fake::enter("GhostHuntState.KeepNearest"))(&hunt, nullptr);
     for (void* p : g_players)
       if (in_list(g_heard, p) && target_allows(&hunt, p)) return p;
     if (in_list(g_seen, g_kept)) return g_kept;
     void* found = &truck;  // anything but null: a look that finds nobody must clear it, as the game's does
     using Sight = bool (*)(void*, void**, const void*);
-    const bool any = reinterpret_cast<Sight>(g_detour.at("GhostHuntState.SightPick"))(&hunt, &found, nullptr);
+    const bool any = reinterpret_cast<Sight>(fake::enter("GhostHuntState.SightPick"))(&hunt, &found, nullptr);
     CHECK(any == (found != nullptr));
     return found;
   }
@@ -293,7 +293,7 @@ struct Hunt {
   void end() {
     hunting = false;
     using F = void (*)(void*, const void*);
-    reinterpret_cast<F>(g_detour.at("GhostHuntState.Exit"))(&hunt, nullptr);
+    reinterpret_cast<F>(fake::enter("GhostHuntState.Exit"))(&hunt, nullptr);
   }
 };
 

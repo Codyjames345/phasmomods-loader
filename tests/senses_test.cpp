@@ -28,10 +28,10 @@ Object fixtureGhost, fixtureLevel, fixtureVivox;
 int unmutes = 0;        // calls that reached Vivox's own UnmuteInputDevice
 std::map<std::string, void*> detours;
 PmHostApi capturing{};
-bool (*fakeHookBody)(const char*, uint32_t, void*, void**, const char*) = nullptr;
+bool (*fakeHookBody)(const char*, void*, void**, const char*, bool) = nullptr;
 
-bool capture_hook_body(const char* key, uint32_t index, void* detour, void** original, const char* name) {
-  if (!fakeHookBody(key, index, detour, original, name)) return false;
+bool capture_hook_every_body(const char* key, void* detour, void** original, const char* name, bool all) {
+  if (!fakeHookBody(key, detour, original, name, all)) return false;
   detours[key] = detour;
   return true;
 }
@@ -65,8 +65,8 @@ void give_entries() {
   fake::method(map::AudioSource_set_mute, reinterpret_cast<void*>(&set_mute));
   fake::method(map::VoiceVolume_Update, reinterpret_cast<void*>(&native_update));
   capturing = *fake::host();
-  fakeHookBody = capturing.hook_body;
-  capturing.hook_body = &capture_hook_body;
+  fakeHookBody = capturing.hook_every_body;
+  capturing.hook_every_body = &capture_hook_every_body;
   detours.clear();
   std::string missing;
   CHECK(pm::api::bind(&capturing, missing));
@@ -110,13 +110,13 @@ int main() {
   // The microphone stays off: the game's own unmute is refused while they play the ghost.
   const auto unmute = detours.find("VivoxServiceInternal.UnmuteInputDevice");
   CHECK(unmute != detours.end());
-  if (unmute != detours.end()) reinterpret_cast<void (*)(void*, const void*)>(unmute->second)(&fixtureVivox, nullptr);
+  if (unmute != detours.end()) reinterpret_cast<void (*)(void*, const void*)>(pm::fake::enter(unmute->first.c_str()))(&fixtureVivox, nullptr);
   CHECK(unmutes == 0);
 
   pm::senses::teardown();
   CHECK(unmutes == 1);  // the microphone is given back, through the game's own call
   // Once given back, the game's own unmute passes through our detour again.
-  if (unmute != detours.end()) reinterpret_cast<void (*)(void*, const void*)>(unmute->second)(&fixtureVivox, nullptr);
+  if (unmute != detours.end()) reinterpret_cast<void (*)(void*, const void*)>(pm::fake::enter(unmute->first.c_str()))(&fixtureVivox, nullptr);
   CHECK(unmutes == 2);
   return g_failures ? 1 : 0;
 }

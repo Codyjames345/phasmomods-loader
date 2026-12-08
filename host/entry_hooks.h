@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "body_stubs.h"
 #include "game_api.h"
 #include "hooks.h"
 
@@ -32,6 +33,14 @@ bool hook_body(void* canonical, std::span<void* const> twins, uint32_t index, vo
 bool hook(void* canonical, std::span<void* const> twins, void* detour, void** original, const char* name,
           bool allTwins);
 
+// The host contract's hook_every_body (version 2.9): the one `detour` on body 0, or with `allTwins` on
+// every body, each in its own chain through a stub of the host's (host/body_stubs.h), so the detour
+// continues on the chain of the body the call came in through: it reads that body's `original` with
+// body_stubs::current() before anything else. `original` receives body 0's, for a call the mod makes
+// outside a detour. Any number of bodies. Nothing is hooked unless every body is (a failure is logged).
+bool hook_every_body(void* canonical, std::span<void* const> twins, void* detour, void** original, const char* name,
+                     bool allTwins);
+
 }  // namespace pm::entry_hooks
 
 // Caller context (the host contract's inside_entry): for each game method the host tracks, how many
@@ -43,9 +52,8 @@ namespace detail {
 
 struct Tracked {
   const char* key;
-  void* (*entry)(uint32_t body);  // the detour for each body slot
-  void** originals;               // each body slot's `original`
-  int32_t (*depth)();             // the calling thread's depth
+  void* detour;        // the one detour on every body, through the host's stubs
+  int32_t (*depth)();  // the calling thread's depth
   bool installed;
 };
 // Adds a tracked method once per key.
@@ -73,6 +81,8 @@ struct Tracker<api::Method<D, R(A...)>> {
     return original(a...);
   }
   static int32_t current() { return depth; }
+  // The host's own stubs, read directly: the host's game API need not be bound yet.
+  static void* body_original() { return body_stubs::current(); }
 };
 
 }  // namespace detail
@@ -83,12 +93,12 @@ void track() {
   using W = std::remove_cvref_t<decltype(M)>;
   using T = detail::Tracker<W>;
   using B = api::detail::Bodies<W, T>;
-  detail::add({W::desc.key, &B::entry, reinterpret_cast<void**>(B::original), &T::current, false});
+  detail::add({W::desc.key, B::code(), &T::current, false});
 }
 
 // Hooks every tracked method not hooked yet, on each of its bodies in that body's own chain, through
-// `lookup` (gamemap::entry in the host). A method that did not resolve, or that has more bodies than
-// api::kMaxBodies, is logged and left untracked with nothing patched; false when a hook failed.
+// `lookup` (gamemap::entry in the host). A method that did not resolve is logged and left untracked
+// with nothing patched; false when a hook failed.
 // Runs once the player agreed, before the mods start (host/mod_session.h); the PM_TRACK registrations run at load.
 bool install(const PmGameEntry* (*lookup)(const char* key));
 
