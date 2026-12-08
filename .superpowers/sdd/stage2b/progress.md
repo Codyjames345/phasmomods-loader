@@ -1105,3 +1105,24 @@ and said "stop adding useless fallbacks" (no code path that cannot run).
 - Not pushed: the user runs the exe first (2026-12-08). The security review of 890ba64c did not complete.
 SMOKE: Mods tab opens; keybinds menu shows the Emotes rows unbound; Dev Menu works (mission checks hooked); waiting
 popup text and button.
+
+### 2026-12-08 Live test 2: stub slot limit fixed; game updated, map not adaptive (paused)
+
+The user ran the 3a0c05c9 build: "the game build lacks one or more required functions". Two causes in mods.log:
+- The stubs' TlsAlloc slot was 95 in the game (past the TEB's 64 direct slots), so no stub was made, the lobby hooks
+  failed and no mod started. f95d4781 moves the stored original into the host's own thread_local, reached by the
+  stub through ThreadLocalStoragePointer, _tls_index and the variable's offset. hooks_test now takes all 64 slots
+  first and calls through a stub on another thread (red on the old stub, green on the new). 115/115.
+- The game updated today (GameAssembly sha256 c87fb59b..., UnityPlayer unchanged). gamecheck -Expect exit 1:
+  AMBIGUOUS GhostIdleState.Execute (2), GhostHuntState.UpdateSpeed (2), .SetTarget (3, two share one body),
+  .StartPick (2), FireSource.RollGhostBlowOut (5), PCStamina.OutOfBreath (2); MISSING GhostAI.FlashAppear (name
+  found, CalledBy GhostAI.Update fails), GhostActivity.PulseInteraction, GhostController.SpawnGate (CalledBy
+  Start fails); 16 BLOCKED behind them; the shader-property scene facts report their shaders missing from
+  Tanglewood_Street_House's assets. Custom content stays off on this build.
+- The user's position (2026-12-08): an ordinary update must need no SDK or mod fix; the map should adapt unless
+  something truly broke. So the open question is why these facts stopped being unique: whether decoys now call the
+  same callees (the facts were too weak) or the game changed. Fix the resolver or facts so they hold across
+  reshuffles, not only re-pin this build.
+- Ghidra project for the new build: main checkout re\ghidra\c87f (PM_GHIDRA_PROJECT), imported -noanalysis.
+  First decompile of the hunt-state candidates is in the session scratchpad (hunt.c), not yet read.
+- Paused at the user's request; nothing pushed.
