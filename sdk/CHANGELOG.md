@@ -22,7 +22,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `AnimationPlayableOutputExtensions`, `AnimationClipPlayable`, `AnimationMixerPlayable`, and the game's new hiding
   place classes `PlayerHideoutBase`, `IPlayerHideout`, `PlayerHideoutBase.occupants` and
   `PlayerHideoutBase.ArePlayersInside`, `GhostHuntState.DoorPick`, and the ghost's own blow-outs of a flame,
-  `FireSource.blowOutWait`, `FireSource.ResetBlowOutWait` and `FireSource.RollGhostBlowOut`.
+  `FireSource.blowOutWait`, `FireSource.ResetBlowOutWait` and `FireSource.RollGhostBlowOut`, and
+  `DifficultyOption.SetValueText`.
 - An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
 - `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
   against the engine's own assemblies for the build's Unity version (`PM_UNITY`).

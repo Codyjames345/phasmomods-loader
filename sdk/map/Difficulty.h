@@ -31,25 +31,27 @@ inline constexpr pm::sdk::Fact DifficultyUIManager_applied_facts[] = {
     {.is = pm::sdk::Fact::Is::Stores, .method = "DifficultyUIManager.SyncDifficultyValues"},
     {.is = pm::sdk::Fact::Is::Stores, .method = "DifficultyUIManager.ApplyDifficulty", .negate = true}};
 // The option's change handler names the chosen ghost through its GhostData (GetGhostData) and the
-// localised "Random" through GetLocalisedValue; its look-alikes call obfuscated localisation methods.
+// localised "Random" through GetLocalisedValue, and writes the name with SetValueText. On 26953584 a
+// look-alike calls the first two as well, but writes through obfuscated copies of SetValueText.
 inline constexpr pm::sdk::Fact DifficultyUIManager_GhostTypeChosen_facts[] = {
     {.is = pm::sdk::Fact::Is::Calls, .method = "GhostData.GetGhostData"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "LocalisationSystem.GetLocalisedValue"}};
-// Of the void() methods SyncDifficultyValues calls, one asks whether this client is the master: the
-// buttons' refresh.
+    {.is = pm::sdk::Fact::Is::Calls, .method = "LocalisationSystem.GetLocalisedValue"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "DifficultyOption.SetValueText"}};
+// Of the void() methods ApplyDifficulty calls, one asks whether this client is the master: the
+// buttons' refresh. (Its look-alike asks too, but nothing calls it.)
 inline constexpr pm::sdk::Fact DifficultyUIManager_RefreshButtons_facts[] = {
-    {.is = pm::sdk::Fact::Is::CalledBy, .method = "DifficultyUIManager.SyncDifficultyValues"},
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "DifficultyUIManager.ApplyDifficulty"},
     {.is = pm::sdk::Fact::Is::Calls, .method = "PhotonNetwork.get_IsMasterClient"}};
 // Of the void() methods SyncDifficultyValues calls, one calls the buttons' refresh: the summary
 // panel's toggle.
 inline constexpr pm::sdk::Fact DifficultyUIManager_ToggleSummary_facts[] = {
     {.is = pm::sdk::Fact::Is::CalledBy, .method = "DifficultyUIManager.SyncDifficultyValues"},
     {.is = pm::sdk::Fact::Is::Calls, .method = "DifficultyUIManager.RefreshButtons"}};
-// The toggle calls three string(Difficulty) builders; one names the ghost with Enum.ToString. Its
-// look-alike (which calls Enum.ToString too) is called only from methods nothing calls.
+// Two string(Difficulty) builders name the ghost with Enum.ToString. On 26953584 the toggle reaches its
+// builders through small writers, and the look-alike has no caller at all.
 inline constexpr pm::sdk::Fact DifficultyUIManager_SummaryText_facts[] = {
-    {.is = pm::sdk::Fact::Is::CalledBy, .method = "DifficultyUIManager.ToggleSummary"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "Enum.ToString"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "Enum.ToString"},
+    {.is = pm::sdk::Fact::Is::Called}};
 // Next writes the index through this (it reads the count, never writes it); the arrows read both.
 inline constexpr pm::sdk::Fact DifficultyOption_index_facts[] = {
     {.is = pm::sdk::Fact::Is::Stores, .method = "DifficultyOption.Next"}};
@@ -115,6 +117,16 @@ inline constexpr pm::sdk::EntryDesc DifficultyOption_ButtonCheck{.key = "Difficu
                                                                  .kind = pm::sdk::Kind::Method,
                                                                  .confidence = pm::sdk::Confidence::Decompiled,
                                                                  .owner = "DifficultyOption", .name = "ButtonCheck"};
+
+inline constexpr const char* DifficultyOption_SetValueText_params[] = {"string"};
+
+/// Writes `text` into the label that shows the option's choice, through the game's shared text helper.
+/// It changes only the label, not `index`. The menu's change handlers (GhostTypeChosen among them) call
+/// it to name the choice. One obfuscated copy is the same code; two look-alikes call the helper with
+/// other flags. Decompiled.
+inline constexpr pm::sdk::EntryDesc DifficultyOption_SetValueText{
+    .key = "DifficultyOption.SetValueText", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "DifficultyOption", .name = "SetValueText", .params = DifficultyOption_SetValueText_params};
 
 /// The choice the option shows, an int from 0. Decompiled.
 inline constexpr pm::sdk::EntryDesc DifficultyOption_index{
@@ -220,8 +232,8 @@ inline constexpr pm::sdk::EntryDesc DifficultyUIManager_ToggleSummary{
 /// The custom difficulty's summary, a private string(Difficulty): its Ghost line is "Random" for None,
 /// else the difficulty's ghostTypeOverride by Enum.ToString on a GhostType boxed on the stack, which
 /// prints a type with no enum name as its number. The toggle (shown panel) and the display's refresh
-/// (through a helper, into the same panel while it may be hidden) call it; an obfuscated copy is
-/// called only from methods nothing calls. Decompiled.
+/// (into the same panel while it may be hidden) call it, each through a small helper that writes the
+/// text; an obfuscated copy is never called. Decompiled.
 inline constexpr pm::sdk::EntryDesc DifficultyUIManager_SummaryText{
     .key = "DifficultyUIManager.SummaryText", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "DifficultyUIManager",

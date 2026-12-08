@@ -354,6 +354,7 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &DifficultyOption,
     &DifficultyOption_Next,
     &DifficultyOption_ButtonCheck,
+    &DifficultyOption_SetValueText,
     &DifficultyOption_index,
     &DifficultyOption_count,
     &DifficultyUIManager,
