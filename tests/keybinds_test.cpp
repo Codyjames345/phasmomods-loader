@@ -113,6 +113,7 @@ T& at(void* o, int32_t offset) {
 constexpr int32_t kMapBindings = 0x08;                                   // InputActionMap.m_Bindings
 constexpr int32_t kActionMap = 0x08, kActionPressed = 0x10, kActionDown = 0x11, kActionUp = 0x12;  // the fake's own
 constexpr int32_t kActionIndex = 0x14;  // the fake's own: the action's binding in its map
+constexpr int32_t kActionName = 0x18;  // the fake's own: the name AddAction gave
 constexpr int32_t kBindPath = 0x00, kBindOverride = 0x08, kBindId = 0x10, kBindAction = 0x18;  // in an InputBinding
 constexpr int32_t kBindingSize = 0x20;
 constexpr int32_t kAssetMaps = 0x08;                                                            // m_ActionMaps
@@ -169,20 +170,35 @@ void fake_page(void*, void*) {}
 // Unity refuses to change an asset while one of its actions is enabled ("Cannot add, remove, or change elements of
 // InputActionAsset ... while one or more of its actions are enabled"): the fake counts such an add instead of throwing.
 int g_enabledActions = 0, g_addsWhileEnabled = 0;
-void* fake_add_action(void* map, void* name, int32_t, void* path, void*, void*, void*, void*, void*) {
+int g_bindingsAdded = 0;  // AddBinding calls
+// The map's bindings grow by one, the action's, with its path and a new id.
+void add_binding_of(void* action, void* path) {
   if (g_enabledActions > 0) ++g_addsWhileEnabled;
-  Obj* a = make_obj(&g_actionClass);
-  at<void*>(a, kActionMap) = map;
-  at<int32_t>(a, kActionIndex) = static_cast<int32_t>(pm::api::ValueArray{at<void*>(map, kMapBindings)}.size());
-  // The map's bindings grow by one, its path and a new id.
+  void* map = at<void*>(action, kActionMap);
   pm::api::ValueArray old{at<void*>(map, kMapBindings)};
+  at<int32_t>(action, kActionIndex) = static_cast<int32_t>(old.size());
   void* grown = fake::array(kBindingSize, old.size() + 1);
   pm::api::ValueArray now{grown};
   for (size_t i = 0; i < old.size(); ++i) std::memcpy(now.at(i), old.at(i), kBindingSize);
   at<void*>(now.at(old.size()), kBindPath) = path;
-  at<void*>(now.at(old.size()), kBindId) = pm::api::make_string("id-" + pm::api::to_utf8(name));
+  at<void*>(now.at(old.size()), kBindId) = pm::api::make_string("id-" + pm::api::to_utf8(at<void*>(action, kActionName)));
   at<void*>(map, kMapBindings) = grown;
+}
+// As the Input System's AddAction: a binding only for a path that is not null or empty.
+void* fake_add_action(void* map, void* name, int32_t, void* path, void*, void*, void*, void*, void*) {
+  if (g_enabledActions > 0) ++g_addsWhileEnabled;
+  Obj* a = make_obj(&g_actionClass);
+  at<void*>(a, kActionMap) = map;
+  at<void*>(a, kActionName) = name;
+  at<int32_t>(a, kActionIndex) = -1;
+  if (!pm::api::to_utf8(path).empty()) add_binding_of(a, path);
   return a;
+}
+phasmo::InputActionSetupExtensions::BindingSyntax fake_add_binding(void* action, void* path, void*, void*, void*,
+                                                                   void*) {
+  ++g_bindingsAdded;
+  add_binding_of(action, path);
+  return {};
 }
 void fake_enable(void*, void*) { ++g_enabledActions; }
 void fake_apply_override(void* action, void* path, void*, void*, void*) {
@@ -217,7 +233,7 @@ void give_entries() {
   for (Obj* o : g_made) delete o;
   g_made.clear();
   g_overrides.clear();
-  g_enabledActions = g_addsWhileEnabled = 0;
+  g_enabledActions = g_addsWhileEnabled = g_bindingsAdded = 0;
   g_texts.clear();
   g_rows.clear();
   fake::type(map::InputActionAsset, &g_assetClass);
@@ -228,6 +244,7 @@ void give_entries() {
   fake::value(map::InputActionType_Button, 1);
   fake::method(map::InputActionSetupExtensions_AddActionMap, reinterpret_cast<void*>(&fake_add_map));
   fake::method(map::InputActionSetupExtensions_AddAction, reinterpret_cast<void*>(&fake_add_action));
+  fake::method(map::InputActionSetupExtensions_AddBinding, reinterpret_cast<void*>(&fake_add_binding));
   fake::method(map::InputAction_Enable, reinterpret_cast<void*>(&fake_enable));
   fake::method(map::InputActionRebindingExtensions_RemoveAllBindingOverrides, reinterpret_cast<void*>(&fake_remove_all));
   fake::method(map::ControlsManager_ApplyButton, reinterpret_cast<void*>(&fake_page));
@@ -375,6 +392,50 @@ void rebind(Obj* action, const char* path) {
 std::vector<keys::SavedBinding> saved_in(const std::filesystem::path& file) {
   std::ifstream in(file, std::ios::binary);
   return keys::parse_saved(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+}
+
+// A key whose every default on a device is the game's still gets that device's action, with one binding that starts
+// empty, so its row shows in the keybinds menu for the player to choose a key (the user's live test, 2026-12-08: the
+// Emotes wheel's keyboard row was missing because the game binds both B and X).
+void a_key_the_game_leaves_no_default_still_gets_an_unbound_action() {
+  give_entries();
+  const auto file = temp_file("pm_keys_unbound.txt");
+  keys::begin_keys("test.mod", "Test Mod", file);
+  keys::ModKey k = emote_key();
+  k.fallbacks[0] = {"<Keyboard>/e"};  // B and E are both the game's
+  CHECK(keys::add_key(k));
+  keys::tick_keys();
+  CHECK(keys::keys_ready());
+  std::vector<Obj*> actions;
+  for (Obj* o : g_made)
+    if (o->klass == &g_actionClass) actions.push_back(o);
+  CHECK(actions.size() == 3);
+  CHECK(g_bindingsAdded == 1 && g_addsWhileEnabled == 0);
+  if (actions.size() != 3) return;
+  // The keyboard's action has its one binding, with an empty path: no key until the player picks one.
+  const int32_t index = at<int32_t>(actions[0], kActionIndex);
+  CHECK(index >= 0);
+  if (index < 0) return;
+  void* b = pm::api::ValueArray{at<void*>(at<void*>(actions[0], kActionMap), kMapBindings)}.at(static_cast<size_t>(index));
+  CHECK(pm::api::to_utf8(at<void*>(b, kBindPath)).empty());
+  CHECK(pm::api::to_utf8(at<void*>(b, kBindId)) == "id-emote.0");
+  CHECK(keys::bound_path("emote", Device::Keyboard).empty());
+  // The other devices keep their defaults.
+  CHECK(keys::bound_path("emote", Device::Gamepad) == "<Gamepad>/dpad/up");
+  // The player's choice, applied on the keybinds page, is the key's and is stored.
+  rebind(actions[0], "<Keyboard>/n");
+  call_hooked<WApply>(&g_page);
+  CHECK(keys::bound_path("emote", Device::Keyboard) == "<Keyboard>/n");
+  const auto saved = saved_in(file);
+  CHECK(saved.size() == 1 && saved[0].device == Device::Keyboard && saved[0].path == "<Keyboard>/n");
+  keys::clear_keys();
+  // Read back on the next start, it goes on the empty binding.
+  give_entries();
+  keys::begin_keys("test.mod", "Test Mod", file);
+  CHECK(keys::add_key(k));
+  keys::tick_keys();
+  CHECK(keys::bound_path("emote", Device::Keyboard) == "<Keyboard>/n");
+  keys::clear_keys();
 }
 
 // The user's ruling (2026-11-10): a mod's key is kept as the game keeps its own (ControlsManager, decompiled): the
@@ -666,6 +727,7 @@ int main() {
   a_key_waits_for_the_games_bindings();
   the_state_is_any_devices();
   a_rebinding_counts_once_applied();
+  a_key_the_game_leaves_no_default_still_gets_an_unbound_action();
   a_mod_key_gets_a_row_beside_the_games();
   std::printf("%s\n", g_failures ? "keybinds tests FAILED" : "keybinds tests passed");
   return g_failures ? 1 : 0;

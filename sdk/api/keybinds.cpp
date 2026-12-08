@@ -206,19 +206,22 @@ bool make_actions(const std::vector<std::string>& game) {
       // VR's actions are the XR Interaction toolkit's, which no reachable asset holds: its default is not checked.
       const std::span<const std::string> against =
           static_cast<Device>(d) == Device::Vr ? std::span<const std::string>{} : std::span<const std::string>{game};
+      if (k.desc.paths[d].empty()) continue;  // the mod wants no key on this device
       k.chosen[d] = pick_default(k.desc.paths[d], k.desc.fallbacks[d], against);
-      if (k.chosen[d].empty()) {
-        if (!k.desc.paths[d].empty())
-          PM_LOG("keys: %s.%s takes no default on device %d: the game binds every choice", g.owner.c_str(),
-                 k.desc.id.c_str(), static_cast<int>(d));
-        continue;
-      }
       k.binding[d] = static_cast<int32_t>(ValueArray{phasmo::InputActionMap::m_Bindings.get(map)}.size());
       const std::string name = k.desc.id + "." + std::to_string(d);
-      const auto action = phasmo::InputActionSetupExtensions::AddAction(map, make_string(name), button,
-                                                                   make_string(k.chosen[d]), nullptr, nullptr,
-                                                                   nullptr, nullptr);
-      if (action) k.actions[d] = action;
+      // With every default the game's, the action's one binding starts empty: its row still shows in the keybinds
+      // menu, where the player picks a key. AddAction makes no binding for an empty path, so AddBinding makes it.
+      const auto action = phasmo::InputActionSetupExtensions::AddAction(
+          map, make_string(name), button, k.chosen[d].empty() ? nullptr : make_string(k.chosen[d]), nullptr, nullptr,
+          nullptr, nullptr);
+      if (!action) continue;
+      if (k.chosen[d].empty()) {
+        PM_LOG("keys: %s.%s has no key on device %d until the player picks one: the game binds every default",
+               g.owner.c_str(), k.desc.id.c_str(), static_cast<int>(d));
+        phasmo::InputActionSetupExtensions::AddBinding(action, make_string(""), nullptr, nullptr, nullptr);
+      }
+      k.actions[d] = action;
     }
   }
   // Only once every action is in the asset: Unity refuses to change an asset while one of its actions is enabled
@@ -509,7 +512,7 @@ void tick_keys() {
       for (size_t d = 0; d < kDevices; ++d)
         if (k.actions[d])
           PM_LOG("keys: %s.%s is on %s (device %zu; the game has %zu bindings)", g.owner.c_str(), k.desc.id.c_str(),
-                 effective_path(k, d).c_str(), d, game.size());
+                 effective_path(k, d).empty() ? "no key yet" : effective_path(k, d).c_str(), d, game.size());
     g.lastSaved = format_saved(parse_saved(read_file(g.file)));
     g.rowTicks = kRowSearchTicks - 1;  // look for the menu at once
   }

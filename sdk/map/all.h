@@ -2021,6 +2021,7 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &InputActionSetupExtensions,
     &InputActionSetupExtensions_AddActionMap,
     &InputActionSetupExtensions_AddAction,
+    &InputActionSetupExtensions_AddBinding,
     &InputActionReference_get_action,
     &InputAction_WasPressedThisFrame,
     &InputAction_WasReleasedThisFrame,

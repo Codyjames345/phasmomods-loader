@@ -261,6 +261,21 @@ inline constexpr pm::sdk::EntryDesc InputActionSetupExtensions_AddAction{
     .owner = "InputActionSetupExtensions", .name = "AddAction", .type = "@InputAction",
     .params = InputActionSetupExtensions_AddAction_params};
 
+inline constexpr const char* InputActionSetupExtensions_AddBinding_params[] = {"InputAction", "string", "string",
+                                                                              "string", "string"};
+
+/// AddBinding(action, path, interactions, processors, groups): a new binding of the action, added at the end of its
+/// map's bindings, returned as a BindingSyntax (a struct, InputActionSetupExtensions.BindingSyntax). The path may be
+/// empty: such a binding matches no control until an override path is set, as a rebinding sets one (the Input
+/// System's changelog, 0.9.2: "It is now possible to use an empty binding path with a non empty override path"). The
+/// strings after the path may be null. AddAction makes no binding when its own path is null or empty, so an action
+/// whose binding starts empty is made by AddAction with a null path and then this. Static; other overloads take an
+/// InputBinding or a map. Inferred: the Input System's documented API.
+inline constexpr pm::sdk::EntryDesc InputActionSetupExtensions_AddBinding{
+    .key = "InputActionSetupExtensions.AddBinding", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kStatic,
+    .owner = "InputActionSetupExtensions", .name = "AddBinding", .type = "BindingSyntax",
+    .params = InputActionSetupExtensions_AddBinding_params};
+
 /// Whether the action was pressed in this frame. Inferred: the Input System's documented API.
 inline constexpr pm::sdk::EntryDesc InputAction_WasPressedThisFrame{
     .key = "InputAction.WasPressedThisFrame", .kind = pm::sdk::Kind::Method, .owner = "InputAction",
@@ -836,6 +851,17 @@ struct InputActionSetupExtensions {
   static constexpr pm::api::Method<pm::map::InputActionSetupExtensions_AddAction,
                                    pm::api::Ref<pm::map::InputAction>(pm::api::Ref<pm::map::InputActionMap>, pm::api::Object, int32_t, pm::api::Object, pm::api::Object, pm::api::Object, pm::api::Object, pm::api::Object)>
       AddAction{};
+  /// The BindingSyntax AddBinding returns, a struct returned by value. Its fields are not mapped, so it is kept as
+  /// room enough for it and not read: the new binding's index is the count of its map's bindings before the call.
+  struct BindingSyntax {
+    alignas(8) unsigned char bytes[64];
+  };
+  /// AddBinding(action, path, interactions, processors, groups): the BindingSyntax, not read. Unresolved: does
+  /// nothing and returns zeros.
+  static constexpr pm::api::Method<pm::map::InputActionSetupExtensions_AddBinding,
+                                   BindingSyntax(pm::api::Ref<pm::map::InputAction>, pm::api::Object, pm::api::Object,
+                                                 pm::api::Object, pm::api::Object)>
+      AddBinding{};
 };
 
 /// A reference to an action.

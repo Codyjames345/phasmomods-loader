@@ -38,7 +38,9 @@ struct ModKey {
   std::string label;  ///< what its keybinds rows show: player-facing text from the mod's string table
   /// The path wanted on each device (indexed by Device), or empty for none (no action on that device).
   std::array<std::string, kDevices> paths;
-  /// Paths to fall back to, in order, on each device when the game binds the one wanted.
+  /// Paths to fall back to, in order, on each device when the game binds the one wanted. When the game binds every
+  /// one of them too, the key still gets its action and its keybinds row on that device, with no key until the player
+  /// picks one there (bound_path is empty until then).
   std::array<std::vector<std::string>, kDevices> fallbacks;
 };
 
