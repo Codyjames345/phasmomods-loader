@@ -41,7 +41,7 @@ struct Mark {
 };
 
 enum AlertKind : uint8_t {
-  kName = 1,       // its name was spoken (the host's reaction to it)
+  kName = 1,       // its name was spoken: the game no longer reacts to it (build 26953584), so nothing raises it
   kSpiritBox = 2,  // the spirit box answered for it
   kOuija = 3,      // the Ouija board answered (text: the answer)
   kMusicBox = 4,

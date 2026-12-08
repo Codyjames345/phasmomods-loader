@@ -173,7 +173,7 @@ Read from the direct callers of `GhostAI.ChangeState`, `GhostAI.Hunting`, `Ghost
 | `SummoningCircle`, through methods with obfuscated names | `GhostState.summoningCircle`, not forced, and a forced hunt; look-alikes among them pass numbers no state has |
 | `MonkeyPaw`, handlers with obfuscated names and a wish's coroutine (`MonkeyPaw.MakeWishNetworked`) | a forced hunt (one handler after `DifficultySettings.AddHuntDuration(20)`, while the ghost is not hunting), the favourite room, an interaction, or the summoning circle's pull; which handler is which wish was not traced |
 | `Jackalope.TriggerHunt` (a seasonal item) | a hunt, not forced, after clearing `GhostAI.postHuntCooldown` and setting another bool of the GhostAI |
-| `PhraseListenerController.NetworkedReaction` | the fuse box, not forced (a phrase a player says) |
+| the phrase listener's networked reaction (build 25811160 only: build 26953584 removed the class, and the ghost voice commands took its place) | the fuse box, not forced (a phrase a player says) |
 | `SaltSpot.SyncSalt` | `GhostState.salt` (the ghost stepped in salt) |
 | a coroutine of `GameController`; `GhostAI.EventPick` and another method of `GhostAI`; a `GhostAI` coroutine | the favourite room; idling; a hunt, forced as its caller says |
 

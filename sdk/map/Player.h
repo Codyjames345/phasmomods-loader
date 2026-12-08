@@ -388,30 +388,40 @@ inline constexpr pm::sdk::EntryDesc PlayerSpot_prestige{.key = "PlayerSpot.prest
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "PlayerSpot", .name = "prestige"};
 
-inline constexpr const char* PhraseListenerController_OnPhraseRecognized_params[] = {"string"};
+inline constexpr const char* SpeechRecognitionController_OnVoskPhraseRecognized_params[] = {"Result"};
+inline constexpr const char* SpeechRecognitionController_OnPhraseRecognized_params[] = {"string"};
 
-/// The voice recognition's handler of a recognised phrase (Assembly-CSharp, global namespace), on
-/// each client for its own player. Decompiled.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController{.key = "PhraseListenerController",
-                                                             .confidence = pm::sdk::Confidence::Decompiled,
-                                                             .name = "PhraseListenerController",
-                                                             .assembly = "Assembly-CSharp", .ns = "",
-                                                             .base = &MonoBehaviour};
+/// The game's voice recognition on this client, for its own player (Assembly-CSharp, global namespace). It hands each
+/// phrase it recognises to the spirit boxes, the Monkey Paw, the ghost voice commands and the Ouija board. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController{.key = "SpeechRecognitionController",
+                                                                .confidence = pm::sdk::Confidence::Decompiled,
+                                                                .name = "SpeechRecognitionController",
+                                                                .assembly = "Assembly-CSharp", .ns = "",
+                                                                .base = &MonoBehaviour};
 
-/// The ghost's reaction to its name, on the client that runs the ghost. Inferred: from its name and
-/// Playable Ghost's use since it was built.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController_NetworkedReaction{
-    .key = "PhraseListenerController.NetworkedReaction", .kind = pm::sdk::Kind::Method,
-    .owner = "PhraseListenerController", .name = "NetworkedReaction"};
+/// The offline recogniser's result: unless the controller is shutting down or destroyed, it passes the result's text to
+/// OnPhraseRecognized. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController_OnVoskPhraseRecognized{
+    .key = "SpeechRecognitionController.OnVoskPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "SpeechRecognitionController",
+    .name = "OnVoskPhraseRecognized", .params = SpeechRecognitionController_OnVoskPhraseRecognized_params};
 
-/// A phrase this client's voice recognition recognised: its only caller is SpeechRecognitionController, and it runs for every
-/// phrase, in a hunt or not. In a contract the game's handling returns at once unless the ghost hunts (GhostAI.isHunting); only then
-/// does it compare the phrase with the ghost's name (GhostInfo.name) and its other phrases and the ghost's type name. So a hook sees
-/// phrases outside a hunt that the game itself ignores. Decompiled.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController_OnPhraseRecognized{
-    .key = "PhraseListenerController.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
-    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhraseListenerController", .name = "OnPhraseRecognized",
-    .params = PhraseListenerController_OnPhraseRecognized_params};
+// The one method the offline result calls; its look-alike calls the spirit box's look-alike handler instead.
+inline constexpr pm::sdk::Fact SpeechRecognitionController_OnPhraseRecognized_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "SpeechRecognitionController.OnVoskPhraseRecognized"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "EVPRecorder.OnPhraseRecognized"}};
+
+/// A phrase this client's voice recognition recognised, `phrase` a System.String: every recogniser's result comes through
+/// here, in a hunt or not. Unless the phrase holds a word of the recogniser's vocabulary it goes only to the Ouija board.
+/// It can then return at once on checks of LevelValues, a game-wide flag and the local player (Player.isDead). Otherwise
+/// it hands the phrase to each spirit box (EVPRecorder.OnPhraseRecognized), the Monkey Paw, the ghost voice commands and the Ouija
+/// board. Since build 26953584 nothing compares it with the ghost's name (GhostInfo.name). So a hook sees phrases the game
+/// itself ignores. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController_OnPhraseRecognized{
+    .key = "SpeechRecognitionController.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "SpeechRecognitionController", .type = "void",
+    .params = SpeechRecognitionController_OnPhraseRecognized_params,
+    .facts = SpeechRecognitionController_OnPhraseRecognized_facts};
 
 /// This client's investigator, the game's Player: Network's one Player field. The game's own code reads
 /// the local player through it (ExitLevel.Exit, LightSwitch.UseLightSwitch); null while this client
@@ -1744,15 +1754,13 @@ struct PlayerCharacter {
       ChangeHeadObjectsShadowCastingModeShadowsOnly{};
 };
 
-/// The voice recognition's phrase handler. `listener` below is the PhraseListenerController.
-struct PhraseListenerController {
-  /// OnPhraseRecognized(listener, phrase), `phrase` a System.String. A mod usually hooks it.
-  /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PhraseListenerController_OnPhraseRecognized, void(pm::api::Ref<pm::map::PhraseListenerController>, pm::api::Object)>
+/// The game's voice recognition. `speech` below is the SpeechRecognitionController.
+struct SpeechRecognitionController {
+  /// OnPhraseRecognized(speech, phrase), `phrase` a System.String: every phrase this client recognised (map note). A mod
+  /// usually hooks it. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::SpeechRecognitionController_OnPhraseRecognized,
+                                   void(pm::api::Ref<pm::map::SpeechRecognitionController>, pm::api::Object)>
       OnPhraseRecognized{};
-  /// NetworkedReaction(listener): the ghost reacts to its name. A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PhraseListenerController_NetworkedReaction, void(pm::api::Ref<pm::map::PhraseListenerController>)>
-      NetworkedReaction{};
 };
 
 /// The PC player's input settings. `controls` below is the PCControls.

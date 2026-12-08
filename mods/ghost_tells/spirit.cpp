@@ -51,7 +51,7 @@ bool within_hearing(void* ghost, void* player) {
   return world::same_floor(a, b) && world::distance(a, b) <= kSpiritHearRange;
 }
 
-void detour_phrase(api::Original<phasmo::PhraseListenerController::OnPhraseRecognized> original, void* self,
+void detour_phrase(api::Original<phasmo::SpeechRecognitionController::OnPhraseRecognized> original, void* self,
                    void* phrase) {
   original(self, phrase);  // the game's own handling first
   if (!phrase || told_now() != kSpirit) return;
@@ -85,8 +85,8 @@ void* detour_stop_hunting(api::Original<GhostAI::StopGhostFromHunting> original,
 void resolve() { gate::add_rule(&quiet_rule); }
 
 bool create_hooks() {
-  return api::hook<phasmo::PhraseListenerController::OnPhraseRecognized>(
-             &detour_phrase, "PhraseListenerController.OnPhraseRecognized", api::Twins::CanonicalOnly) &&
+  return api::hook<phasmo::SpeechRecognitionController::OnPhraseRecognized>(
+             &detour_phrase, "SpeechRecognitionController.OnPhraseRecognized", api::Twins::CanonicalOnly) &&
          api::hook<GhostAI::StopGhostFromHunting>(&detour_stop_hunting, "GhostAI.StopGhostFromHunting",
                                                   api::Twins::CanonicalOnly);
 }

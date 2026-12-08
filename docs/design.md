@@ -286,9 +286,11 @@ sent to the ghost player five times a second (`mods/playable_ghost/perceive.h`, 
 
 Alerts tell the ghost what was done to it, with a direction and distance when it happened somewhere
 (`alerts.cpp`; nothing used from anywhere, such as the Ouija board, voodoo doll or monkey paw, gives a
-place; an action the game rejects raises nothing): its name spoken, the spirit box or Ouija board answering (with the Ouija's answer),
+place; an action the game rejects raises nothing): the spirit box or Ouija board answering (with the Ouija's answer),
 the music box, the summoning circle, the Tower, Devil, Death and Hermit cards, the voodoo doll, the
 monkey paw, the haunted mirror, a crucifix burned, salt stepped in, and being smudged (no timer).
+The alert for the ghost's name being spoken is gone since build 26953584: the game no longer reacts to the name, and
+its voice commands replaced that reaction.
 Every client hooks the game's handlers; the host relays what only it runs, and the ghost player's
 client shows each once.
 

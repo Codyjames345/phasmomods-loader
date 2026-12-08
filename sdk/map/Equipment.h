@@ -260,6 +260,15 @@ inline constexpr pm::sdk::EntryDesc Crucifix_useCount{.key = "Crucifix.useCount"
                                                       .confidence = pm::sdk::Confidence::Decompiled,
                                                       .owner = "Crucifix", .name = "useCount", .type = "int"};
 
+inline constexpr const char* EVPRecorder_OnPhraseRecognized_params[] = {"string"};
+
+/// A phrase this client recognised reaches the spirit box (SpeechRecognitionController.OnPhraseRecognized calls it for
+/// each one). Decompiled: the caller.
+inline constexpr pm::sdk::EntryDesc EVPRecorder_OnPhraseRecognized{
+    .key = "EVPRecorder.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "EVPRecorder", .name = "OnPhraseRecognized",
+    .params = EVPRecorder_OnPhraseRecognized_params};
+
 inline constexpr const char* EVPRecorder_int_int[] = {"int", "int"};
 
 /// The spirit box plays an answer about where the ghost is. Inferred: from its name.

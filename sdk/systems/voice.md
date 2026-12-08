@@ -43,13 +43,18 @@ own positional AudioSource is `PlayerAudio.GetPlayerVoiceAudioSource`.
 
 ## Speech recognition
 
-Each client runs the game's own offline voice recognition on its own player. Its only caller of
-`PhraseListenerController.OnPhraseRecognized` is the game's speech recognition controller, and it runs for every phrase. In a
-contract the game's handling returns at once unless the ghost hunts (`GhostAI.isHunting`); only then, after checks on the ghost's
-room, does it compare the phrase with the ghost's name (`GhostInfo.name`), its list of phrases and the ghost's type name. So
-a hook still sees the phrases said outside a hunt, which is how Ghost Tells' Spirit hears its name.
-`PhraseListenerController.NetworkedReaction` is the ghost's reaction to its name, on the client that runs the ghost
-(inferred from its name, not decompiled).
+Each client runs the game's own offline voice recognition on its own player, and every phrase it recognises comes
+through `SpeechRecognitionController.OnPhraseRecognized`, in a hunt or not. Unless the phrase holds a word of the
+recogniser's vocabulary, only the Ouija board gets it. Otherwise, after checks of `LevelValues` and the local player
+(`Player.isDead`), it goes to each spirit box (`EVPRecorder.OnPhraseRecognized`), the Monkey Paw, the ghost voice
+commands and the Ouija board. A hook sees every phrase, the ones the game ignores too, which is how Ghost Tells' Spirit
+hears its name.
+
+Build 26953584 removed the old phrase listener. Its hunt-time check of the ghost's name (`GhostInfo.name`) and the
+ghost's reaction to that name went with it. In their place, players give the ghost voice commands (open or close a door,
+throw or interact with an object, an event, a sound), which go to the host to accept. Those commands are not mapped yet.
+Nothing in the game now adds the ghost's name to the recogniser's vocabulary, so whether a spoken name is still
+recognised is not known (a live check).
 
 ## The game's sound as a whole
 

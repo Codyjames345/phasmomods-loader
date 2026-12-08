@@ -23,7 +23,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   place classes `PlayerHideoutBase`, `IPlayerHideout`, `PlayerHideoutBase.occupants` and
   `PlayerHideoutBase.ArePlayersInside`, `GhostHuntState.DoorPick`, and the ghost's own blow-outs of a flame,
   `FireSource.blowOutWait`, `FireSource.ResetBlowOutWait` and `FireSource.RollGhostBlowOut`, and
-  `DifficultyOption.SetValueText`.
+  `DifficultyOption.SetValueText`, and the voice recognition's `SpeechRecognitionController`,
+  `SpeechRecognitionController.OnVoskPhraseRecognized`, `SpeechRecognitionController.OnPhraseRecognized` and
+  `EVPRecorder.OnPhraseRecognized`.
 - An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
 - `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
   against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
@@ -64,6 +66,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 - `LocalPlayer.TeleportPlayer`: the game's PC move is now `LocalPlayer.SetPlayerPosition` (added), which places the rig's
   movement controller (`LocalPlayer.characterController`) rather than the rig's root and leaves the controller switched
   as it was. A mod that moved the rig by a gap now moves the controller by it ([players](systems/players.md)).
+- `PhraseListenerController`, its `OnPhraseRecognized` and `NetworkedReaction`: the game removed the class. Every
+  phrase this client recognises now comes through `SpeechRecognitionController.OnPhraseRecognized` (same parameters).
+  The ghost's reaction to its name is gone from the game; its voice commands replaced it ([voice](systems/voice.md)).
 
 ## [2.7] - Unreleased
 

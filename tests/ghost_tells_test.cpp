@@ -610,7 +610,7 @@ struct World {
     fake::method(map::LightSwitch_UseLightSwitch, reinterpret_cast<void*>(&use_light_switch));
     fake::method(map::GhostAI_Appear, reinterpret_cast<void*>(&appear));
     fake::method(map::GhostAI_StopGhostFromHunting, reinterpret_cast<void*>(&stop_hunting));
-    fake::method(map::PhraseListenerController_OnPhraseRecognized, reinterpret_cast<void*>(&phrase));
+    fake::method(map::SpeechRecognitionController_OnPhraseRecognized, reinterpret_cast<void*>(&phrase));
 
     put(level, 0x10, static_cast<void*>(&ghost));
     put(level, 0x18, static_cast<void*>(&room));
