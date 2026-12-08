@@ -52,6 +52,15 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   hooks the whole step.
 - `Rigidbody.get_velocity` and `set_velocity` keep their keys and wrappers and call Unity 6's `get_linearVelocity` and
   `set_linearVelocity`.
+- Game methods that gained a parameter on build 26953584: `SaltSpot.SyncSalt` takes the Gallu's rage first
+  (`SyncSalt(salt, galluState, &info)`, a hook's detour gets it too), `JournalRigController.HideJournal` takes a second
+  bool that also switches the rig's JournalController (pass false for the book alone), and `ObjectPooler.SpawnFromPool`
+  takes a last bool that switches the object on.
+
+### Removed
+
+- `PhotonObjectInteract.view`: the game dropped the field, and PhotonObjectInteract is now a `MonoBehaviourPun`. Use
+  `phasmo::MonoBehaviourPun::get_photonView(interact)`.
 
 ## [2.7] - Unreleased
 

@@ -147,6 +147,8 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 ## Gallu (25)
 
 - Its rage is Normal, Enraged or Exhausted (`GhostController.galluState`). What moves it is not mapped.
+- Salt does nothing to it while it is Enraged: the master sends no step, and the step's RPC ignores an Enraged rage
+  (`SaltSpot.SyncSalt`).
 
 ## Dayan (26)
 

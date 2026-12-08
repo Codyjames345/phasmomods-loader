@@ -132,8 +132,8 @@ void detour_box_difficulty(api::Original<EVPRecorder::PlayDifficultySound> origi
   box(self);
 }
 
-void detour_salt(api::Original<phasmo::SaltSpot::SyncSalt> original, void* self, void* info) {
-  original(self, info);
+void detour_salt(api::Original<phasmo::SaltSpot::SyncSalt> original, void* self, int32_t galluState, void* info) {
+  original(self, galluState, info);
   // The game's own checks (a Wraith never steps in salt) decide; the flattened pile shows it did.
   void* flat = self ? phasmo::SaltSpot::flatSalt.get(self) : nullptr;
   if (flat && game::alive(flat) && game::active_self(flat)) raise_at(perceive::kSalt, self);

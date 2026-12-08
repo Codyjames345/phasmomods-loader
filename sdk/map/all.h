@@ -951,7 +951,6 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &ViewSynchronization_UnreliableOnChange,
     &OwnershipOption,
     &OwnershipOption_Takeover,
-    &PhotonObjectInteract_view,
     &PhotonObjectInteract_prop,
     &PhotonObjectInteract_FreezeRigidbody,
     &Rigidbody_get_isKinematic,

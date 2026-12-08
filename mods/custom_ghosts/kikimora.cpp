@@ -49,7 +49,7 @@ bool dark(void* room) {
 bool loose_equipment(void* item) {
   if (!api::alive(item)) return false;
   void* rb = phasmo::PhotonObjectInteract::body.get(item);
-  void* view = phasmo::PhotonObjectInteract::view.get(item);
+  void* view = phasmo::MonoBehaviourPun::get_photonView(item);
   return phasmo::Equipment::type.is(phasmo::PhotonObjectInteract::prop.get(item)) && api::alive(rb) &&
          !phasmo::Rigidbody::get_isKinematic(rb) && view &&
          phasmo::PhotonView::OwnershipTransfer.get(view) == phasmo::OwnershipOption::Takeover();

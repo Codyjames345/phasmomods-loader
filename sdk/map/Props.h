@@ -15,11 +15,12 @@ namespace pm::map {
 
 /// An object players and the ghost can interact with (Assembly-CSharp, global namespace): a carried
 /// item has a Rigidbody, a door a Door. A ghost's interactions are given one (GhostAI.ChangeState).
-/// Decompiled.
+/// A MonoBehaviourPun since build 26953584, which dropped its own PhotonView field: its PhotonView, through
+/// which ownership and its synchronisation go, is MonoBehaviourPun.get_photonView. Decompiled.
 inline constexpr pm::sdk::EntryDesc PhotonObjectInteract{.key = "PhotonObjectInteract",
                                                          .confidence = pm::sdk::Confidence::Decompiled,
                                                          .name = "PhotonObjectInteract", .assembly = "Assembly-CSharp",
-                                                         .ns = "", .base = &MonoBehaviour};
+                                                         .ns = "", .base = &MonoBehaviourPun};
 
 /// Its Rigidbody, set on things that can be carried: its one field of that type. Decompiled.
 inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_body{.key = "PhotonObjectInteract.body",
@@ -34,13 +35,6 @@ inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_door{.key = "PhotonObje
                                                               .confidence = pm::sdk::Confidence::Decompiled,
                                                               .owner = "PhotonObjectInteract",
                                                               .type = "@Door"};
-
-/// Its PhotonView, through which ownership and its synchronisation go: its one field of that type.
-/// Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_view{.key = "PhotonObjectInteract.view",
-                                                              .kind = pm::sdk::Kind::Field,
-                                                              .owner = "PhotonObjectInteract",
-                                                              .type = "PhotonView"};
 
 /// Its Prop (Equipment is a Prop), set on things that can be thrown or used: its one field of that
 /// type. Inferred: from the class dump.
@@ -145,7 +139,7 @@ inline constexpr pm::sdk::EntryDesc Prop{.key = "Prop", .confidence = pm::sdk::C
                                          .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 inline constexpr const char* Prop_PlayImpactSound_params[] = {"float", "AudioClip[]"};
-inline constexpr const char* ObjectPooler_SpawnFromPool_params[] = {"string", "Vector3", "Quaternion", "bool"};
+inline constexpr const char* ObjectPooler_SpawnFromPool_params[] = {"string", "Vector3", "Quaternion", "bool", "bool"};
 // Prop has six methods of this shape; only the real one spawns a pooled sound object (it then plays its clip as
 // its last act, a jump the Calls fact does not see).
 inline constexpr pm::sdk::Fact Prop_PlayImpactSound_facts[] = {
@@ -158,7 +152,8 @@ inline constexpr pm::sdk::EntryDesc ObjectPooler{.key = "ObjectPooler", .confide
                                                  .base = &MonoBehaviourPun};
 
 /// Takes an object of the named pool and puts it at a position and rotation, as Prop.PlayImpactSound does for
-/// its sound object. Decompiled.
+/// its sound object. Its last bool, added in build 26953584 and true by default in the game's declaration,
+/// switches the object on. Decompiled.
 inline constexpr pm::sdk::EntryDesc ObjectPooler_SpawnFromPool{.key = "ObjectPooler.SpawnFromPool",
                                                                .kind = pm::sdk::Kind::Method,
                                                                .confidence = pm::sdk::Confidence::Decompiled,
@@ -219,10 +214,12 @@ inline constexpr pm::sdk::EntryDesc SaltSpot{.key = "SaltSpot", .name = "SaltSpo
 inline constexpr pm::sdk::EntryDesc SaltSpot_flatSalt{.key = "SaltSpot.flatSalt", .kind = pm::sdk::Kind::Field,
                                                       .owner = "SaltSpot", .name = "flatSalt"};
 
-inline constexpr const char* SaltSpot_SyncSalt_params[] = {"PhotonMessageInfo"};
+inline constexpr const char* SaltSpot_SyncSalt_params[] = {"int", "PhotonMessageInfo"};
 
-/// The ghost's step in the salt, an RPC on every client. Unless the ghost's type ignores salt, it flattens the pile and
-/// resets the ghost's salt timer. Tier three salt then sets to a half a speed multiplier the hunt's speed update reads,
+/// The ghost's step in the salt, an RPC on every client, sent by the master when the ghost walks into the pile. Its
+/// int is the Gallu's (25) rage (GhostController.galluState) at the step, and -1 for every other type; the master
+/// sends nothing for an Enraged Gallu, and the RPC does nothing for a Gallu whose rage it gets is Enraged or -1.
+/// Unless the ghost's type ignores salt, it flattens the pile and resets the ghost's salt timer. Tier three salt then sets to a half a speed multiplier the hunt's speed update reads,
 /// in a hunt, an appearance, an event, the summoning circle or the music box, and otherwise changes the ghost's state to
 /// its salt state. In a hunt nothing in it stops the agent, and it does not touch the NavMesh. Mapped so its claims can
 /// be read. Decompiled.
@@ -253,8 +250,6 @@ struct PhotonObjectInteract {
   static constexpr pm::api::Field<pm::map::PhotonObjectInteract_body, pm::api::Ref<pm::map::Rigidbody>> body{};
   /// Its Door, or null: door.get(interact). Unresolved: null.
   static constexpr pm::api::Field<pm::map::PhotonObjectInteract_door, pm::api::Ref<pm::map::Door>> door{};
-  /// Its PhotonView: view.get(interact). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_view, pm::api::Ref<pm::map::PhotonView>> view{};
   /// Its Prop, or null: prop.get(interact). Unresolved: null.
   static constexpr pm::api::Field<pm::map::PhotonObjectInteract_prop, pm::api::Ref<pm::map::Prop>> prop{};
   /// FreezeRigidbody(interact, freeze, networked). Unresolved: does nothing.
@@ -307,8 +302,10 @@ struct Sink {
 struct SaltSpot {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::SaltSpot> type{};
-  /// SyncSalt(salt, &info): the ghost's step in it. A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::SaltSpot_SyncSalt, void(pm::api::Ref<pm::map::SaltSpot>, pm::api::Object)> SyncSalt{};
+  /// SyncSalt(salt, galluState, &info): the ghost's step in it, with the Gallu's rage or -1. A mod hooks it.
+  /// Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::SaltSpot_SyncSalt, void(pm::api::Ref<pm::map::SaltSpot>, int32_t, pm::api::Object)>
+      SyncSalt{};
   /// The flattened pile, a GameObject: flatSalt.get(salt). Unresolved: null.
   static constexpr pm::api::Field<pm::map::SaltSpot_flatSalt, pm::api::Object> flatSalt{};
 };

@@ -151,7 +151,7 @@ void tick_drag_sound() {
 
 /** The ViewID that names `item` (a PhotonObjectInteract) on every client, or 0. */
 uint32_t view_id(void* item) {
-  const int32_t id = phasmo::PhotonView::get_ViewID(phasmo::PhotonObjectInteract::view.get(item));
+  const int32_t id = phasmo::PhotonView::get_ViewID(phasmo::MonoBehaviourPun::get_photonView(item));
   return id > 0 ? static_cast<uint32_t>(id) : 0;
 }
 
