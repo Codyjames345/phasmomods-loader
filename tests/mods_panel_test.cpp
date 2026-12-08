@@ -198,6 +198,12 @@ Node* make_menu() {
   ui_fixture::make_node(nodes, "Text (TMP)", news);
   return result;
 }
+// Component.GetComponentInChildren(TextMeshProUGUI): every fixture node stands for its own text, and the tape holds
+// none itself, so its first child.
+void* text_in_children(void* value, void*, bool, const void*) {
+  auto* node = static_cast<Node*>(value);
+  return node && !node->children.empty() ? node->children.front() : nullptr;
+}
 void reset() {
   pm::mods_panel::teardown();
   for (void* object : holds) CHECK(!object);
@@ -238,6 +244,7 @@ void reset() {
   pm::fake::method(pm::map::RectTransform_get_anchoredPosition, reinterpret_cast<void*>(&anchored));
   pm::fake::method(pm::map::RectTransform_set_anchoredPosition, reinterpret_cast<void*>(&set_anchored));
   pm::fake::method(pm::map::RectTransform_get_sizeDelta, reinterpret_cast<void*>(&size_delta));
+  pm::fake::method(pm::map::Component_GetComponentInChildren, reinterpret_cast<void*>(&text_in_children));
   std::string missing;
   pm::api::bind(pm::fake::host(), missing);
 }

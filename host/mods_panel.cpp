@@ -85,9 +85,8 @@ void make_tape(void* menu) {
   phasmo::Vector2 at = RectTransform::get_anchoredPosition(news);
   if (hostgame::active_self(hostgame::game_object_of(news.raw()))) at.y += RectTransform::get_sizeDelta(news).y * kAboveNews;
   RectTransform::set_anchoredPosition(copy, at);
-  const auto label = api::Object::unchecked(host::find_child(copy.raw(), "Text (TMP)"));  // the raw finder until 3c
-  const auto text = label ? api::Object::unchecked(hostgame::get_component(label.raw(), phasmo::TextMeshProUGUI::type.type_object()))
-                          : nullptr;  // hostgame's helper, the same
+  const auto text = phasmo::Component::GetComponentInChildren(api::Ref<pm::map::Component>::unchecked(copy.raw()),
+                                                              phasmo::TextMeshProUGUI::type.type_object(), true);
   if (text) ui::set_text(text.raw(), i18n::text("panel.button").c_str());
   g.tape = il2cpp::Held(copy.raw());
   g.owner = il2cpp::Held(menu);
