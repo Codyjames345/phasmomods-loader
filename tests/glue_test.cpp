@@ -13,6 +13,7 @@
 
 #include "GhostAI.h"
 #include "GhostController.h"
+#include "GhostInfo.h"
 #include "GhostTypes.h"
 #include "JournalController.h"
 #include "GhostSenses.h"
@@ -177,70 +178,62 @@ void bind_capturing() {
   api::bind(&g_host, missing);
 }
 
-// The game's chances as the fake runs them: each draws what g_rolls lists, through the mod's draw (which
-// stands for its hook on Random.RandomRangeInt), and records what the game got. The door chance runs the
-// light chance first when g_nest is set, and throws after its draws when g_throw is set.
-bool g_aimed = false, g_nest = false, g_throw = false;
+// The game's chances as the fake runs them, each draw through the mod's draw (which stands for its hook on
+// Random.RandomRangeInt, told whether a state change is running), recording what the game got. The pulse's
+// interaction (GhostActivity.PulseInteraction) rolls for a door and a light, draws the light or flicker, runs the
+// prop chance, then a state change that draws its own; it throws after its draws when g_throw is set.
+bool g_aimed = false, g_throw = false;
 std::vector<int> g_got;
-bool light_detour(void* activity) {
-  using F = bool (*)(void*, bool, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.lightChance"))(activity, false, nullptr);
-}
-bool fake_light_chance(void*, bool, const void*) {
-  g_got.push_back(pm::chances::draw(0, 100, 61, g_aimed));
-  g_got.push_back(pm::chances::draw(0, 4, 3, g_aimed));  // the light or flicker draw is the game's
-  return true;
-}
-bool fake_door_chance(void* activity, const void*) {
-  if (g_nest) light_detour(activity);
-  g_got.push_back(pm::chances::draw(0, 100, 57, g_aimed));
-  g_got.push_back(pm::chances::draw(0, 100, 58, g_aimed));  // the door's state change draws its own
-  if (g_throw) throw 1;
-  return true;
-}
 bool fake_prop_chance(void*, bool, const void*) {
-  g_got.push_back(pm::chances::draw(0, 100, 33, g_aimed));
+  g_got.push_back(pm::chances::draw(0, 100, 33, g_aimed, false));
   return true;
 }
-bool door(void* activity) {
-  using F = bool (*)(void*, const void*);
-  return reinterpret_cast<F>(g_detour.at("GhostActivity.doorChance"))(activity, nullptr);
+bool prop_detour(void* activity) {
+  using F = bool (*)(void*, bool, const void*);
+  return reinterpret_cast<F>(g_detour.at("GhostActivity.InteractWithARandomProp"))(activity, false, nullptr);
+}
+void fake_pulse(void* activity, const void*) {
+  g_got.push_back(pm::chances::draw(0, 100, 57, g_aimed, false));  // the door roll
+  g_got.push_back(pm::chances::draw(0, 100, 61, g_aimed, false));  // the light roll
+  g_got.push_back(pm::chances::draw(0, 4, 3, g_aimed, false));     // the light or flicker draw is the game's
+  prop_detour(activity);
+  g_got.push_back(pm::chances::draw(0, 100, 58, g_aimed, true));  // the state change draws its own
+  if (g_throw) throw 1;
+}
+void pulse(void* activity) {
+  using F = void (*)(void*, const void*);
+  reinterpret_cast<F>(g_detour.at("GhostActivity.PulseInteraction"))(activity, nullptr);
 }
 
-// Inside an aimed interaction each chance's own roll, the first draw of 0 to 100 after it begins, is
-// answered 0, and no other draw; a chance inside another, or one that throws, leaves the roll as it was.
+// Inside an aimed interaction each chance roll the pulse draws, and the prop chance's own, is answered 0, and no
+// other draw; a pulse that throws leaves no roll due.
 void each_chance_answers_its_own_roll_only() {
   fake::reset();
-  fake::method(map::GhostActivity_doorChance, reinterpret_cast<void*>(&fake_door_chance));
-  fake::method(map::GhostActivity_lightChance, reinterpret_cast<void*>(&fake_light_chance));
+  fake::method(map::GhostActivity_PulseInteraction, reinterpret_cast<void*>(&fake_pulse));
   fake::method(map::GhostActivity_InteractWithARandomProp, reinterpret_cast<void*>(&fake_prop_chance));
   bind_capturing();
-  CHECK(pm::chances::create_hooks() && g_detour.size() == 3);
+  CHECK(pm::chances::create_hooks() && g_detour.size() == 2);
   Obj activity;
   g_aimed = true;
   g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({0, 58}));
-  CHECK(pm::chances::draw(0, 100, 59, true) == 59);  // no chance running: the game's own
+  pulse(&activity);
+  CHECK(g_got == std::vector<int>({0, 0, 3, 0, 58}));
+  CHECK(pm::chances::draw(0, 100, 59, true, false) == 59);  // no chance running: the game's own
   g_got.clear();
-  using Prop = bool (*)(void*, bool, const void*);
-  CHECK(reinterpret_cast<Prop>(g_detour.at("GhostActivity.InteractWithARandomProp"))(&activity, false, nullptr));
-  CHECK(g_got == std::vector<int>({0}));
+  CHECK(prop_detour(&activity) && g_got == std::vector<int>({0}));
   g_aimed = false;
   g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({57, 58}));  // not aimed: every roll stands
+  pulse(&activity);
+  CHECK(g_got == std::vector<int>({57, 61, 3, 33, 58}));  // not aimed: every roll stands
   g_aimed = true;
-  g_nest = true;  // the light chance runs inside the door chance, before its roll
-  g_got.clear();
-  CHECK(door(&activity) && g_got == std::vector<int>({0, 3, 0, 58}));
-  g_nest = false;
   g_throw = true;
   g_got.clear();
   try {
-    door(&activity);
+    pulse(&activity);
   } catch (int) {
   }
   g_throw = false;
-  CHECK(g_got == std::vector<int>({0, 58}) && pm::chances::draw(0, 100, 60, true) == 60);
+  CHECK(g_got == std::vector<int>({0, 0, 3, 0, 58}) && pm::chances::draw(0, 100, 60, true, false) == 60);
   g_aimed = false;
 }
 
@@ -300,8 +293,9 @@ void the_kormos_hears_each_footstep_its_hearing_holds() {
 
 // A Mimic's controller, with its type numbered unlike the game's own so the test proves the numbers are
 // read: Mimic 7, None 9. Its copies are 1, 7, 300 and 4; 300 does not fit a type the session sends.
+// Its ghost (the controller's levelController, the level's currentGhost and its info) is copying 7.
 struct Mimic {
-  Obj controller;
+  Obj controller, level, ghost, info;
   void* instance = nullptr;
   Mimic() {
     fake::reset();
@@ -309,11 +303,19 @@ struct Mimic {
     fake::field(map::GhostController_typeChangeDue, 0x14);
     fake::field(map::GhostController_mimicNext, 0x18);
     fake::field(map::GhostController_mimicCopies, 0x20);
+    fake::field(map::GhostController_levelController, 0x28);
+    fake::field(map::LevelController_currentGhost, 0x10);
+    fake::field(map::GhostAI_info, 0x10);
+    fake::field(map::GhostInfo_behaviourType, 0x10);
     fake::static_field(map::GhostController_instance, &instance, sizeof instance, true);
     fake::value(map::GhostType_Mimic, 7);
     bind();
     put(controller, 0x10, int32_t{7});
     put(controller, 0x20, fake::value_list({1, 7, 300, 4}));
+    put(controller, 0x28, static_cast<void*>(&level));
+    put(level, 0x10, static_cast<void*>(&ghost));
+    put(ghost, 0x10, static_cast<void*>(&info));
+    put(info, 0x10, int32_t{7});
   }
   phasmo::NullableGhostType next() const { return phasmo::GhostController::mimicNext.get(const_cast<Obj*>(&controller)); }
 };
@@ -340,6 +342,50 @@ void mimic_pick_waits_for_the_games_own_switch() {
   fake::destroy(&m.controller);
   CHECK(pm::mimic::copies(&m.controller).empty() && !pm::mimic::place_pick(&m.controller, 4));
   CHECK(pm::mimic::copies(nullptr).empty() && !pm::mimic::place_pick(nullptr, 4));
+}
+
+// The Mimic's player is never offered or left with the type it is copying now, though the game's own
+// random pick (GhostController.MimicCopy) may repeat it. The choice list leaves the current copy out in
+// the game's order; with no current copy none is left out; a list holding only the current copy is
+// empty. At the switch, place_pick refuses a pick equal to the current copy, however stale its offer.
+void mimic_player_cannot_pick_current_copy() {
+  CHECK(pm::mimic::offer({1, 7, 4}, 7) == std::vector<uint8_t>({1, 4}));
+  CHECK(pm::mimic::offer({1, 7, 4}, pm::session::kNoType) == std::vector<uint8_t>({1, 7, 4}));
+  CHECK(pm::mimic::offer({7}, 7).empty());
+  Mimic m;  // copies 1, 7 and 4; its ghost is copying 7
+  put(m.controller, 0x14, true);  // the timer has asked
+  CHECK(!pm::mimic::place_pick(&m.controller, 7) && !m.next().hasValue);  // the type it copies now
+  put(m.info, 0x10, int32_t{1});  // it now copies 1
+  CHECK(!pm::mimic::place_pick(&m.controller, 1) && !m.next().hasValue);
+  CHECK(pm::mimic::place_pick(&m.controller, 4) && m.next().hasValue && m.next().value == 4);
+}
+
+// A map entry that did not resolve reads as 0, and 0 is a real ghost type: when the chain to the copying
+// ghost's behaviour type is unreadable, nothing may be taken for the current copy. Here the info's type
+// entry is missing, so a pick of type 0 is still the ghost player's to make.
+void mimic_an_unreadable_chain_hides_no_type() {
+  Obj controller, level, ghost, info;
+  fake::reset();
+  fake::field(map::GhostController_ghostType, 0x10);
+  fake::field(map::GhostController_typeChangeDue, 0x14);
+  fake::field(map::GhostController_mimicNext, 0x18);
+  fake::field(map::GhostController_mimicCopies, 0x20);
+  fake::field(map::GhostController_levelController, 0x28);
+  fake::field(map::LevelController_currentGhost, 0x10);
+  fake::field(map::GhostAI_info, 0x10);
+  // GhostInfo_behaviourType is not given: it stays unresolved, and its get would read 0.
+  fake::value(map::GhostType_Mimic, 7);
+  bind();
+  put(controller, 0x10, int32_t{7});
+  put(controller, 0x14, true);  // the timer has asked
+  put(controller, 0x20, fake::value_list({0, 7}));  // type 0 is one it may copy
+  put(controller, 0x28, static_cast<void*>(&level));
+  put(level, 0x10, static_cast<void*>(&ghost));
+  put(ghost, 0x10, static_cast<void*>(&info));
+  CHECK(pm::mimic::copies(&controller) == std::vector<uint8_t>({0, 7}));
+  CHECK(pm::mimic::place_pick(&controller, 0));
+  const phasmo::NullableGhostType next = phasmo::GhostController::mimicNext.get(&controller);
+  CHECK(next.hasValue && next.value == 0);
 }
 
 // Each investigator's guess is its death and the type chosen in its own journal, None meaning no guess.
@@ -450,6 +496,8 @@ int main() {
   the_aimed_filter_keeps_only_what_passes();
   the_kormos_hears_each_footstep_its_hearing_holds();
   mimic_pick_waits_for_the_games_own_switch();
+  mimic_player_cannot_pick_current_copy();
+  mimic_an_unreadable_chain_hides_no_type();
   the_guess_is_the_journals_choice();
   the_ghost_player_sees_no_salt_or_crucifix();
   std::printf(g_failures ? "%d check(s) failed\n" : "all glue tests passed\n", g_failures);

@@ -100,7 +100,8 @@ inline pm::api::content::GhostDef definition() {
 `GhostDef` has more members, each optional and each documented in `sdk/api/content.h`:
 
 - tells, the lines on its journal page;
-- `flags` (`PM_GHOST_KEEPS_LAST_EVIDENCE`, `PM_GHOST_BLIND_IN_HUNTS`);
+- `flags` (`PM_GHOST_KEEPS_LAST_EVIDENCE`, `PM_GHOST_BLIND_IN_HUNTS`, `PM_GHOST_NO_MIMIC_COPY` for a ghost a Mimic
+  never copies, and `PM_GHOST_NOT_PLAYABLE` for one no player ever plays);
 - a single `target` for its hunts;
 - the evidence's look (`evidenceLook`);
 - the members a player who controls the ghost uses: an ability, a HUD line, a limit on steering.
@@ -108,7 +109,7 @@ inline pm::api::content::GhostDef definition() {
 ### ghost.h: the rules
 
 A ghost's behaviour comes from rules attached to its id. The host runs a type's rules while the contract's ghost acts as
-that type, on the main thread ([README, "Which rules run"](../README.md#the-host-contract-version-22)):
+that type, on the main thread ([README, "Which rules run"](../README.md#the-host-contract-version-27)):
 
 | Rule | When the host calls it |
 | --- | --- |
@@ -180,7 +181,7 @@ for six of the game's ghosts (`mods/ghost_tells/`).
 ### mod.cpp: the exports
 
 ```cpp
-constexpr PmModInfo kInfo{PMMOD_API_VERSION, "example.ghost", "Example Ghost", 220, 0};
+constexpr PmModInfo kInfo{PMMOD_API_VERSION, "example.ghost", "Example Ghost", 0, 0};
 bool g_running = false;
 example::Beat g_beat;
 
@@ -197,10 +198,11 @@ extern "C" __declspec(dllexport) void pmmod_tick() {}
 extern "C" __declspec(dllexport) void pmmod_stop() { pm::mod::guarded_stop(g_running, [] { g_beat = {}; }); }
 ```
 
-`PmModInfo`'s id must equal the manifest's. Its channel (220 here) is the mod's own network channel: other authors'
-mods take one from 64 to 255, and the loader refuses a second mod on a channel already taken
-([README, "The shape of a mod"](../README.md#the-shape-of-a-mod)). The example sends nothing, so the number matters only
-for that check. The guarded calls keep anything thrown inside the mod from reaching the game or another mod.
+`PmModInfo`'s id must equal the manifest's. Its channel (0 here) is what the mod declares: a mod outside the loader's
+own declares 0, and the loader gives it a channel from 64 to 255 derived from its id, so every player of your mod
+lands on the same one without negotiating; 1 to 63 are the loader's own mods', and declaring 64 to 255 yourself is
+refused ([README, "The shape of a mod"](../README.md#the-shape-of-a-mod)). The example sends nothing, so the channel
+matters only in that check. The guarded calls keep anything thrown inside the mod from reaching the game or another mod.
 
 ## Building it
 
@@ -214,10 +216,10 @@ target_link_libraries(ExampleGhost PRIVATE pmmod)
 
 `pmmod` is the static library every mod links: the SDK's glue (`core/mod_glue.cpp`), the string table and the game
 API. Build with MSVC for x64, as the bundled mods are. To try a build, put `ExampleGhost.dll`, `manifest.json` and the
-`i18n` folder together in a folder of their own under the `mods` folder beside PhasmoMods Loader, then choose the mod
-in the Mods panel outside a lobby. That is the only mods folder today, and a loader update may replace it; a folder
-for other authors' mods in `%LOCALAPPDATA%\PhasmoMods\mods` is planned (README, "What exists today, and what does
-not"). Never put a mod or any loader file in the game's folder.
+`i18n` folder together in a folder of their own under `%LOCALAPPDATA%\PhasmoMods\mods`, then choose the
+mod in the Mods panel outside a lobby. That is where your mod belongs: a loader update never replaces
+it. The `mods` folder beside PhasmoMods Loader holds the mods that ship with the loader, and an update
+may replace it. Never put a mod or any loader file in the game's folder.
 
 ## Testing it without the game
 

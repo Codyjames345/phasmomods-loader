@@ -31,7 +31,7 @@ extern "C" {
 /// The host contract's minor version this header describes. Within a major version a host runs mods
 /// built for its own minor version or an older one.
 /// @since Contract 2.0
-#define PMMOD_API_MINOR 2u
+#define PMMOD_API_MINOR 8u
 /// Major in the high 16 bits, minor in the low 16. Version 1 (the first contract) had no minor.
 /// @since Contract 2.0
 #define PMMOD_API_VERSION ((PMMOD_API_MAJOR << 16) | PMMOD_API_MINOR)
@@ -139,7 +139,10 @@ typedef struct PmGhostDef {
   uint32_t tellCount;      ///< how many `tells` holds
   /// The evidence it gives: a vanilla evidence id ("emf" "spirit_box" "ultraviolet" "orbs" "writing"
   /// "freezing" "dots", and for evidence a game update adds, its EvidenceType name in lower case), or the
-  /// id of a custom evidence any started mod registers. Null or "" is an empty slot; no evidence twice.
+  /// id of a custom evidence any started mod registers. Null or "" is an empty slot; no evidence twice. All
+  /// three may be empty, for a ghost that gives none: its GhostData then holds the game's own "no evidence"
+  /// (EvidenceType.None) in each slot, the game's pick gives only that, and the journal's filter crosses it out
+  /// once any evidence is found (sdk/systems/evidence.md, "A ghost that gives no evidence").
   const char* evidence[3];
   /// Its ability's name, for a player who controls it. With abilityDescription's count 0 too: no ability;
   /// otherwise both with English.
@@ -199,6 +202,15 @@ typedef struct PmGhostDef {
 /// PmGhostDef.flags: blind in a hunt, as its own hunt rules have it: a player controlling it sees nothing
 /// of the house while it hunts but its playerView, as Playable Ghost darkens a hunting Kormos's view.
 #define PM_GHOST_BLIND_IN_HUNTS 2u
+/// PmGhostDef.flags, added in version 2.3: never on the Mimic's copy list, so a Mimic never copies it, whether it may
+/// be rolled or not. The host leaves it out when it adds the contract's custom ghosts to the list the game built
+/// (GhostController.BuildMimicCopies); the game's own types and every other custom ghost are added as before. A
+/// host of version 2.2 does not know the bit and adds the ghost like any other.
+#define PM_GHOST_NO_MIMIC_COPY 4u
+/// PmGhostDef.flags, added in version 2.3: no player ever plays it. A mod that lets a player be the ghost (Playable
+/// Ghost) never offers it, never rolls it for a contract with a ghost player and never keeps it from a pick; it asks
+/// content_flags_of. Its AI haunts as usual in every other contract. The host itself does nothing with the bit.
+#define PM_GHOST_NOT_PLAYABLE 8u
 
 /// A custom evidence, registered with PmHostApi::evidence_register (sdk/api/content.h wraps it as
 /// pm::api::content::EvidenceDef). The host copies it when it is registered. It begins with its own
@@ -238,11 +250,67 @@ typedef struct PmGhostRules {
   bool (*heldBack)(int32_t kind, void* user);
 } PmGhostRules;
 
+/// A content pack made for the calling mod (PmHostApi::content_packs): a mod folder of data alone whose manifest names
+/// that mod in "contentPackFor" (sdk/README.md, "Content packs"). The host copies a pack for each game process as it
+/// copies a mod, and every text and path here lasts until the mods next stop.
+/// @since Contract 2.6
+typedef struct PmContentPack {
+  uint32_t size;          ///< the bytes of this struct the host filled: the caller's item size, at most the host's sizeof(PmContentPack)
+  const char* id;         ///< the pack's mod id, "<author>.<name>" (UTF-8)
+  const char* name;       ///< its manifest's name, as the Mods panel shows it (UTF-8)
+  const char* version;    ///< its manifest's version, MAJOR.MINOR.PATCH
+  const wchar_t* folder;  ///< the copy of its assets folder for this game process; read-only
+  const wchar_t* text;    ///< the copy of its i18n/default.json for this game process (core/text_table.h); may not exist
+} PmContentPack;
+
+/// PmContentPack's size as contract 2.6 defines it, the smallest entry PmHostApi::content_packs fills: a mod built for
+/// 2.6 passes it as its item size, and the host fills that many bytes of each entry however the struct grows later.
+/// @since Contract 2.6
+constexpr uint32_t PM_CONTENT_PACK_SIZE_2_6 = static_cast<uint32_t>(offsetof(PmContentPack, text) + sizeof(const wchar_t*));
+
 /// One entry of a managed Dictionary<K, int> (the host contract's dictionary_int_entries).
 /// @since Contract 2.2
 struct PmIntEntry {
   int32_t key;    ///< the entry's key, a 4-byte value such as an enum's number
   int32_t value;  ///< the entry's value
+};
+
+/// How much a line of the shared log matters: the `level` of PmHostApi::log_level, as SMAPI's LogLevel. mods.log shows
+/// each line's level before its text, five letters wide ("WARN ").
+/// @since Contract 2.7
+enum PmLogLevel : uint32_t {
+  PM_LOG_TRACE = 0,  ///< step-by-step detail for tracking down a problem
+  PM_LOG_DEBUG,      ///< detail a mod's author reads while making the mod
+  PM_LOG_INFO,       ///< what happened, for anyone reading the log: the level of PmHostApi::log
+  PM_LOG_WARN,       ///< something went wrong, and the mod carries on
+  PM_LOG_ERROR,      ///< something failed: a feature, or the whole mod, is off
+  PM_LOG_ALERT,      ///< something the player should know about
+};
+
+/// What PmModEntry::flags says of an installed mod.
+/// @since Contract 2.5
+enum PmModEntryFlags : uint32_t {
+  /// It runs on this client now (mod_started answers the same).
+  PM_MOD_ENTRY_STARTED = 1,
+  /// Its manifest marks it developerOnly (offered only with launcher.ini developer=1).
+  PM_MOD_ENTRY_DEVELOPER_ONLY = 2,
+  /// Its manifest says it records voice (recordsVoice).
+  PM_MOD_ENTRY_RECORDS_VOICE = 4,
+};
+
+/// One installed mod, as the host contract's mod_entry gives it (SMAPI's IModRegistry.GetAll is the precedent). The
+/// strings are UTF-8 and the host's own: they last until the mods are next listed afresh (a start of the mods) or the
+/// next mod_entry for the same index, whichever comes first; copy them to keep them. Grows only at the end: set `size`
+/// before asking, and the host fills only what fits in it.
+/// @since Contract 2.5
+struct PmModEntry {
+  uint32_t size;          ///< set by the mod to sizeof(PmModEntry) before it asks
+  const char* id;         ///< the manifest's id, `<author>.<mod>`
+  const char* name;       ///< the manifest's name, the Mods panel's
+  const char* version;    ///< the manifest's version; empty when an old-format mod gave none
+  const char* author;     ///< the manifest's author; empty for an old-format mod
+  uint32_t flags;         ///< PmModEntryFlags bits
+  const char* offReason;  ///< why the last start left it off or refused it, the Mods panel's words; empty while it runs
 };
 
 /// What the host gives a mod: the services of the host contract, passed to pmmod_start. The host keeps
@@ -264,19 +332,23 @@ struct PmHostApi {
   /// @since Contract 1.0
   const wchar_t* dataDirectory;
 
-  /// one line into the shared log (the mod names itself in it)
+  /// One line into the shared log (the mod names itself in it), at the info level; log_level (version 2.7) takes a
+  /// level. Any thread.
   /// @since Contract 1.0
   void (*log)(const char* line);
   /// A MinHook detour through the host's single MinHook instance, not yet enabled. A target that is
   /// already hooked (by the host or another mod) is chained: the newest detour runs first and its
-  /// `original` reaches the previous one.
+  /// `original` reaches the previous one. Since 2.3 a hook that cannot be made or switched on during a mod's
+  /// pmmod_start keeps that mod off, whatever pmmod_start returns, as every host call that fails then does
+  /// (hook_entry, hook_body, enable_hooks, register_service): the host stops the mod, removes its hooks and
+  /// content, and logs why.
   /// @since Contract 1.0
   bool (*create_hook)(void* target, void* detour, void** original, const char* name);
   /// enable every hook created so far
   /// @since Contract 1.0
   bool (*enable_hooks)(void);
-  /// A message on the mod's own channel (PmModInfo::channel; at most PM_MAX_MESSAGE bytes). `actor` is
-  /// used with PM_TO_ACTOR.
+  /// A message on the mod's own channel: the one it declared, or, when it declared 0, the one derived from its id
+  /// (see PmModInfo::channel). At most PM_MAX_MESSAGE bytes. `actor` is used with PM_TO_ACTOR.
   /// @since Contract 1.0
   bool (*send)(uint8_t channel, const uint8_t* data, size_t size, int32_t to, bool reliable, int32_t actor);
   /// Null stops receiving. A message reaches it only from a verified player, on a client that matches the host; anything else
@@ -291,8 +363,8 @@ struct PmHostApi {
   bool (*peer_has_mod)(int32_t actor, const char* modId);
   /// Named tables of C function pointers that cooperating mods publish for each other. A table must
   /// stay valid for the process lifetime. A name is published once: registering a name already
-  /// registered is refused (logged) and the first table stays. service returns null for a name
-  /// nobody registered.
+  /// registered is refused (logged) and the first table stays; during a mod's pmmod_start that keeps the mod
+  /// off (since 2.3). service returns null for a name nobody registered.
   /// @since Contract 1.0
   void (*register_service)(const char* name, const void* table);
   /// The table a cooperating mod published under `name` with register_service, or null when nobody
@@ -308,6 +380,9 @@ struct PmHostApi {
   /// The game entry `key` names (its map key, e.g. "GhostAI.ChangeState"), or null when the map has
   /// no such entry, it did not resolve in this game build, or it is a GameAssembly export or a native
   /// site in UnityPlayer.dll (only the host may use one, so a mod that requires one is never started).
+  /// A PM_ENTRY_ICALL entry's code takes the arguments of the engine function's managed extern, a Unity
+  /// object, string, array or List as the managed one, in every contract: the host converts them to
+  /// what the running engine takes (sdk/api/game_api.h, Icall).
   /// @since Contract 2.0
   const PmGameEntry* (*game_entry)(const char* key);
   /// A MinHook detour on the method entry `key` names, not yet enabled (enable_hooks enables it).
@@ -376,7 +451,9 @@ struct PmHostApi {
   /// The System.Type object of the type `typeKey` names (C#'s typeof).
   /// @since Contract 2.1
   void* (*type_object)(const char* typeKey);
-  /// A new managed object of the class `typeKey` names, its fields zeroed. No constructor runs.
+  /// A new managed object of the class `typeKey` names, its fields zeroed. No constructor runs. `typeKey` is a Type
+  /// entry's key, or (from Contract 2.5) an Inflated entry's, which makes an object of its generic instance (a
+  /// List<UInt32> for List<UInt32>.ctor); an older host answers null for that.
   /// @since Contract 2.1
   void* (*object_new)(const char* typeKey);
   /// Whether the managed object `obj` is of the type `typeKey` names or of a class derived from it
@@ -478,8 +555,9 @@ struct PmHostApi {
   /// @name Content
   /// Added in version 2.2: content (sdk/api/content.h). Main thread. A mod registers content only from
   /// its pmmod_start; registration only records a definition. Once every mod has started the host
-  /// settles the content (a ghost whose custom evidence no started mod registered is dropped, logged)
-  /// and puts it into the game. Mods never choose a number: the host numbers custom ghost types from
+  /// settles the content and puts it into the game. A ghost whose custom evidence no started mod registered is
+  /// dropped, and so are rules on a custom ghost no started mod registered; since 2.3 the mod that registered either
+  /// stays off for that start, logged, and the mods start again without it, so nothing is dropped from a mod that runs. Mods never choose a number: the host numbers custom ghost types from
   /// one past the game's largest ghost type, and custom evidence from one past its largest evidence
   /// (both read from the game at startup: 31 and 8 in the audited build), each in byte order of its id,
   /// over the content the room's host has. Content is active only in a private room, on the host, or on a client
@@ -490,7 +568,9 @@ struct PmHostApi {
   /// client holds the same content and reaches the same numbers. Content also stays off when the game's
   /// ghost type and evidence enums cannot be read (logged at startup). Vanilla ghost types and evidence
   /// answer whenever those enums were read. The content goes when the mods stop or restart, and a
-  /// mod's own content when its pmmod_start fails.
+  /// mod's own content when its pmmod_start fails. The host keeps off a mod whose pmmod_start registered anything it
+  /// refused, whatever pmmod_start returns: it stops the mod, removes its hooks and content, and logs why, so a mod
+  /// need not check what a registration returned (since 2.3).
   /// @since Contract 2.2
   /// @{
 
@@ -498,12 +578,14 @@ struct PmHostApi {
   /// outside pmmod_start, a null `def`, a `size` smaller than version 2.2's, an id that is missing, has
   /// no '.', is longer than 255 bytes, begins with "vanilla." or is already registered, text without
   /// English (or with a null or repeated language, more than 64 languages, or a text over 64 KB), more
-  /// than 64 tells, or an evidence that is neither vanilla nor "<mod id>.<name>", or is listed twice.
-  /// The log names the ghost and why.
+  /// than 64 tells, or an evidence that is neither vanilla nor "<mod id>.<name>", or is listed twice, and
+  /// (since 2.3) any ghost while custom content is off on this client: the game's enums unreadable, or a game
+  /// entry or hook the host's content needs missing. The log names the ghost and why, and the mod stays off.
   /// @since Contract 2.2
   int32_t (*ghost_register)(const PmGhostDef* def);
   /// Records the evidence `def` like ghost_register: its handle, or 0 (logged) for a call outside
-  /// pmmod_start, a null `def`, a short `size`, a bad or repeated id, or text refused as above.
+  /// pmmod_start, a null `def`, a short `size`, a bad or repeated id, text refused as above, or (since 2.3)
+  /// custom content off on this client; then the mod stays off.
   /// @since Contract 2.2
   int32_t (*evidence_register)(const PmEvidenceDef* def);
   /// The game type number of the ghost `ghostId` while content is active, and while a contract that
@@ -551,7 +633,7 @@ struct PmHostApi {
   /// a handle greater than 0, or 0 when refused (logged with the id and why): a call outside
   /// pmmod_start, a null id or `rules`, a `size` smaller than version 2.2's, an id that is neither
   /// "<mod id>.<name>" nor a vanilla id of the game's enums. Rules on a custom id that no started mod
-  /// registered are dropped once every mod has started (logged). A custom ghost's rules run in a
+  /// registered are dropped once every mod has started, and (since 2.3) the mod that attached them stays off, logged. A custom ghost's rules run in a
   /// contract that loaded while content was active, for the whole contract; a vanilla type's whenever
   /// the contract's ghost acts as it. No rules run outside a private room, nor while this client's mods do
   /// not match the host's list (sdk/runtime/mod_agreement.h). That answer holds from the contract's load until it ends, so a
@@ -785,6 +867,64 @@ struct PmHostApi {
   /// Main thread.
   /// @since Contract 2.2
   void (*show_message)(const char* title, const char* body);
+  /// Added in version 2.3, after show_message: the flags (PmGhostDef.flags, PM_GHOST_* bits) of the custom ghost whose
+  /// game value is `type`, while content is active or a contract holds it; 0 for a vanilla type, an unknown one and
+  /// while no content is active. Read-only. Main thread.
+  /// @since Contract 2.3
+  uint32_t (*content_flags_of)(int32_t type);
+  /// Added in version 2.3, after content_flags_of: the name the manifest of the installed mod `modId` gives it (UTF-8),
+  /// the name the Mods panel shows the player, for a heading of the mod's own in a game menu. Null for null and for a mod
+  /// not installed. The text lasts until the mods next start afresh: copy it to keep it. Main thread.
+  /// @since Contract 2.3
+  const char* (*mod_name)(const char* modId);
+  /// Added in version 2.4, after mod_name: a UnityAction (the game's delegate type for a no-argument UI event),
+  /// made the way the game makes its own listeners: bound to `target`, which must be a managed object (a
+  /// UnityEvent skips a listener whose target is a destroyed Unity object; key your own state off the `target`
+  /// the listener is called with), and calling `listener` when invoked. `listener` runs inside the game's
+  /// managed call on the main thread: it must not throw. Null, making nothing, when the game's UnityAction
+  /// constructor or Invoke did not resolve or `target` or `listener` is null. Keep the action alive as long as
+  /// the event should call it; the mod adds it to the event with `phasmo::UnityEvent::AddListener`. Main thread.
+  /// @since Contract 2.4
+  void* (*unity_action_new)(void* target, void (*listener)(void* target));
+  /// Added in version 2.5, after unity_action_new: the installed mod at `index` (0 up), in the host's own order, into
+  /// `out`, whose `size` the mod sets first; the host fills only the members that fit in it and leaves `size` as it was.
+  /// Every installed mod is listed, running or not, the asking mod included. Read-only: it changes nothing, and says
+  /// nothing of other players' mods. False, writing nothing, past the last mod, for a null `out` or a `size` too small
+  /// for `id`. Main thread.
+  /// @since Contract 2.5
+  bool (*mod_entry)(int32_t index, PmModEntry* out);
+  /// @}
+  /// @name Content packs
+  /// Added in version 2.6, after mod_entry: the content packs made for a mod (PmContentPack).
+  /// @since Contract 2.6
+  /// @{
+
+  /// Fills `out` with the content packs made for the mod `modId` that this start of the mods starts: each pack enabled in
+  /// the Mods panel whose dependencies are met, whose framework is `modId`, and which the framework has not reported
+  /// failed. A pack starts just after its framework, so a framework asks for its packs from its own pmmod_start and
+  /// finds them there. In id order. Each entry is `itemSize` bytes (the caller's sizeof(PmContentPack)); the host
+  /// writes at most that much of each, and sets its `size`. Returns how many packs there are, which may be more than
+  /// `max`. 0 for a null `modId` or `itemSize` smaller than version 2.6's struct. Main thread.
+  /// @since Contract 2.6
+  uint32_t (*content_packs)(const char* modId, PmContentPack* out, uint32_t max, uint32_t itemSize);
+  /// From a framework's pmmod_start: the content pack `packId` cannot be used (its data is broken, say), for `why`
+  /// (UTF-8, for the Mods panel). The pack does not start in this start, its Mods panel row says why, and so it is not in
+  /// the lobby's list of mods. Outside a pmmod_start, or for a pack that already started, it is logged and does nothing.
+  /// Main thread.
+  /// @since Contract 2.6
+  void (*content_pack_failed)(const char* packId, const char* why);
+  /// @}
+  /// @name Log levels
+  /// Added in version 2.7, after content_pack_failed: a level for each line of the shared log.
+  /// @since Contract 2.7
+  /// @{
+
+  /// One line into the shared log at `level` (PmLogLevel), as SMAPI's Monitor.Log: mods.log shows the level before the
+  /// line. log writes at PM_LOG_INFO. A level past PM_LOG_ALERT is written as info; a null `line` writes nothing. A mod
+  /// built on core/log.h reaches it through PM_LOG_AT, which falls back to log, with the level's word in the text, on
+  /// an older host. Any thread, like log.
+  /// @since Contract 2.7
+  void (*log_level)(uint32_t level, const char* line);
   /// @}
 };
 
@@ -805,7 +945,14 @@ struct PmModInfo {
   uint32_t apiVersion;  ///< PMMOD_API_VERSION the mod was built against
   const char* id;  ///< `<author>.<mod>`, as in its manifest.json, e.g. "phasmomods.playable-ghost"
   const char* name;  ///< for the log; the manifest's name is what the player reads
-  uint8_t channel;  ///< its own network channel, 1..255, unique in the suite
+  /// its own network channel. Declare 0: the loader gives the mod one from 64 to 255, derived from a stable
+  /// hash of its id (core/mod_ids.h hashed_channel), so every client agrees on it without negotiating; a mod
+  /// declaring 64 to 255 is refused. 1 to 63 are reserved: only the loader's own bundled mods, whose id author
+  /// is the project's, may name one, and they keep their fixed numbers. The loader settles channels across every
+  /// planned mod before any of them starts: every mod on a channel two or more mods claim is refused, three or
+  /// more included, each with a message naming the others. A mod already running keeps its channel: a newcomer
+  /// that lands on it is refused, naming it.
+  uint8_t channel;
   uint32_t flags;  ///< PmModFlags
 };
 

@@ -151,7 +151,7 @@ void tick_drag_sound() {
 
 /** The ViewID that names `item` (a PhotonObjectInteract) on every client, or 0. */
 uint32_t view_id(void* item) {
-  const int32_t id = phasmo::PhotonView::get_ViewID(phasmo::PhotonObjectInteract::view.get(item));
+  const int32_t id = phasmo::PhotonView::get_ViewID(phasmo::MonoBehaviourPun::get_photonView(item));
   return id > 0 ? static_cast<uint32_t>(id) : 0;
 }
 
@@ -541,9 +541,9 @@ void record_trails(ULONGLONG now) {
  * player, then the closet its search was for).
  */
 void forget_in(void* hunt, void* player) {
-  if (GhostHuntState::target.get(hunt) == player) GhostHuntState::target.set(hunt, nullptr);
-  if (GhostHuntState::lastPlayer.get(hunt) == player) GhostHuntState::lastPlayer.set(hunt, nullptr);
-  if (GhostHuntState::searchTarget.get(hunt) == player) {
+  if (GhostHuntState::target.get(hunt).raw() == player) GhostHuntState::target.set(hunt, nullptr);
+  if (GhostHuntState::lastPlayer.get(hunt).raw() == player) GhostHuntState::lastPlayer.set(hunt, nullptr);
+  if (GhostHuntState::searchTarget.get(hunt).raw() == player) {
     GhostHuntState::searchTarget.set(hunt, nullptr);
     GhostHuntState::SetCloset(hunt, nullptr);
   }
@@ -639,7 +639,8 @@ void tick_shuck(bool hunting, bool steered, ULONGLONG now) {
       followable = trail::follow(*trails[chosen], at, g.breaks, toPrey);
     }
   }
-  void* closet = followable ? phasmo::Player::closet.get(prey) : nullptr;
+  // A closet only, as on build 25811160, whose Player.closet held nothing else (ledger, Unity 6 port).
+  void* closet = followable ? api::as<pm::map::ClosetZone>(phasmo::Player::closet.get(prey)) : nullptr;
   const bool hidden = closet && api::alive(closet) &&
                       game::distance(here, game::position(game::transform_of(prey))) <= kShuckSearchReach;
   const bool otherTrail = trail::next_step(trails, at, g.breaks, toOther);
@@ -649,7 +650,7 @@ void tick_shuck(bool hunting, bool steered, ULONGLONG now) {
   hold_kill(state, g.move == ShuckMove::Follow && !hunt_sees(g.ghost, prey));
   switch (g.move) {
     case ShuckMove::Follow:
-      if (GhostHuntState::target.get(state) != prey) GhostHuntState::SetTarget(state, prey);
+      if (GhostHuntState::target.get(state).raw() != prey) GhostHuntState::SetTarget(state, prey);
       g.steer = toPrey;
       if (!steered) go_to(g.agent, toPrey);
       break;

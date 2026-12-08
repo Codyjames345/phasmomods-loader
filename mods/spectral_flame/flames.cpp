@@ -388,7 +388,7 @@ void collect_glows(Flame& f) {
   const api::RefArray objects{phasmo::Candle::candleObjects.get(f.candle)};
   for (size_t i = 0; i < objects.size(); ++i) {
     void* o = objects[i];
-    if (!o || phasmo::CandleObject::fireSource.get(o) != f.fire.get()) continue;
+    if (!o || phasmo::CandleObject::fireSource.get(o).raw() != f.fire.get()) continue;
     const api::RefArray wax{phasmo::CandleObject::candleRend.get(o)};
     for (size_t k = 0; k < wax.size(); ++k) {
       void* renderer = wax[k];
@@ -587,7 +587,7 @@ void host_step(void* level, float dt, ULONGLONG now) {
     f.full = next.full;
     // Now and then the calm ghost in its room puts out a fully blue flame (BlowOutFire, as the game's own).
     if (in.ghostInRoom && ghost.calm && roll(g_random) < blow_out_chance(f.blueness, dt)) {
-      phasmo::FireSource::BlowOutFire(f.fire, true);
+      phasmo::FireSource::BlowOutFire(f.fire.get(), true);
       PM_LOG("flames: the ghost blew out a flame %.0f%% blue", f.blueness * 100);
     }
   }

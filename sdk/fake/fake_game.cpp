@@ -14,6 +14,7 @@
 
 #include "content_acting.h"
 #include "content_registry.h"
+#include "icall_bridge.h"
 #include "log.h"
 #include "scene_facts.h"
 #include "utf16.h"
@@ -39,6 +40,7 @@ std::deque<std::vector<uint64_t>> g_memory;
 std::map<void*, void*> g_parents;                      // class -> the class it derives from
 std::map<std::pair<std::string, void*>, void*> g_overrides;  // (method key, class) -> fake MethodInfo
 std::map<std::string, void*> g_declared;               // method key -> its fake MethodInfo
+std::set<std::string> g_inflated;                      // the Inflated method keys given (object_new makes their class)
 std::map<void*, void*> g_typeObjects;                  // class -> its fake System.Type object
 std::set<const void*> g_destroyed;
 std::map<uint32_t, void*> g_holds;                     // live GC handles
@@ -69,6 +71,7 @@ void* allocate(size_t bytes, void* klass) {
 }
 
 std::map<const void*, size_t> g_elementBytes;  // each fake array's element size, as the runtime would say
+std::map<std::string, size_t> g_typeElementBytes;  // element_size(): an array_new of that type's elements
 
 void* new_array(void* klass, size_t elementBytes, size_t length) {
   void* arr = allocate(kArrayData + elementBytes * length, klass);
@@ -188,6 +191,46 @@ void* array_data(void* arr) {
                                                                               : nullptr;
 }
 
+// A fake string's characters or a fake array's elements (the fake's arrays are all taken as values).
+bool managed_span(const void* obj, const void** begin, int32_t* length) {
+  if (begin) *begin = nullptr;
+  if (length) *length = 0;
+  if (!obj) return true;
+  const void* klass = *static_cast<void* const*>(obj);
+  if (klass != &g_stringClass && klass != &g_arrayClass)
+    return of_kind(obj, g_stringClass, g_refusedString, "managed_span", "a string or an array");
+  if (begin) *begin = static_cast<const char*>(obj) + kArrayData;
+  if (length) *length = static_cast<int32_t>(stored_length(obj));
+  return true;
+}
+
+// A fake list's storage, as the host fills a BlittableListWrapper (the fake's lists are all taken as values).
+bool managed_list(const void* list, const void** data, int32_t* capacity, int32_t* count) {
+  if (data) *data = nullptr;
+  if (capacity) *capacity = 0;
+  if (count) *count = 0;
+  if (!list) return true;
+  if (!of_kind(list, g_listClass, g_refusedList, "managed_list", "a List")) return false;
+  const auto* l = static_cast<const FakeList*>(list);
+  const size_t length = l->items ? stored_length(l->items) : 0;
+  if (data) *data = length ? static_cast<const char*>(l->items) + kArrayData : nullptr;
+  if (capacity) *capacity = static_cast<int32_t>(length);
+  if (count) *count = l->count;
+  return true;
+}
+
+// As the host's: 0 is null, an odd handle one engine_handle() tagged, any other the address of a slot.
+std::map<intptr_t, void*> g_taggedHandles;
+std::deque<void*> g_handleSlots;  // engine_handle's slots, which stay put as more are added
+void* unity_object(intptr_t handle) {
+  if (!handle) return nullptr;
+  if (handle & 1) {
+    const auto it = g_taggedHandles.find(handle);
+    return it == g_taggedHandles.end() ? nullptr : it->second;
+  }
+  return *reinterpret_cast<void* const*>(handle);
+}
+
 size_t string_utf8(const void* str, char* out, size_t size) {
   if (!of_kind(str, g_stringClass, g_refusedString, "string_utf8", "a string")) {
     if (out && size) out[0] = '\0';
@@ -198,7 +241,9 @@ size_t string_utf8(const void* str, char* out, size_t size) {
 }
 
 void* array_new(const char* elementTypeKey, size_t length) {
-  return class_for(elementTypeKey) ? new_array(&g_arrayClass, kElementBytes, length) : nullptr;
+  if (!class_for(elementTypeKey)) return nullptr;
+  const auto sized = g_typeElementBytes.find(elementTypeKey);
+  return new_array(&g_arrayClass, sized != g_typeElementBytes.end() ? sized->second : kElementBytes, length);
 }
 
 int32_t list_count(const void* list) {
@@ -218,8 +263,13 @@ void* type_object(const char* typeKey) {
   return object;
 }
 
+// As the host's (gamemap::instance_class): a Type entry's class, or an Inflated entry's generic instance.
 void* object_new(const char* typeKey) {
-  void* const klass = class_for(typeKey);
+  void* klass = class_for(typeKey);
+  if (!klass && typeKey && g_inflated.count(typeKey)) {
+    const PmGameEntry* e = game_entry(typeKey);
+    klass = e ? e->klass : nullptr;
+  }
   return klass ? allocate(kObjectBytes, klass) : nullptr;
 }
 
@@ -421,9 +471,17 @@ uint32_t content_flags() {
   const content::Ghost* g = g_acting->acting_ghost();
   return g ? g->flags : 0u;
 }
+uint32_t content_flags_of(int32_t type) {
+  const char* id = g_content.id_of(type);
+  const content::Ghost* g = id ? g_content.ghost(id) : nullptr;
+  return g ? g->flags : 0u;
+}
 
 // The rest of the contract does nothing.
 void log(const char*) {}
+void log_level(uint32_t, const char*) {}
+// The host contract's dataDirectory: the folder a test gives (fake_game.h), empty until then.
+std::wstring g_dataDirectory;
 bool create_hook(void*, void*, void**, const char*) { return false; }
 bool enable_hooks() { return false; }
 bool send(uint8_t, const uint8_t*, size_t, int32_t, bool, int32_t) { return false; }
@@ -454,10 +512,48 @@ int32_t dictionary_int_entries(const void* dict, PmIntEntry* out, int32_t max) {
 // The host contract's mod_started: the mods a test says run on this client (fake_game.h).
 std::set<std::string, std::less<>> g_startedMods;
 bool mod_started(const char* modId) { return modId && g_startedMods.count(std::string_view(modId)); }
+// The host contract's mod_name: the names a test gives its mods (fake_game.h).
+std::map<std::string, std::string, std::less<>> g_modNames;
+const char* mod_name(const char* modId) {
+  const auto it = modId ? g_modNames.find(std::string_view(modId)) : g_modNames.end();
+  return it == g_modNames.end() ? nullptr : it->second.c_str();
+}
+// The host contract's content_packs and content_pack_failed: the packs a test gives, and the failures reported
+// (fake_game.h).
+std::vector<Pack> g_packs;
+std::vector<std::pair<std::string, std::string>> g_failedPacks;
+uint32_t content_packs(const char* modId, PmContentPack* out, uint32_t max, uint32_t itemSize) {
+  if (!modId || itemSize < sizeof(PmContentPack)) return 0;
+  uint32_t count = 0;
+  for (const Pack& p : g_packs) {
+    if (p.framework != modId) continue;
+    if (out && count < max) {
+      const PmContentPack entry{sizeof(PmContentPack), p.id.c_str(), p.name.c_str(), p.version.c_str(), p.folder.c_str(),
+                                p.text.c_str()};
+      std::memcpy(reinterpret_cast<unsigned char*>(out) + static_cast<size_t>(count) * itemSize, &entry, sizeof entry);
+    }
+    ++count;
+  }
+  return count;
+}
+void content_pack_failed(const char* packId, const char* why) {
+  if (packId) g_failedPacks.emplace_back(packId, why ? why : "");
+}
 // The host contract's show_message: every message asked for, in order (fake_game.h).
 std::vector<std::pair<std::string, std::string>> g_messages;
 void show_message(const char* title, const char* body) {
   if (title && body) g_messages.emplace_back(title, body);
+}
+
+// The host contract's unity_action_new: records every ask (the target and the listener) and answers a fresh
+// token, which is not a fake object and is never read back: a test invokes the listener itself, as the
+// game's event would (fake_game.h).
+std::vector<std::pair<void*, void (*)(void*)>> g_unityActions;
+uintptr_t g_actionTokens = 1;
+void* unity_action_new(void* target, void (*listener)(void*)) {
+  if (!target || !listener) return nullptr;
+  g_unityActions.push_back({target, listener});
+  return reinterpret_cast<void*>(g_actionTokens++);
 }
 
 // What the host contract's steer_agent was asked, and whether it can steer (fake_game.h).
@@ -518,10 +614,14 @@ uint32_t fields_of_type(const char* typeKey, const void* obj, const char* fieldT
   return count;
 }
 
-// Positional: a member added to PmHostApi after show_message fails this until it is given here too.
-static_assert(offsetof(PmHostApi, show_message) + sizeof(PmHostApi::show_message) == sizeof(PmHostApi),
+// The host contract's mod_entry: the fake game installs no mods, so the list is empty.
+bool mod_entry(int32_t, PmModEntry*) { return false; }
+
+// Positional: a member added to PmHostApi after log_level fails this until it is given here too.
+static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
               "kHost lists every PmHostApi member");
-const PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &enable_hooks, &send,
+// Not const: data_directory() points its dataDirectory at a test's folder.
+PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &enable_hooks, &send,
                       &set_receiver, &peer_has_mod, &register_service, &service, &mod_game_entry, &hook_entry,
                       &set_reference, &inside_entry, &string_new, &string_utf8, &array_length, &array_data,
                       &array_new, &list_count, &list_items, &type_object, &object_new, &is_instance, &alive,
@@ -534,13 +634,38 @@ const PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_ho
                       &content_player_view, &content_target, &content_flags,
                       &room_agrees, &collection_count, &array_element_size, &host_list_remove_at,
                       &content_player_move, &content_interaction_lost, &content_roll_taken, &steer_agent,
-                      &abandon_ghost_spawn, &dictionary_int_entries, &mod_started, &show_message};
+                      &abandon_ghost_spawn, &dictionary_int_entries, &mod_started, &show_message,
+                      &content_flags_of, &mod_name, &unity_action_new, &mod_entry, &content_packs,
+                      &content_pack_failed, &log_level};
+
+// The engine object behind a fake Unity object, as the host reads it: its Object.m_CachedPtr at the offset the test
+// gave that field entry. Null without one.
+void* native_object(const void* obj) {
+  const PmGameEntry* e = game_entry("Object.m_CachedPtr");
+  if (!obj || !e) return nullptr;
+  void* native = nullptr;
+  std::memcpy(&native, static_cast<const char*>(obj) + e->offset, sizeof native);
+  return native;
+}
+
+// What the engine calls' bridges read with in the fake game: the fake's own readers, as the host's are the runtime's.
+void use_icall_marshal() {
+  icall::Marshal m;
+  m.native_object = &native_object;
+  m.span = &managed_span;
+  m.list = &managed_list;
+  m.unity_object = &unity_object;
+  icall::set_marshal(m);
+}
 
 }  // namespace
 
 void reset() {
   facts().set_engine(nullptr);  // releases what it kept while its holds still exist
+  g_dataDirectory.clear();
+  kHost.dataDirectory = L"";
   g_entries.clear();
+  g_inflated.clear();
   g_steerAsks.clear();
   g_steerRefused = false;
   g_statics.clear();
@@ -549,6 +674,7 @@ void reset() {
   g_barrierWrites = 0;
   g_memory.clear();
   g_elementBytes.clear();
+  g_typeElementBytes.clear();
   g_parents.clear();
   g_overrides.clear();
   g_declared.clear();
@@ -556,6 +682,8 @@ void reset() {
   g_typeObjects.clear();
   g_destroyed.clear();
   g_holds.clear();
+  g_taggedHandles.clear();
+  g_handleSlots.clear();
   g_refusedString = g_refusedArray = g_refusedList = g_refusedCollection = false;
   g_children.clear();
   g_layerNames.clear();
@@ -567,7 +695,11 @@ void reset() {
   g_insideDepths.clear();
   g_dictionaries.clear();
   g_startedMods.clear();
+  g_modNames.clear();
+  g_packs.clear();
+  g_failedPacks.clear();
   g_messages.clear();
+  g_unityActions.clear();
   g_inSpawn = false;
   g_abandons = 0;
   g_finds = g_parameterReads = 0;
@@ -583,10 +715,16 @@ void reset() {
 
 const PmHostApi* host() { return &kHost; }
 
+void data_directory(std::wstring folder) {
+  g_dataDirectory = std::move(folder);
+  kHost.dataDirectory = g_dataDirectory.c_str();
+}
+
 void method(const sdk::EntryDesc& d, void* fn, void* owner) {
   PmGameEntry& e = entry_for(d, PM_ENTRY_METHOD);
   e.code = fn;
   e.klass = owner;
+  if (d.kind == sdk::Kind::Inflated) g_inflated.insert(d.key);
   g_declared[d.key] = allocate(sizeof(void*), fn);  // a MethodInfo begins with its code
 }
 
@@ -597,7 +735,15 @@ void static_field(const sdk::EntryDesc& d, void* storage, size_t size, bool refe
   g_statics[d.key] = {storage, size, reference};
 }
 
-void icall(const sdk::EntryDesc& d, void* fn) { entry_for(d, PM_ENTRY_ICALL).code = fn; }
+void icall(const sdk::EntryDesc& d, void* fn) {
+  use_icall_marshal();
+  entry_for(d, PM_ENTRY_ICALL).code = icall::code_for(d, fn);
+}
+
+void icall_code(const sdk::EntryDesc& d, void* code) {
+  use_icall_marshal();
+  entry_for(d, PM_ENTRY_ICALL).code = code;
+}
 
 void value(const sdk::EntryDesc& d, int64_t v) { entry_for(d, PM_ENTRY_ENUM_VALUE).value = v; }
 
@@ -615,6 +761,8 @@ void override_method(const sdk::EntryDesc& d, void* klass, void* fn) {
 }
 
 void* array(size_t elementSize, size_t length) { return new_array(&g_arrayClass, elementSize, length); }
+
+void element_size(const sdk::EntryDesc& d, size_t bytes) { g_typeElementBytes[d.key] = bytes; }
 
 void* collection(int32_t count) {
   auto* c = static_cast<FakeCollection*>(allocate(sizeof(FakeCollection), &g_collectionClass));
@@ -640,6 +788,16 @@ void* list(const std::vector<void*>& items) {
   return l;
 }
 
+intptr_t engine_handle(void* object, bool tagged) {
+  if (!object) return 0;
+  if (tagged) {
+    const intptr_t handle = static_cast<intptr_t>((g_taggedHandles.size() + 1) * 2 + 1);
+    g_taggedHandles[handle] = object;
+    return handle;
+  }
+  return reinterpret_cast<intptr_t>(&g_handleSlots.emplace_back(object));
+}
+
 void* value_list(const std::vector<int32_t>& values) {
   void* const backing = new_array(&g_arrayClass, sizeof(int32_t), values.size());
   if (!values.empty()) std::memcpy(array_data(backing), values.data(), sizeof(int32_t) * values.size());
@@ -648,6 +806,16 @@ void* value_list(const std::vector<int32_t>& values) {
   l->count = static_cast<int32_t>(values.size());
   l->elementSize = sizeof(int32_t);
   return l;
+}
+
+void be_value_list(void* object) {
+  if (!object) return;
+  static_assert(sizeof(FakeList) <= kObjectBytes, "an object_new object holds a FakeList");
+  auto* l = static_cast<FakeList*>(object);
+  l->klass = &g_listClass;
+  l->items = new_array(&g_arrayClass, sizeof(int32_t), 0);
+  l->count = 0;
+  l->elementSize = sizeof(int32_t);
 }
 
 std::vector<int32_t> list_values(const void* list) {
@@ -697,8 +865,12 @@ void set_inside(const sdk::EntryDesc& d, int32_t depth) { g_insideDepths[d.key] 
 void spawn_running(bool running) { g_inSpawn = running; }
 int spawn_abandons() { return g_abandons; }
 void dictionary(const void* dict, std::vector<PmIntEntry> entries) { g_dictionaries[dict] = std::move(entries); }
+void content_packs(std::vector<Pack> packs) { g_packs = std::move(packs); }
+const std::vector<std::pair<std::string, std::string>>& failed_packs() { return g_failedPacks; }
 void started_mods(std::vector<std::string> ids) { g_startedMods = {ids.begin(), ids.end()}; }
+void mod_names(std::map<std::string, std::string> names) { g_modNames = {names.begin(), names.end()}; }
 const std::vector<std::pair<std::string, std::string>>& messages() { return g_messages; }
+const std::vector<std::pair<void*, void (*)(void*)>>& unity_actions() { return g_unityActions; }
 
 bool list_remove_at(void* list, int32_t index) {
   auto* l = static_cast<FakeList*>(list);

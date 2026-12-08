@@ -7,6 +7,8 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "LevelRoom.h"
+#include "Photon.h"
 
 namespace pm::map {
 
@@ -23,7 +25,8 @@ inline constexpr pm::sdk::Fact GhostInfo_behaviourType_facts[] = {
 /// The ghost's info (Assembly-CSharp, global namespace), a MonoBehaviourPun. GhostAI holds it
 /// (GhostAI.info). Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostInfo{.key = "GhostInfo", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "GhostInfo", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "GhostInfo", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &MonoBehaviourPun};
 
 /// The ghost's traits as this client knows them: the class's one GhostTraits field. Its first field
 /// is the identity, the second the behaviour type; GhostAI.Init copies the host's traits in whole,
@@ -72,6 +75,14 @@ inline constexpr pm::sdk::EntryDesc GhostInfo_givenEvidence{.key = "GhostInfo.gi
                                                             .within = "GhostInfo.traits",
                                                             .sameFieldAs = "GhostController.givenEvidence"};
 
+/// Whether this client has taken the given evidence: GhostInfo.SyncEvidence tests it before anything else and
+/// returns at once, silently, when it is set; it sets it at its end. A mod that runs the evidence sync again (a
+/// mid-contract change of type) clears it first. Found by shape: it is GhostInfo's one bool (a second one in a game
+/// update leaves it ambiguous, and the mod that needs it off). Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostInfo_evidenceSynced{.key = "GhostInfo.evidenceSynced", .kind = pm::sdk::Kind::Field,
+                                                             .confidence = pm::sdk::Confidence::Decompiled,
+                                                             .owner = "GhostInfo", .type = "bool"};
+
 /// The host's sync of the traits (StartGhost calls it on the master): an RPC to every client of
 /// SyncValuesNetworked with the traits' behaviour type as the ghost's type and six more of their
 /// values, then an RPC of SyncEvidence with the given evidence: an int[] of LevelValues.difficulty's
@@ -98,8 +109,8 @@ inline constexpr pm::sdk::EntryDesc GhostInfo_SyncEvidence{.key = "GhostInfo.Syn
                                                            .owner = "GhostInfo", .name = "SyncEvidence"};
 
 /// The ghost's name, as the contract gives it: the one string of traits, placed in GhostInfo.
-/// PhraseListenerController.OnPhraseRecognized compares a recognised
-/// phrase with it. Decompiled.
+/// Before build 26953584 the game compared a phrase the voice recognition heard in a hunt with it; since
+/// then nothing that handles a phrase does (SpeechRecognitionController.OnPhraseRecognized). Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostInfo_name{.key = "GhostInfo.name", .kind = pm::sdk::Kind::Field,
                                                    .confidence = pm::sdk::Confidence::Decompiled,
                                                    .owner = "GhostInfo", .type = "string",
@@ -137,20 +148,22 @@ struct GhostInfo {
   /// The given evidence, a List<EvidenceType>: givenEvidence.get(info). Read it as
   /// pm::api::Array<int32_t>{pm::api::List{list}.items()}, indexes below the List's size() only.
   /// Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostInfo_givenEvidence, void*> givenEvidence{};
+  static constexpr pm::api::Field<pm::map::GhostInfo_givenEvidence, pm::api::Object> givenEvidence{};
   /// The host's sync of the traits to every client: SyncValues(info, traits), `traits` pointing at a
   /// GhostTraits (passed by address, as the x64 convention passes a struct). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostInfo_SyncValues, void(void*, const void*)> SyncValues{};
+  static constexpr pm::api::Method<pm::map::GhostInfo_SyncValues, void(pm::api::Ref<pm::map::GhostInfo>, const void*)> SyncValues{};
+  /// Whether this client has taken the given evidence: evidenceSynced.get(info); GhostInfo.SyncEvidence runs once
+  /// while it is clear. Unresolved: false.
+  static constexpr pm::api::Field<pm::map::GhostInfo_evidenceSynced, bool> evidenceSynced{};
   /// The RPC's body on this client: SyncValuesNetworked(info, type, ...seven more values..., message),
   /// `message` pointing at a PhotonMessageInfo. A mod usually hooks it. Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::GhostInfo_SyncValuesNetworked,
-                                   void(void*, int32_t, int32_t, bool, int32_t, int32_t, bool, int32_t, int32_t,
-                                        bool, void*)>
+                                   void(pm::api::Ref<pm::map::GhostInfo>, int32_t, int32_t, bool, int32_t, int32_t, bool, int32_t, int32_t, bool, pm::api::Object)>
       SyncValuesNetworked{};
   /// The ghost's name, a System.String: name.get(info). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostInfo_name, void*> name{};
+  static constexpr pm::api::Field<pm::map::GhostInfo_name, pm::api::Object> name{};
   /// Its favourite room, a LevelRoom: favouriteRoom.get(info). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostInfo_favouriteRoom, void*> favouriteRoom{};
+  static constexpr pm::api::Field<pm::map::GhostInfo_favouriteRoom, pm::api::Ref<pm::map::LevelRoom>> favouriteRoom{};
 };
 
 /// @}

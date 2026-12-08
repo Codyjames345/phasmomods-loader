@@ -40,8 +40,15 @@ const sdk::Result* result(std::string_view key);
 // Resolves the map's icall entries through the runtime and publishes them. On the main thread at
 // host activation, before any mod starts: the worker that runs resolve never asks for an icall,
 // since the runtime's icall table is not locked and the engine's registration may not be done.
-// Logs each icall that still did not resolve, and the count. Nothing thrown escapes.
+// Logs each icall that still did not resolve, and the count. Nothing thrown escapes. An icall's code is its engine
+// function, or the bridge to it where the engine takes other arguments than its managed extern (host/icall_bridge.h);
+// one whose bridge passes a Unity object stays missing while Object.m_CachedPtr is unresolved.
 void resolve_icalls();
+
+// The engine object behind the Unity object `obj`: its Object.m_CachedPtr, which the engine's own
+// MarshalledUnityObject.Marshal reads, and which is null once the engine object is destroyed. Null for a null `obj`
+// and while the field is unresolved. For the engine calls' bridge (icall::Marshal).
+void* native_object(const void* obj);
 
 // Makes the map's Inflated entries (a method of a generic instance) in the running game and publishes them. On the
 // main thread at host activation, after resolve_icalls and before any mod starts: it runs the game's managed
@@ -78,5 +85,9 @@ const PmGameEntry* entry(const char* key);
 // An entry as the host contract gives it to mods: as entry, but null for an export or a native site,
 // which only the host may use. A mod that requires one is therefore never started.
 const PmGameEntry* mod_entry(const char* key);
+
+// The Il2CppClass* an object made for `key` is of: a resolved Type entry's class, or a resolved Inflated entry's
+// generic instance (List<UInt32> for List<UInt32>.ctor). Null for any other key or one unresolved. Main thread.
+void* instance_class(const char* key);
 
 }  // namespace pm::gamemap

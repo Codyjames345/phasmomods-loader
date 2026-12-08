@@ -182,7 +182,7 @@ void* add_component(void* value, void* type, const void*) {
 #undef GetTickCount64
 
 namespace pm::game {
-void* instantiate(void* original, void* parent, bool world) { return ::instantiate(original, parent, world, nullptr); }
+api::Object instantiate(void* original, void* parent, bool world) { return ::instantiate(original, parent, world, nullptr); }
 void set_local_scale(void* value, Vector3 scale) { set_scale(value, scale, nullptr); }
 bool private_room() { return privateRoom; }
 int local_actor() { return localActor; }
@@ -195,18 +195,18 @@ bool alive(void* value) {
   return found != nodes.end() && found->second->alive;
 }
 /** Components share an identity with their fake transform. */
-void* transform_of(void* value) {
+api::Ref<pm::map::Transform> transform_of(void* value) {
   if (!value) return nullptr;
   CHECK(!static_cast<Node*>(value)->isGameObject);
-  return static_cast<Node*>(value)->isGameObject ? nullptr : value;
+  return static_cast<Node*>(value)->isGameObject ? nullptr : api::Ref<pm::map::Transform>::unchecked(value);
 }
-void* game_object_of(void* value) { auto* item = static_cast<Node*>(value); return item->gameObject ? item->gameObject : item; }
+api::Object game_object_of(void* value) { auto* item = static_cast<Node*>(value); return item->gameObject ? item->gameObject : item; }
 /** Unity IsChildOf includes the queried transform itself. */
 bool is_child_of(void* value, void* ancestor) {
   for (auto* item = static_cast<Node*>(value); item; item = item->parent) if (item == ancestor) return true;
   return false;
 }
-void* new_game_object(const char*) { auto* result = node(); result->owned = true; result->isGameObject = true; return result; }
+api::Object new_game_object(const char*) { auto* result = node(); result->owned = true; result->isGameObject = true; return result; }
 /** Reparenting can activate a checkbox and therefore must happen after isolation. */
 void set_parent(void* value, void* parent, bool) {
   if (!value) return;
@@ -242,6 +242,11 @@ namespace pm::log {
 void write(const char* format, ...) {
   char text[1024]; va_list args; va_start(args, format); vsnprintf(text, sizeof text, format, args); va_end(args); logs.emplace_back(text);
 }
+}
+// The game's popup (core/mod_glue.h): what the lobby asked it to show.
+std::vector<std::string> popups;
+namespace pm::mod {
+void show_message(const std::string& title, const std::string&) { popups.push_back(title); }
 }
 namespace {
 /** An ID card showing the given actor, as ServerManager's card list holds it. */
@@ -390,6 +395,24 @@ void click_and_draw() {
   privateRoom = false; pm::lobby::tick(session); CHECK(controls().empty());
   privateRoom = true; fixtureClock += 1000; pm::lobby::tick(session); CHECK(controls().size() == 1);
 }
+/** A volunteer is told once, in the game's popup, while the difficulty forces a ghost no player plays; nobody else is. */
+void a_volunteer_is_told_once_when_nobody_may_be_the_ghost() {
+  auto session = reset(); pm::lobby::tick(session);
+  popups.clear();
+  session.set_ghost_allowed(false); pm::lobby::tick(session);
+  CHECK(popups.empty());  // not a volunteer
+  auto clones = controls(); CHECK(clones.size() == 1);
+  if (clones.empty()) return;
+  user_click(clones[0]); pm::lobby::tick(session);  // the click turns volunteering on during this frame
+  pm::lobby::tick(session);
+  CHECK(session.volunteer() && popups.size() == 1);
+  pm::lobby::tick(session); pm::lobby::tick(session);
+  CHECK(popups.size() == 1);  // once
+  session.set_ghost_allowed(true); pm::lobby::tick(session);
+  session.set_ghost_allowed(false); pm::lobby::tick(session);
+  CHECK(popups.size() == 2);  // again after it changed back
+  session.set_ghost_allowed(true); pm::lobby::tick(session);
+}
 /** The tape follows this player when the lobby moves them to another card, and waits for one. */
 void follows_card() {
   auto session = reset(); pm::lobby::tick(session);
@@ -458,6 +481,6 @@ void wrong_contents_are_named() {
 /** Run deterministic regressions against the production lobby implementation. */
 int main() {
   use_text({"mods/playable_ghost/i18n/default.json"});  // the tape's labels are Playable Ghost's table's
-  tape_on_own_card(); kept_objects_are_held(); click_and_draw(); follows_card(); failure_regression(); wrong_contents_are_named();
+  tape_on_own_card(); kept_objects_are_held(); click_and_draw(); a_volunteer_is_told_once_when_nobody_may_be_the_ghost(); follows_card(); failure_regression(); wrong_contents_are_named();
   pm::lobby::teardown(); std::printf("lobby: %d failures\n", failures); return failures ? 1 : 0;
 }

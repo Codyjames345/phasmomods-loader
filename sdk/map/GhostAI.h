@@ -10,7 +10,17 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "Animator.h"
+#include "Door.h"
+#include "Equipment.h"
+#include "GhostInfo.h"
+#include "LightSwitch.h"
+#include "Photon.h"
+#include "Props.h"
+#include "Sensor.h"
 #include "Transform.h"
+#include "UnityObject.h"
+#include "UnityWorld.h"
 
 namespace pm::map {
 
@@ -34,7 +44,8 @@ inline constexpr pm::sdk::Fact GhostAI_postHuntCooldown_facts[] = {
 
 /// The ghost's AI component (Assembly-CSharp, global namespace), a MonoBehaviourPun. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI{.key = "GhostAI", .confidence = pm::sdk::Confidence::Decompiled,
-                                            .name = "GhostAI", .assembly = "Assembly-CSharp", .ns = ""};
+                                            .name = "GhostAI", .assembly = "Assembly-CSharp", .ns = "",
+                                            .base = &MonoBehaviourPun};
 
 /// The ghost's state, an enum nested in GhostAI (name obfuscated, value names real): idle, wander,
 /// hunting, favouriteRoom and 20 more. ChangeState switches on it to build the state's object. Decompiled.
@@ -122,9 +133,10 @@ inline constexpr pm::sdk::EntryDesc GhostAI_info{.key = "GhostAI.info", .kind = 
                                                  .type = "@GhostInfo"};
 
 /// Sets the ghost up on every client from the host's traits: GhostController.CreateGhost (an RPC)
-/// calls it with its own traits, and it copies them whole into the GhostInfo's, shows the ghost and
-/// runs StartGhost, which on the master calls GhostInfo.SyncValues. It has an alias (see
-/// sdk/systems/ghost-ai.md). Decompiled.
+/// calls it with its own traits, and it copies them whole into the GhostInfo's, switches the ghost's
+/// own GameObject and behaviour back on (GameObject.SetActive and Behaviour.set_enabled, both true,
+/// which shows the ghost's object but writes no renderer), and runs StartGhost, which on the master
+/// calls GhostInfo.SyncValues. It has an alias (see sdk/systems/ghost-ai.md). Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI_Init{.key = "GhostAI.Init", .kind = pm::sdk::Kind::Method,
                                                  .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                  .name = "Init", .params = GhostAI_Init_params};
@@ -134,6 +146,16 @@ inline constexpr pm::sdk::EntryDesc GhostAI_Init{.key = "GhostAI.Init", .kind = 
 inline constexpr pm::sdk::EntryDesc GhostAI_Awake{.key = "GhostAI.Awake", .kind = pm::sdk::Kind::Method,
                                                   .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                   .name = "Awake"};
+
+/// Unity's Update, every frame. On the master it runs the ghost's state machine (unless a flag of Network,
+/// not traced, is set) and once a second records where the ghost stands while its agent moves; while
+/// isHunting is set it also makes the model blink on a timer: when that timer runs out it calls
+/// GhostAI.FlashAppear and re-arms the timer from one of the ghost's three blink interval arrays, the
+/// array chosen by the ghost's type. Outside a hunt it does nothing else to the agent
+/// (sdk/systems/ghost-ai.md, "Moving the ghost outside a hunt"). Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostAI_Update{.key = "GhostAI.Update", .kind = pm::sdk::Kind::Method,
+                                                   .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
+                                                   .name = "Update"};
 
 // Awake stores four floats of the ghost: three are the constant 1, this one the agent's speed it has
 // just set (NavMeshAgent.get_speed after set_speed(1.7)).
@@ -150,8 +172,37 @@ inline constexpr pm::sdk::EntryDesc GhostAI_baseSpeed{.key = "GhostAI.baseSpeed"
                                                       .owner = "GhostAI", .type = "float",
                                                       .facts = GhostAI_baseSpeed_facts};
 
+// Awake stores the constant 1 in three floats of the ghost, the three after baseSpeed. Told apart by their order: the
+// first, the last, and the one that is neither.
+inline constexpr pm::sdk::Fact GhostAI_huntSpeedFactor_facts[] = {
+    {.is = pm::sdk::Fact::Is::StoresConst, .method = "GhostAI.Awake", .value = std::bit_cast<int32_t>(1.0f)}};
+inline constexpr pm::sdk::Fact GhostAI_huntSpeedFactor2_facts[] = {
+    {.is = pm::sdk::Fact::Is::StoresConst, .method = "GhostAI.Awake", .value = std::bit_cast<int32_t>(1.0f)},
+    {.is = pm::sdk::Fact::Is::IsNot, .method = "GhostAI.huntSpeedFactor1"},
+    {.is = pm::sdk::Fact::Is::IsNot, .method = "GhostAI.huntSpeedFactor3"}};
+
+/// The first of three factors the hunt's speed is multiplied by (GhostHuntState.UpdateSpeed, for every ghost type):
+/// Awake sets each to 1, and nothing else in this build writes them (a scan of the game's code for stores to them,
+/// 2026-11-13), so they stay 1 for the whole contract unless a mod changes them. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostAI_huntSpeedFactor1{
+    .key = "GhostAI.huntSpeedFactor1", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .flags = pm::sdk::kFirstOfShape, .owner = "GhostAI", .type = "float", .facts = GhostAI_huntSpeedFactor_facts};
+
+/// The second of the three hunt speed factors (GhostAI.huntSpeedFactor1 says what they do). Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostAI_huntSpeedFactor2{
+    .key = "GhostAI.huntSpeedFactor2", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "GhostAI", .type = "float", .facts = GhostAI_huntSpeedFactor2_facts};
+
+/// The third of the three hunt speed factors (GhostAI.huntSpeedFactor1 says what they do). Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostAI_huntSpeedFactor3{
+    .key = "GhostAI.huntSpeedFactor3", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .flags = pm::sdk::kLastOfShape, .owner = "GhostAI", .type = "float", .facts = GhostAI_huntSpeedFactor_facts};
+
 /// A Photon RPC that starts (true) or ends (false) a hunt on this client. It stores its first
-/// argument to isHunting, and when that is true sets postHuntCooldown to 1. Decompiled.
+/// argument to isHunting, and when that is true sets postHuntCooldown to 1. Its end stops the hunt's
+/// sound, and while the ghost was shown it clears that flag and hides the model through
+/// GhostModel.SetVisibility(false), then stops its particles; its start plays the hunt sound and
+/// counts the hunt in LevelStats. Decompiled (both paths' bodies, build 25811160).
 inline constexpr pm::sdk::EntryDesc GhostAI_Hunting{.key = "GhostAI.Hunting", .kind = pm::sdk::Kind::Method,
                                                     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                     .name = "Hunting", .params = GhostAI_Hunting_params};
@@ -164,7 +215,8 @@ inline constexpr pm::sdk::EntryDesc GhostAI_ChangeState{.key = "GhostAI.ChangeSt
                                                         .params = GhostAI_ChangeState_params};
 
 /// Ends an appearance: when the ghost's shown flag is set (the one Hunting clears as it hides the
-/// model), it sends an RPC with two arguments to every client; otherwise it does nothing. Decompiled.
+/// model), it sends an RPC with two arguments to every client, which GhostAI.MakeGhostAppear answers
+/// with its hide path; otherwise it does nothing. Decompiled (the body, build 25811160).
 inline constexpr pm::sdk::EntryDesc GhostAI_UnAppear{.key = "GhostAI.UnAppear", .kind = pm::sdk::Kind::Method,
                                                      .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                      .name = "UnAppear"};
@@ -400,7 +452,6 @@ inline constexpr pm::sdk::EntryDesc GhostState_ignite{.key = "GhostState.ignite"
 
 inline constexpr const char* GhostAI_GetNearestPlayer_params[] = {"out Player"};
 
-// Mapped for GhostDotsState.GoToNearest's fact.
 /// Gives the living player nearest the ghost, and whether there is one. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI_GetNearestPlayer{
     .key = "GhostAI.GetNearestPlayer", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
@@ -420,8 +471,24 @@ inline constexpr pm::sdk::EntryDesc GhostAI_Appear{.key = "GhostAI.Appear", .kin
                                                    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                    .name = "Appear", .params = GhostAI_Appear_params};
 
+// GhostAI.Update calls FlashAppear on the hunt's blink timer (the entry note says where).
+inline constexpr pm::sdk::Fact GhostAI_FlashAppear_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostAI.Update"}};
+
+/// Makes the model flash: it starts a blink coroutine when a hunt bool of the ghost allows it (the
+/// hunt's start clears that bool; where it is set again was not read), and does nothing otherwise.
+/// GhostAI.Update calls it on the hunt's blink timer, whose gap comes from the ghost's per-type blink
+/// arrays. What the coroutine itself writes to the model was not read. Thread: main.
+/// Unresolved: does nothing. Decompiled (the body, build 25811160).
+inline constexpr pm::sdk::EntryDesc GhostAI_FlashAppear{.key = "GhostAI.FlashAppear", .kind = pm::sdk::Kind::Method,
+                                                        .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
+                                                        .name = "FlashAppear", .facts = GhostAI_FlashAppear_facts};
+
 /// The RPC that shows (true) or hides (false) the ghost on every client: it stores its first
-/// argument in isAppeared when it shows the ghost or the ghost was shown. Decompiled.
+/// argument in isAppeared when it shows the ghost or the ghost was shown, and calls
+/// GhostModel.SetVisibility with that same argument (except for the form variant 3 while a hunt runs,
+/// which keeps the renderers as they are); showing also sets the model's materials and appearance
+/// form, and hiding clears the D.O.T.S. form. Decompiled (the body, build 25811160).
 inline constexpr pm::sdk::EntryDesc GhostAI_MakeGhostAppear{
     .key = "GhostAI.MakeGhostAppear", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostAI", .name = "MakeGhostAppear", .params = GhostAI_MakeGhostAppear_params};
@@ -503,7 +570,7 @@ inline constexpr pm::sdk::EntryDesc GhostAI_interaction{.key = "GhostAI.interact
 inline constexpr pm::sdk::EntryDesc GhostInteraction{.key = "GhostInteraction",
                                                      .confidence = pm::sdk::Confidence::Decompiled,
                                                      .name = "GhostInteraction", .assembly = "Assembly-CSharp",
-                                                     .ns = ""};
+                                                     .ns = "", .base = &MonoBehaviour};
 
 /// Leaves an EMF reading at a thrown or moved object: CreateThrowingEMF(object's PhotonObjectInteract,
 /// the reading's EMF type, a flag, and a range in metres; the game's defaults are objectMoved, false and
@@ -512,9 +579,31 @@ inline constexpr pm::sdk::EntryDesc GhostInteraction_CreateThrowingEMF{
     .key = "GhostInteraction.CreateThrowingEMF", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostInteraction", .name = "CreateThrowingEMF"};
 
+inline constexpr const char* GhostInteraction_CreateInteractionEMF_params[] = {"Vector3", "Quaternion", "int",
+                                                                                 "@EMFType"};
+
+/// Leaves an EMF reading at a point, facing a rotation, through GhostInteraction's own EMF spawn: the overload
+/// of (position, rotation, a number, the reading's EMFType). Door.CreateDoorNoise calls it on the contract ghost's
+/// GhostInteraction with the door's PhotonView number and the door-moved type. Its two other overloads (a
+/// position alone, an object's PhotonObjectInteract) are not mapped. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostInteraction_CreateInteractionEMF{
+    .key = "GhostInteraction.CreateInteractionEMF", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostInteraction", .name = "CreateInteractionEMF",
+    .params = GhostInteraction_CreateInteractionEMF_params};
+
+inline constexpr const char* GhostInteraction_Vector3[] = {"Vector3"};
+
+/// Leaves an EMF reading at a point in the world through GhostInteraction's own EMF spawn: the hunt state's
+/// start calls it on GhostAI.interaction at the ghost's position, on the master. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostInteraction_CreateAppearedEMF{
+    .key = "GhostInteraction.CreateAppearedEMF", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostInteraction", .name = "CreateAppearedEMF",
+    .params = GhostInteraction_Vector3};
+
 /// An EMF reader's reading (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from its
 /// name.
-inline constexpr pm::sdk::EntryDesc EMF{.key = "EMF", .name = "EMF", .assembly = "Assembly-CSharp", .ns = ""};
+inline constexpr pm::sdk::EntryDesc EMF{.key = "EMF", .name = "EMF", .assembly = "Assembly-CSharp", .ns = "",
+                                        .base = &MonoBehaviour};
 
 inline constexpr const char* EMFType_values[] = {"interaction", "objectMoved", "windowKnock", "lightSwitched"};
 
@@ -531,7 +620,8 @@ inline constexpr pm::sdk::EntryDesc EMFType_objectMoved{.key = "EMFType.objectMo
 /// One of the ghost's bodies (Assembly-CSharp, global namespace): its renderers, its Animator and its
 /// sounds. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostModel{.key = "GhostModel", .confidence = pm::sdk::Confidence::Decompiled,
-                                               .name = "GhostModel", .assembly = "Assembly-CSharp", .ns = ""};
+                                               .name = "GhostModel", .assembly = "Assembly-CSharp", .ns = "",
+                                               .base = &MonoBehaviourPun};
 
 /// The model's Animator, which plays its walk: GhostModel's one Animator field. It may sit on a child
 /// of the model. Decompiled.
@@ -543,7 +633,8 @@ inline constexpr pm::sdk::EntryDesc GhostModel_animator{.key = "GhostModel.anima
 /// The ghost's interactions and abilities (Assembly-CSharp, global namespace), a MonoBehaviour beside
 /// its GhostAI. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity{.key = "GhostActivity", .confidence = pm::sdk::Confidence::Decompiled,
-                                                  .name = "GhostActivity", .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .name = "GhostActivity", .assembly = "Assembly-CSharp", .ns = "",
+                                                  .base = &MonoBehaviour};
 
 /// Whether the Raiju's electronics sensor finds running electronics near the ghost, which its hunt speed
 /// reads: GhostActivity's one public bool. Inferred: from the class dump.
@@ -556,28 +647,32 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_electronicsSensor{
     .key = "GhostActivity.electronicsSensor", .kind = pm::sdk::Kind::Field, .owner = "GhostActivity",
     .name = "electronicsSensor"};
 
+/// Pulses the electronics sensor (GhostActivity.electronicsSensor) through its virtual PulseAll, so that
+/// GhostActivity.nearElectronics is fresh. The hunt's start (after it sends GhostAI.Hunting and locks the
+/// exits) and the hunt's speed update run it on the master, and so do helpers of the idle state outside
+/// hunts. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostActivity_UpdateElectronics{
+    .key = "GhostActivity.UpdateElectronics", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "UpdateElectronics"};
+
 inline constexpr const char* GhostActivity_bool[] = {"bool"};
-// GhostActivity's private bool(bool) methods roll its interactions. Two that are called compare the
-// behaviour type with the Mare's (the second roll keeps the Mare from flickering); only the light chance
-// calls GhostAI.ChangeState, its look-alike look-alikes of it.
-inline constexpr pm::sdk::Fact GhostActivity_lightChance_facts[] = {
-    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Mare"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostAI.ChangeState"}};
+inline constexpr const char* GhostActivity_TryInteractWithLightSwitch_params[] = {"LightSwitch", "bool"};
 
-/// The ghost's light chance, run from its sensor's pulse handlers: its first draw is a roll of
-/// Random.RandomRangeInt(0, 100) against 25, or 10 for the Deildegast; past it, it takes a light switch its
-/// sensor detects, and a second draw (0 to 4) chooses GhostState.light or, unless a Mare, GhostState.flicker.
+/// The light half of the ghost's interaction, TryInteractWithLightSwitch(switch, force): false at once for a null or
+/// destroyed switch; otherwise a draw of 0 to 4 chooses GhostState.flicker above 2 (but GhostState.light for the Mare
+/// (6)) and GhostState.light otherwise, and it runs GhostAI.ChangeState with that state and the switch's
+/// PhotonObjectInteract, passing `force`. True when it did. PulseInteraction calls it after its light roll.
 /// Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostActivity_lightChance{.key = "GhostActivity.lightChance",
-                                                              .kind = pm::sdk::Kind::Method,
-                                                              .confidence = pm::sdk::Confidence::Decompiled,
-                                                              .owner = "GhostActivity",
-                                                              .type = "bool", .params = GhostActivity_bool,
-                                                              .facts = GhostActivity_lightChance_facts};
+inline constexpr pm::sdk::EntryDesc GhostActivity_TryInteractWithLightSwitch{
+    .key = "GhostActivity.TryInteractWithLightSwitch", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "TryInteractWithLightSwitch",
+    .params = GhostActivity_TryInteractWithLightSwitch_params};
 
-/// The ghost's prop chance: with props in its sensor, its first draw is a roll of
-/// Random.RandomRangeInt(0, 100) against 100 (20 for the Poltergeist, 85 for the Deildegast); past it the
-/// Poltergeist throws one and other types interact with one. True when it did. Decompiled.
+/// The ghost's prop chance, InteractWithARandomProp(force): with props in its interaction sensor, a roll of
+/// Random.RandomRangeInt(0, 100) against 100 (85 for the Deildegast (30)); past it the Poltergeist (3) draws again
+/// and above 49 throws a prop (GetPropToThrow, GhostState.throwing), and otherwise, as other types always do, the
+/// ghost interacts with one of the props it detects. True when it acted. PulseInteraction calls it last.
+/// Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomProp{
     .key = "GhostActivity.InteractWithARandomProp", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomProp",
@@ -599,26 +694,46 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_NormalInteraction{
     .params = GhostActivity_bool};
 
 /// A door the ghost's door sensor (interactionSensor) detects now, at random, never the front door (in a
-/// hunt only one marked as a hunt door), or null. Its callers are the idle door chance (doorChance) and
-/// the hunt state. Decompiled.
+/// hunt only one marked as a hunt door), or null. Its callers are the pulse's door roll (PulseInteraction),
+/// InteractWithARandomDoor and the hunt state. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_GetDoorToOpen{.key = "GhostActivity.GetDoorToOpen",
                                                                 .kind = pm::sdk::Kind::Method,
                                                                 .confidence = pm::sdk::Confidence::Decompiled,
-                                                                .owner = "GhostActivity", .name = "GetDoorToOpen"};
+                                                                .owner = "GhostActivity", .name = "GetDoorToOpen",
+                                                                .type = "@Door"};
 
-// GhostActivity's private bool() methods roll its interactions. Two call GetDoorToOpen or a twin of it:
-// the door chance, which the sensor's pulse handlers call, and an uncalled copy of it.
-inline constexpr pm::sdk::Fact GhostActivity_doorChance_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.GetDoorToOpen"}, {.is = pm::sdk::Fact::Is::Called}};
+/// A door chance on its own, InteractWithARandomDoor(): a roll of 0 to 100 against 25 (30 for the Deogen (22) and the
+/// Thaye (23), 10 for the Deildegast (30)) and, past it, GetDoorToOpen and GhostAI.ChangeState(GhostState.door) on
+/// the door's PhotonObjectInteract. True when it did. On build 26953584 only the voice command that closes a door
+/// calls it; the ghost's own door roll is PulseInteraction's. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomDoor{
+    .key = "GhostActivity.InteractWithARandomDoor", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomDoor",
+    .type = "bool"};
 
-/// The ghost's idle door chance, run from its sensor's pulse handlers after TryInteract: by a roll and the
-/// ghost's type it asks GetDoorToOpen for a door and, when one is found, runs GhostAI.ChangeState(door) on
-/// the door's PhotonObjectInteract. True when it did. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostActivity_doorChance{.key = "GhostActivity.doorChance",
-                                                             .kind = pm::sdk::Kind::Method,
-                                                             .confidence = pm::sdk::Confidence::Decompiled,
-                                                             .owner = "GhostActivity",
-                                                             .type = "bool", .facts = GhostActivity_doorChance_facts};
+// The one void() method of the class that calls the door pick itself and the prop chance; its look-alikes call
+// the door pick's look-alike.
+inline constexpr pm::sdk::Fact GhostActivity_PulseInteraction_facts[] = {
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.GetDoorToOpen"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.InteractWithARandomProp"}};
+
+/// The ghost's interaction after each pulse of its interaction sensor (the sensor's RangeSensor.onPulsed handler, so
+/// it runs inside NormalInteraction and TryInteract's pulse). It does nothing while a flag of the activity is set,
+/// while the ghost hunts (GhostAI.isHunting) or while it is in GhostState.GhostAbility. With nothing detected, or
+/// for the Shade (8) while a player is in the ghost's room (LevelController.currentGhostRoom,
+/// LevelRoom.AnyPlayersInRoom), it runs GhostAI.ChangeState(GhostState.favouriteRoom). Otherwise, in order, each
+/// step ending it when it acts: the Poltergeist (3) rolls 0 to 100 against 20 to throw a prop (GetPropToThrow,
+/// GhostState.throwing); a door roll of Random.RandomRangeInt(0, 100) against 25 (30 for the Deogen (22) and the
+/// Thaye (23), 10 for the Deildegast (30)) takes GetDoorToOpen's door (GhostState.door); a light roll against 25
+/// (10 for the Deildegast) takes a light switch the sensor detects (TryInteractWithLightSwitch); then the prop
+/// chance (InteractWithARandomProp); else GhostState.favouriteRoom. The throw, door, light and prop steps pass the
+/// force NormalInteraction kept. The Poltergeist's throw roll calls the engine's random function directly, so a
+/// hook on Random.RandomRangeInt does not see it. On build 25811160 the door and light rolls were methods of their
+/// own. Name obfuscated. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostActivity_PulseInteraction{
+    .key = "GhostActivity.PulseInteraction", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .type = "void",
+    .facts = GhostActivity_PulseInteraction_facts};
 
 /// The ghost's interaction sensor, a RangeSensor: GhostActivity's one public RangeSensor (the other,
 /// electronicsSensor, is private). TryInteract pulses it where the ghost stands; GetDoorToOpen and the
@@ -654,7 +769,8 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_GhostAbility{
 inline constexpr pm::sdk::EntryDesc GhostActivity_GetPropToThrow{.key = "GhostActivity.GetPropToThrow",
                                                                  .kind = pm::sdk::Kind::Method,
                                                                  .confidence = pm::sdk::Confidence::Decompiled,
-                                                                 .owner = "GhostActivity", .name = "GetPropToThrow"};
+                                                                 .owner = "GhostActivity", .name = "GetPropToThrow",
+                                                                 .type = "@Prop"};
 
 inline constexpr const char* GhostActivity_throwable_params[] = {"@Prop"};
 inline constexpr pm::sdk::Fact GhostActivity_throwable_facts[] = {
@@ -678,10 +794,27 @@ inline constexpr pm::sdk::EntryDesc GhostAI_vision{.key = "GhostAI.vision", .kin
                                                    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                    .type = "@LOSSensor"};
 
-/// The model's renderers, a Renderer[]: GhostModel.SetVisibility switches each one's enabled. Inferred:
-/// from its name.
-inline constexpr pm::sdk::EntryDesc GhostModel_renderers{.key = "GhostModel.renderers", .kind = pm::sdk::Kind::Field,
+inline constexpr const char* GhostModel_SetVisibility_params[] = {"bool"};
+
+/// The model's renderers, a Renderer[]: GhostModel.SetVisibility writes Renderer.set_enabled to each
+/// element, and GhostAI's model field holds the model that owns them. Decompiled (both bodies, build
+/// 25811160).
+inline constexpr pm::sdk::EntryDesc GhostModel_renderers{.key = "GhostModel.renderers",
+                                                         .kind = pm::sdk::Kind::Field,
+                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                          .owner = "GhostModel", .name = "myRends"};
+
+/// Switches the whole model on or off: writes Renderer.set_enabled to every element of
+/// GhostModel.renderers at once (an absolute write, whatever it was before). This is the game's one
+/// renderer-level show/hide: the show/hide RPC GhostAI.MakeGhostAppear calls it with its own bool,
+/// the hunt's end (GhostAI.Hunting's false path) calls it with false when the ghost was shown, and
+/// GhostModel.Disable calls it with false before resetting the materials. A mod that wants the model
+/// off and on should call this rather than the renderers one by one. Thread: main.
+/// Unresolved: does nothing. Decompiled (the body, build 25811160).
+inline constexpr pm::sdk::EntryDesc GhostModel_SetVisibility{
+    .key = "GhostModel.SetVisibility", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostModel", .name = "SetVisibility",
+    .params = GhostModel_SetVisibility_params};
 
 /// The model's own sounds, a List<AudioClip>: GhostModel's one field of that type. Inferred: from the
 /// class dump.
@@ -703,6 +836,9 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_TwinInteraction{
     .owner = "GhostActivity", .name = "TwinInteraction", .params = GhostActivity_bool};
 
 }  // namespace pm::map
+
+// After the entries: GhostSenses.h reaches this header too, through Footstep.h (a cycle the map's layout allows; sdk/internals/mapping.md)
+#include "GhostSenses.h"
 
 /// @file
 /// @brief The game API for GhostAI (sdk/api/game_api.h).
@@ -729,23 +865,26 @@ struct GhostAI {
   static constexpr pm::api::Field<pm::map::GhostAI_obamboAggressive, bool> obamboAggressive{};
   /// The props the Deildegast has moved, a HashSet (count them with pm::api::count): movedProps.get(ghost).
   /// Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_movedProps, void*> movedProps{};
+  static constexpr pm::api::Field<pm::map::GhostAI_movedProps, pm::api::Object> movedProps{};
   /// Where it hears from, a Transform: head.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_head, void*> head{};
+  static constexpr pm::api::Field<pm::map::GhostAI_head, pm::api::Ref<pm::map::Transform>> head{};
   /// A Banshee's target, or null: bansheeTarget.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_bansheeTarget, void*> bansheeTarget{};
+  static constexpr pm::api::Field<pm::map::GhostAI_bansheeTarget, pm::api::Object> bansheeTarget{};
   /// Whether it may wander: canWander.get(ghost). Unresolved: false.
   static constexpr pm::api::Field<pm::map::GhostAI_canWander, bool> canWander{};
   /// Whether its roll and wanders go to its favourite room instead: stayHome.get(ghost). Unresolved: false.
   static constexpr pm::api::Field<pm::map::GhostAI_stayHome, bool> stayHome{};
+  /// Whether the hunt's extra speed multiplier is in (the Blood Moon and the Hermit card both set it):
+  /// speedFlag.get(ghost). Unresolved: false.
+  static constexpr pm::api::Field<pm::map::GhostAI_speedFlag, bool> speedFlag{};
   /// Whether the idle roll's actions are not held back (the Tower card): interactionBoost.get(ghost).
   /// Unresolved: false.
   static constexpr pm::api::Field<pm::map::GhostAI_interactionBoost, bool> interactionBoost{};
   /// Its hearing, a GhostHearing: hearing.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_hearing, void*> hearing{};
+  static constexpr pm::api::Field<pm::map::GhostAI_hearing, pm::api::Ref<pm::map::GhostHearing>> hearing{};
   /// The parts of players its sight keeps, nearest first, a List<PlayerLOSTarget>: sightTargets.get(ghost).
   /// Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_sightTargets, void*> sightTargets{};
+  static constexpr pm::api::Field<pm::map::GhostAI_sightTargets, pm::api::Object> sightTargets{};
   /// The GhostAI type: klass(), is(obj), type_object(), make() and make_array(n). Unresolved: null
   /// and false.
   static constexpr pm::api::Type<pm::map::GhostAI> type{};
@@ -754,55 +893,62 @@ struct GhostAI {
   static constexpr pm::api::Field<pm::map::GhostAI_state, int32_t> state{};
   /// The ghost's NavMeshAgent, a managed reference: agent.get(ghost); agent.set goes through the GC
   /// write barrier. Unresolved: reads null, writes nothing.
-  static constexpr pm::api::Field<pm::map::GhostAI_agent, void*> agent{};
+  static constexpr pm::api::Field<pm::map::GhostAI_agent, pm::api::Ref<pm::map::NavMeshAgent>> agent{};
   /// Its state machine: stateMachine.get(ghost), for GhostStateMachine::current. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_stateMachine, void*> stateMachine{};
+  static constexpr pm::api::Field<pm::map::GhostAI_stateMachine, pm::api::Ref<pm::map::GhostStateMachine>> stateMachine{};
   /// Whether a hunt is on: isHunting.get(ghost). Unresolved: reads false, writes nothing.
   static constexpr pm::api::Field<pm::map::GhostAI_isHunting, bool> isHunting{};
   /// Set when a hunt starts, cleared by Awake (the post-hunt cooldown): postHuntCooldown.get(ghost).
   /// Unresolved: reads false, writes nothing.
   static constexpr pm::api::Field<pm::map::GhostAI_postHuntCooldown, bool> postHuntCooldown{};
   /// The ghost's GhostInfo, a managed reference: info.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_info, void*> info{};
+  static constexpr pm::api::Field<pm::map::GhostAI_info, pm::api::Ref<pm::map::GhostInfo>> info{};
   /// The ghost's base hunt speed in metres a second (1.7 from Awake): baseSpeed.get(ghost).
   /// Unresolved: 0.
   static constexpr pm::api::Field<pm::map::GhostAI_baseSpeed, float> baseSpeed{};
+  /// The first of three factors a hunt's speed is multiplied by (1 from Awake, and nothing in the game changes them):
+  /// huntSpeedFactor1.get(ghost). Unresolved: 0.
+  static constexpr pm::api::Field<pm::map::GhostAI_huntSpeedFactor1, float> huntSpeedFactor1{};
+  /// The second hunt speed factor: huntSpeedFactor2.get(ghost). Unresolved: 0.
+  static constexpr pm::api::Field<pm::map::GhostAI_huntSpeedFactor2, float> huntSpeedFactor2{};
+  /// The third hunt speed factor: huntSpeedFactor3.get(ghost). Unresolved: 0.
+  static constexpr pm::api::Field<pm::map::GhostAI_huntSpeedFactor3, float> huntSpeedFactor3{};
   /// Sets the ghost up from the host's traits: Init(ghost, traits), `traits` pointing at a GhostTraits
   /// (passed by address, as the x64 convention passes a struct). A mod usually hooks it. Unresolved:
   /// does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_Init, void(void*, void*)> Init{};
+  static constexpr pm::api::Method<pm::map::GhostAI_Init, void(pm::api::Ref<pm::map::GhostAI>, void*)> Init{};
   /// Unity's Awake: Awake(ghost). The game calls it once; a mod usually hooks it rather than calls
   /// it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_Awake, void(void*)> Awake{};
+  static constexpr pm::api::Method<pm::map::GhostAI_Awake, void(pm::api::Ref<pm::map::GhostAI>)> Awake{};
   /// The Photon RPC that starts (true) or ends (false) a hunt on this client, its body run directly:
   /// Hunting(ghost, start, number, info), `info` pointing at a PhotonMessageInfo. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_Hunting, void(void*, bool, int32_t, const void*)> Hunting{};
+  static constexpr pm::api::Method<pm::map::GhostAI_Hunting, void(pm::api::Ref<pm::map::GhostAI>, bool, int32_t, const void*)> Hunting{};
   /// Changes the ghost's state: ChangeState(ghost, state, interact, force), with a GhostState number,
   /// a PhotonObjectInteract or null, and whether to force the change. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_ChangeState, void(void*, int32_t, void*, bool)> ChangeState{};
+  static constexpr pm::api::Method<pm::map::GhostAI_ChangeState, void(pm::api::Ref<pm::map::GhostAI>, int32_t, pm::api::Ref<pm::map::PhotonObjectInteract>, bool)> ChangeState{};
   /// Ends an appearance on every client (an RPC) when the ghost is showing itself: UnAppear(ghost).
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_UnAppear, void(void*)> UnAppear{};
+  static constexpr pm::api::Method<pm::map::GhostAI_UnAppear, void(pm::api::Ref<pm::map::GhostAI>)> UnAppear{};
   /// Turns the ghost to face a player, on this client only: LookAtPlayer(ghost, player). Unresolved:
   /// does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_LookAtPlayer, void(void*, void*)> LookAtPlayer{};
+  static constexpr pm::api::Method<pm::map::GhostAI_LookAtPlayer, void(pm::api::Ref<pm::map::GhostAI>, pm::api::Object)> LookAtPlayer{};
   /// Stops the ghost wandering for `seconds`: TemporarilyStopWander(ghost, seconds). Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_TemporarilyStopWander, void(void*, float)> TemporarilyStopWander{};
+  static constexpr pm::api::Method<pm::map::GhostAI_TemporarilyStopWander, void(pm::api::Ref<pm::map::GhostAI>, float)> TemporarilyStopWander{};
   /// The Banshee's new target, other than `player`: SetNewBansheeTarget(ghost, player), on the master.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_SetNewBansheeTarget, void(void*, void*)> SetNewBansheeTarget{};
+  static constexpr pm::api::Method<pm::map::GhostAI_SetNewBansheeTarget, void(pm::api::Ref<pm::map::GhostAI>, pm::api::Object)> SetNewBansheeTarget{};
   /// Shows the ghost on every client unless it shows itself already: Appear(ghost, form), -1 for the
   /// game's pick of form. A mod usually hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_Appear, void(void*, int32_t)> Appear{};
+  static constexpr pm::api::Method<pm::map::GhostAI_Appear, void(pm::api::Ref<pm::map::GhostAI>, int32_t)> Appear{};
   /// The RPC that shows or hides the ghost, its body run directly: MakeGhostAppear(ghost, show, form,
   /// info), `info` pointing at a PhotonMessageInfo. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostAI_MakeGhostAppear, void(void*, bool, int32_t, const void*)>
+  static constexpr pm::api::Method<pm::map::GhostAI_MakeGhostAppear, void(pm::api::Ref<pm::map::GhostAI>, bool, int32_t, const void*)>
       MakeGhostAppear{};
   /// Makes the coroutine that holds the ghost's hunts off for a while: StopGhostFromHunting(ghost), an
   /// IEnumerator its caller starts. A mod usually hooks it. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostAI_StopGhostFromHunting, void*(void*)> StopGhostFromHunting{};
+  static constexpr pm::api::Method<pm::map::GhostAI_StopGhostFromHunting, pm::api::Object(pm::api::Ref<pm::map::GhostAI>)> StopGhostFromHunting{};
   /// Whether the ghost shows itself: isAppeared.get(ghost). Unresolved: reads false, writes nothing.
   static constexpr pm::api::Field<pm::map::GhostAI_isAppeared, bool> isAppeared{};
   /// Whether the ghost's hunts are held off (incense, a Monkey Paw wish): huntsHeldOff.get(ghost).
@@ -810,24 +956,24 @@ struct GhostAI {
   static constexpr pm::api::Field<pm::map::GhostAI_huntsHeldOff, bool> huntsHeldOff{};
   /// The incense that smudged it in this hunt, a WhiteSage, or null: smudge.get(ghost). Unresolved:
   /// null.
-  static constexpr pm::api::Field<pm::map::GhostAI_smudge, void*> smudge{};
+  static constexpr pm::api::Field<pm::map::GhostAI_smudge, pm::api::Ref<pm::map::WhiteSage>> smudge{};
   /// The Onryo's count of flames blown out; at 3 the idle state starts a hunt (see
   /// GhostIdleState.Execute): flamesBlownOut.get(ghost). Unresolved: reads 0, writes nothing.
   static constexpr pm::api::Field<pm::map::GhostAI_flamesBlownOut, int32_t> flamesBlownOut{};
   /// Its GhostActivity: activity.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_activity, void*> activity{};
+  static constexpr pm::api::Field<pm::map::GhostAI_activity, pm::api::Ref<pm::map::GhostActivity>> activity{};
   /// The model it wears now, a GhostModel: model.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_model, void*> model{};
+  static constexpr pm::api::Field<pm::map::GhostAI_model, pm::api::Ref<pm::map::GhostModel>> model{};
   /// Its GhostInteraction: interaction.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_interaction, void*> interaction{};
+  static constexpr pm::api::Field<pm::map::GhostAI_interaction, pm::api::Ref<pm::map::GhostInteraction>> interaction{};
   /// Its vision, a LOSSensor: vision.get(ghost). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostAI_vision, void*> vision{};
+  static constexpr pm::api::Field<pm::map::GhostAI_vision, pm::api::Ref<pm::map::LOSSensor>> vision{};
 };
 
 /// What the ghost leaves where it touches things. `interaction` below is the GhostInteraction.
 struct GhostInteraction {
   /// CreateThrowingEMF(interaction, objectInteract, emfType, flag, range). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostInteraction_CreateThrowingEMF, void(void*, void*, int32_t, bool, float)>
+  static constexpr pm::api::Method<pm::map::GhostInteraction_CreateThrowingEMF, void(pm::api::Ref<pm::map::GhostInteraction>, pm::api::Object, int32_t, bool, float)>
       CreateThrowingEMF{};
 };
 
@@ -843,44 +989,59 @@ struct GhostModel {
   /// Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::GhostModel> type{};
   /// The model's Animator: animator.get(model). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostModel_animator, void*> animator{};
+  static constexpr pm::api::Field<pm::map::GhostModel_animator, pm::api::Ref<pm::map::Animator>> animator{};
   /// Its renderers, a Renderer[]: renderers.get(model). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostModel_renderers, void*> renderers{};
+  static constexpr pm::api::Field<pm::map::GhostModel_renderers, pm::api::Object> renderers{};
+  /// SetVisibility(model, on): writes Renderer.set_enabled to every renderer, as the game's own
+  /// show/hide does. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::GhostModel_SetVisibility, void(pm::api::Ref<pm::map::GhostModel>, bool)>
+      set_visibility{};
   /// Its own sounds, a List<AudioClip>: sounds.get(model). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostModel_sounds, void*> sounds{};
+  static constexpr pm::api::Field<pm::map::GhostModel_sounds, pm::api::Object> sounds{};
 };
 
 /// The ghost's interactions. `activity` below is the GhostActivity.
 struct GhostActivity {
-  /// The light chance: lightChance(activity, force). A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_lightChance, bool(void*, bool)> lightChance{};
+  /// The ghost's interaction after a pulse of its sensor: PulseInteraction(activity), its door, light and prop
+  /// chances (map note). A mod usually hooks it. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::GhostActivity_PulseInteraction, void(pm::api::Ref<pm::map::GhostActivity>)>
+      PulseInteraction{};
+  /// TryInteractWithLightSwitch(activity, lightSwitch, force): the light or flicker on that switch. True when it
+  /// acted. A mod usually hooks it. Unresolved: false.
+  static constexpr pm::api::Method<pm::map::GhostActivity_TryInteractWithLightSwitch,
+                                   bool(pm::api::Ref<pm::map::GhostActivity>, pm::api::Ref<pm::map::LightSwitch>, bool)>
+      TryInteractWithLightSwitch{};
   /// The prop chance: InteractWithARandomProp(activity, force). A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_InteractWithARandomProp, bool(void*, bool)>
+  static constexpr pm::api::Method<pm::map::GhostActivity_InteractWithARandomProp, bool(pm::api::Ref<pm::map::GhostActivity>, bool)>
       InteractWithARandomProp{};
   /// Whether the Raiju's sensor finds running electronics: nearElectronics.get(activity). Unresolved: false.
   static constexpr pm::api::Field<pm::map::GhostActivity_nearElectronics, bool> nearElectronics{};
   /// The Raiju's electronics sensor, a RangeSensor: electronicsSensor.get(activity). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostActivity_electronicsSensor, void*> electronicsSensor{};
+  static constexpr pm::api::Field<pm::map::GhostActivity_electronicsSensor, pm::api::Object> electronicsSensor{};
+  /// UpdateElectronics(activity): pulses the electronics sensor, as a hunt's start and the idle state do. A mod
+  /// usually hooks it. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::GhostActivity_UpdateElectronics, void(pm::api::Ref<pm::map::GhostActivity>)> UpdateElectronics{};
   /// One interaction attempt of the ghost's own: TryInteract(activity). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostActivity_TryInteract, void(void*)> TryInteract{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_TryInteract, void(pm::api::Ref<pm::map::GhostActivity>)> TryInteract{};
   /// One pulse of its interaction sensor: NormalInteraction(activity, force). A mod usually hooks it.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostActivity_NormalInteraction, void(void*, bool)> NormalInteraction{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_NormalInteraction, void(pm::api::Ref<pm::map::GhostActivity>, bool)> NormalInteraction{};
   /// GetDoorToOpen(activity): a door, or null. A mod usually hooks it. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostActivity_GetDoorToOpen, void*(void*)> GetDoorToOpen{};
-  /// The idle door chance: doorChance(activity). A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_doorChance, bool(void*)> doorChance{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_GetDoorToOpen, pm::api::Ref<pm::map::Door>(pm::api::Ref<pm::map::GhostActivity>)> GetDoorToOpen{};
+  /// A door chance on its own: InteractWithARandomDoor(activity). True when it acted. Unresolved: false.
+  static constexpr pm::api::Method<pm::map::GhostActivity_InteractWithARandomDoor, bool(pm::api::Ref<pm::map::GhostActivity>)>
+      InteractWithARandomDoor{};
   /// Its interaction sensor, a RangeSensor: interactionSensor.get(activity). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostActivity_interactionSensor, void*> interactionSensor{};
+  static constexpr pm::api::Field<pm::map::GhostActivity_interactionSensor, pm::api::Ref<pm::map::RangeSensor>> interactionSensor{};
   /// The sensor's box half extents: sensorBox.get(activity). Unresolved: zeros.
   static constexpr pm::api::Field<pm::map::GhostActivity_sensorBox, Vector3> sensorBox{};
   /// GetPropToThrow(activity): the Prop the ghost would throw now, or null. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostActivity_GetPropToThrow, void*(void*)> GetPropToThrow{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_GetPropToThrow, pm::api::Ref<pm::map::Prop>(pm::api::Ref<pm::map::GhostActivity>)> GetPropToThrow{};
   /// throwable(activity, prop): GetPropToThrow's test of one Prop. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_throwable, bool(void*, void*)> throwable{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_throwable, bool(pm::api::Ref<pm::map::GhostActivity>, pm::api::Ref<pm::map::Prop>)> throwable{};
   /// TwinInteraction(activity, flag): the Twins' second interaction, an IEnumerator to start with
   /// phasmo::MonoBehaviour::StartCoroutine. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostActivity_TwinInteraction, void*(void*, bool)> TwinInteraction{};
+  static constexpr pm::api::Method<pm::map::GhostActivity_TwinInteraction, pm::api::Object(pm::api::Ref<pm::map::GhostActivity>, bool)> TwinInteraction{};
 };
 
 /// The ghost's states: the numbers GhostAI::state holds and GhostAI::ChangeState takes.

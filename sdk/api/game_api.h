@@ -23,13 +23,22 @@
 /// **A call of a game method is never virtual:** it runs the body the map entry names, even when the
 /// object's class overrides it. Method::virtual_call runs the override, as C# calls a virtual method.
 ///
+/// **Handles:** where a wrapper names a game object, its parameter, return or field type is a typed
+/// handle (sdk/api/ref.h): `pm::api::Ref<D>` for a mapped type, `pm::api::Object` for any managed
+/// object. The game itself never sees one: every call, and every hook, crosses the boundary with the
+/// raw pointers, the wrapper converting at its own boundary (MSVC x64 returns a class with a
+/// constructor through a hidden pointer, so a game function must always be called, and hooked, with
+/// raw types). Code that still keeps a game object as a void* compiles through a transitional bridge
+/// (an Object constructor, a handle's `operator void*`, and a raw overload on each handle-taking
+/// wrapper), which is removed in part 5 of the typed-handle migration.
+///
 /// **Failure:** when an entry did not resolve anyway (an optional one, or the mod was not bound),
 /// nothing jumps to null: a call, a read or a write logs "<key> is not available in this game build"
 /// once and returns the type's default value (0, false, null) or does nothing.
 ///
-/// **Lifetime:** a managed reference a wrapper gives (a void* read from a field or returned by a call,
-/// a type object, a new object or array) is valid for the current frame only. Do not keep it across
-/// frames: keep the object in a pm::api::Held (held.h) instead.
+/// **Lifetime:** a managed reference a wrapper gives (a handle read from a field or returned by a
+/// call, a type object, a new object or array) is valid for the current frame only. Do not keep it
+/// across frames: keep the object in a pm::api::Held (held.h) instead.
 ///
 /// **Threading:** everything here runs on Unity's main thread, where the host calls pmmod_start and
 /// pmmod_tick, except the registration a wrapper makes while the mod's DLL loads. Each "logged once"
@@ -49,14 +58,36 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "entry.h"
+#include "held.h"
 #include "hooks.h"
 #include "mod_api.h"
+#include "ref.h"
+
+namespace pm::map {
+// The engine function that frees an array an icall handed back in memory it owns (take_array below).
+extern const pm::sdk::EntryDesc BindingsAllocator_FreeNativeOwnedMemory;  // defined in UnityObject.h
+}  // namespace pm::map
 
 namespace pm::api {
+
+/// Unity's UnityEngine.Bindings.BlittableArrayWrapper: how an engine function hands back an array since Unity 6, as
+/// an `out` param (Cloth.get_vertices_Injected). Read it with take_array, which copies the elements and frees what
+/// the engine allocated. The fields, in this order and at these places, are what the engine writes and the engine's
+/// own BlittableArrayWrapper.Unmarshal reads (the 6000.0.71f1 player's UnityEngine.CoreModule).
+/// @since SDK 2.8
+struct BlittableArrayWrapper {
+  void* data = nullptr;     ///< the first element; with updateFlags 3, the engine's own memory (see updateFlags)
+  int32_t size = 0;         ///< the number of elements
+  int32_t updateFlags = 0;  ///< what the engine did: 0 nothing, 1 or 2 the elements at `data`, 3 memory the engine
+                            ///< owns at `data` whose first field points to the elements (freed by take_array), 4 an
+                            ///< empty array, 5 null
+};
 
 namespace detail {
 
@@ -89,9 +120,10 @@ struct Registration {
 
 // The number of arguments a wrapper of the entry D takes, or -1 when the map does not say: the
 // entry's params, after the object for an instance member. A method named without params is
-// matched at any arity, so its count is unknown; one found by shape without params takes none.
+// matched at any arity, so its count is unknown; one found by shape without params takes none. An
+// icall's params are its extern's exactly, so an icall without params takes none (but its `this`).
 constexpr int arity(const sdk::EntryDesc& d) {
-  if (d.params.empty() && d.name) return -1;
+  if (d.params.empty() && d.name && d.kind != sdk::Kind::Icall) return -1;
   return static_cast<int>(d.params.size()) + ((d.flags & sdk::kStatic) ? 0 : 1);
 }
 
@@ -130,11 +162,61 @@ const void* virtual_method(const void* obj, const char* methodKey);
 bool copy_settings(const char* typeKey, void* dst, const void* src);
 uint32_t fields_of_type(const char* typeKey, const void* obj, const char* fieldTypeKey, bool arrayOf, void** out,
                         uint32_t max);
-// The object a virtual call is made on: an instance method's first argument.
+// The object a virtual call is made on: an instance method's first argument, already brought through
+// to_raw by the caller, so a handle arrives as the void* it holds.
 template <class Obj, class... Rest>
 const void* object_of(Obj obj, Rest...) {
   static_assert(std::is_pointer_v<Obj>, "an instance method's first parameter is the object, a pointer");
   return obj;
+}
+
+// The conversions behind the wrappers (ruling 1, typed handles part 2a): a wrapper's R or A may be
+// Ref<D> or Object (is_handle_v, ref.h), and the game's own signature, and a hook body's, always
+// names raw_t of them: void* for a handle, the type itself otherwise.
+template <class T>
+using raw_t = std::conditional_t<is_handle_v<T>, void*, T>;
+// The game's argument for a wrapper's argument: a handle's raw reference, or the value itself.
+template <class T>
+constexpr raw_t<T> to_raw(T x) {
+  if constexpr (is_handle_v<T>) return x.raw();
+  else return x;
+}
+// The wrapper's type for a raw result or argument: a handle wrapping it, or it unchanged.
+template <class T>
+constexpr T from_raw(raw_t<T> raw) {
+  if constexpr (is_handle_v<T>) return T::unchecked(raw);
+  else return raw;
+}
+// One argument the transitional raw overload of a handle-taking wrapper accepts where its parameter A
+// is a handle (removed in part 5): exactly void*, const void*, nullptr_t, pm::api::Held or
+// pm::api::Object (named by is_same after stripping cv and reference, never any "class convertible
+// to void*": a HeldRef of an unrelated type, or a Ref of one, stays refused where A is another
+// handle - that is the point of the handles). The Object case is an unchecked downcast, present only
+// because some map entries answer Object while the next wrapper names a handle: their return is
+// recorded as Object (Network.localPlayer, PlayerSpot.player, AssetBundle.LoadAsset) or could not be
+// typed, the return class sharing its short name with another game class as
+// LOSSensor.get_InputSensor's Sensor does. For any other A, anything convertible to A.
+template <class P, class A>
+concept RawBridgeArg =
+  (is_handle_v<A> && (std::is_same_v<std::remove_cvref_t<P>, void*> ||
+                      std::is_same_v<std::remove_cvref_t<P>, const void*> ||
+                      std::is_same_v<std::remove_cvref_t<P>, std::nullptr_t> ||
+                      std::is_same_v<std::remove_cvref_t<P>, Held> ||
+                      std::is_same_v<std::remove_cvref_t<P>, Object>)) ||
+  (!is_handle_v<A> && std::is_convertible_v<P, A>);
+// Converts one raw bridge argument to the wrapper's parameter type A. A forwarding reference because
+// a Held cannot be copied.
+template <class A, class P>
+constexpr A raw_bridge_to(P&& p) {
+  if constexpr (is_handle_v<A>) {
+    using Bare = std::remove_cvref_t<P>;
+    if constexpr (std::is_same_v<Bare, std::nullptr_t>) return A{};
+    else if constexpr (std::is_same_v<Bare, const void*>) return from_raw<A>(const_cast<void*>(p));
+    else if constexpr (std::is_same_v<Bare, Object>) return from_raw<A>(p.raw());  // transitional: unchecked
+    else return from_raw<A>(static_cast<void*>(p));  // void* or Held (its operator void*)
+  } else {
+    return static_cast<A>(p);
+  }
 }
 // Hooks bodies 0 to n - 1 of the method entry `key` through the host contract's hook_body, where n
 // is 1, or with `allTwins` its body_count: body i with entry(i), its `original` into originals[i].
@@ -152,6 +234,15 @@ bool animator_param(const char* key, const void* animator, int32_t* hash);
 bool steer_agent(void* agent, float dx, float dz);
 // The host contract's abandon_ghost_spawn (version 2.2), or nothing before bind.
 void abandon_ghost_spawn();
+
+// Whether the icall entry D's extern returns a Unity object (its `type` is "IntPtr", as Unity 6 declares one).
+constexpr bool icall_returns_object(const sdk::EntryDesc& d) {
+  return d.kind == sdk::Kind::Icall && d.type && std::string_view(d.type) == "IntPtr";
+}
+// The floating-point result the icall entry D's `type` names, as R must be: float, double, or neither.
+constexpr bool icall_returns(const sdk::EntryDesc& d, std::string_view type) {
+  return d.kind == sdk::Kind::Icall && d.type && std::string_view(d.type) == type;
+}
 
 }  // namespace detail
 
@@ -184,8 +275,11 @@ struct Method;
 /// (`this`). A struct parameter whose size is not 1, 2, 4 or 8 bytes is passed by address, as the x64
 /// calling convention does, and the callee may modify it: write it as a pointer, and pass a copy when
 /// the original must stay unchanged. Where the entry gives its params, A... is one argument per
-/// param, after the object for an instance method, or the wrapper does not compile. A void* the
-/// method returns is a managed reference: do not keep it across frames. Main thread.
+/// param, after the object for an instance method, or the wrapper does not compile. R and any A may
+/// be the handles of ref.h where the map names a game object; the method is still called with the raw
+/// pointers, and a mod that still holds a raw void* for a handle parameter compiles through the
+/// wrapper's transitional raw overload (removed in part 5). A handle or void* the method returns is a
+/// managed reference: do not keep it across frames. Main thread.
 template <const sdk::EntryDesc& D, class R, class... A>
 struct Method<D, R(A...)> {
   static_assert(D.kind == sdk::Kind::Method || D.kind == sdk::Kind::Inflated,
@@ -198,13 +292,27 @@ struct Method<D, R(A...)> {
   /// The entry's use: calling use::entry() or use::resolved() makes the entry required (see Use).
   using use = Use<D>;
 
-  /// Calls the method's code with the arguments and its MethodInfo, as the game does. The call is
-  /// never virtual: it runs the declared body even when the object's class overrides it (see
-  /// virtual_call). Unresolved: logs once and returns R{} without calling anything.
+  /// For an Inflated entry: a new object of its generic instance (a List<UInt32> for List<UInt32>.ctor), fields
+  /// zeroed and no constructor run, so call the instance's constructor on it next, as C#'s `new` does. A managed
+  /// reference, valid this frame. Main thread. Unresolved, or a host older than Contract 2.5: null (logged once when
+  /// unresolved).
+  /// @return The object, or null.
+  /// @since Contract 2.5
+  template <int = 0>
+  void* new_object() const {
+    static_assert(D.kind == sdk::Kind::Inflated, "new_object makes an object of an Inflated entry's generic instance");
+    return use::entry() ? detail::object_new(D.key) : nullptr;
+  }
+
+  /// Calls the method's code with the arguments and its MethodInfo, as the game does: the code is
+  /// reached through the game's raw signature (a void* for every handle in R and A...), and the raw
+  /// result comes back wrapped. The call is never virtual: it runs the declared body even when the
+  /// object's class overrides it (see virtual_call). Unresolved: logs once and returns R{} (a null
+  /// handle for a handle R) without calling anything.
   /// @param a The method's arguments, the object first for an instance method, as the entry's params
   ///   give them.
-  /// @return What the method returns; R{} when the entry did not resolve. A void* is a managed
-  ///   reference, valid this frame only.
+  /// @return What the method returns; R{} when the entry did not resolve. A handle or void* is a
+  ///   managed reference, valid this frame only.
   template <int = 0>
   R operator()(A... a) const {
     const PmGameEntry* e = use::entry();
@@ -212,14 +320,36 @@ struct Method<D, R(A...)> {
       if constexpr (std::is_void_v<R>) return;
       else return R{};
     }
-    return reinterpret_cast<R (*)(A..., const void*)>(e->code)(a..., e->method);
+    if constexpr (std::is_void_v<R>) {
+      reinterpret_cast<void (*)(detail::raw_t<A>..., const void*)>(e->code)(detail::to_raw(a)..., e->method);
+    } else {
+      return detail::from_raw<R>(reinterpret_cast<detail::raw_t<R> (*)(detail::raw_t<A>..., const void*)>(
+          e->code)(detail::to_raw(a)..., e->method));
+    }
+  }
+
+  /// transitional: removed in part 5. The same call as code that still holds raw void* makes it: each
+  /// argument going to a handle parameter must be void*, const void*, nullptr, a pm::api::Held or a pm::api::Object, and
+  /// each argument is converted to its parameter's type (a handle with Ref::unchecked) before
+  /// operator() runs. A Ref of another type is refused here too: the handles keep meaning what they
+  /// say. The arguments are forwarding references because a Held cannot be copied.
+  /// @tparam P The arguments' types: raw references where the wrapper's parameter is a handle, and
+  ///   anything convertible to a parameter otherwise.
+  /// @param p The arguments, the object first for an instance method.
+  /// @return What the method returns; R{} when the entry did not resolve.
+  template <class... P>
+    requires((detail::is_handle_v<A> || ...) && sizeof...(P) == sizeof...(A) && (detail::RawBridgeArg<P, A> && ...))
+  R operator()(P&&... p) const {
+    R (Method::*typed)(A...) const = &Method::operator();
+    return (this->*typed)(detail::raw_bridge_to<A, P>(std::forward<P>(p))...);
   }
 
   /// Calls the method as C# calls a virtual method: the method the class of the object (the first
-  /// argument) runs, its override or else the declared body, with that method's MethodInfo. A null
-  /// object, or one not of the method's declaring type, is refused: nothing is called, R{} is
-  /// returned, and the refusal is logged once per bind. Before bind it calls the declared body, as
-  /// operator() does. Unresolved: logs once and returns R{} without calling anything.
+  /// argument) runs, its override or else the declared body, with that method's MethodInfo. The code
+  /// is reached through the game's raw signature, as operator() does. A null object, or one not of
+  /// the method's declaring type, is refused: nothing is called, R{} is returned, and the refusal is
+  /// logged once per bind. Before bind it calls the declared body, as operator() does. Unresolved:
+  /// logs once and returns R{} without calling anything.
   /// @param a The method's arguments, the object first.
   /// @return What the method the object's class runs returns; R{} when the call is refused or the entry
   ///   did not resolve.
@@ -235,7 +365,7 @@ struct Method<D, R(A...)> {
     void* code = e->code;
     const void* method = e->method;
     if (detail::host()) {
-      const void* obj = detail::object_of(a...);
+      const void* obj = detail::object_of(detail::to_raw(a)...);
       method = obj ? detail::virtual_method(obj, D.key) : nullptr;
       // core/mod_api.h: a MethodInfo's first member is the address of its code.
       code = method ? *static_cast<void* const*>(method) : nullptr;
@@ -245,7 +375,28 @@ struct Method<D, R(A...)> {
         else return R{};
       }
     }
-    return reinterpret_cast<R (*)(A..., const void*)>(code)(a..., method);
+    if constexpr (std::is_void_v<R>) {
+      reinterpret_cast<void (*)(detail::raw_t<A>..., const void*)>(code)(detail::to_raw(a)..., method);
+    } else {
+      return detail::from_raw<R>(
+          reinterpret_cast<detail::raw_t<R> (*)(detail::raw_t<A>..., const void*)>(code)(detail::to_raw(a)..., method));
+    }
+  }
+
+  /// transitional: removed in part 5. virtual_call as code that still holds raw void* makes it,
+  /// converting each argument as operator()'s raw overload does (void*, const void*, nullptr, a
+  /// pm::api::Held or a pm::api::Object for a handle parameter), and taking them as forwarding
+  /// references because a Held cannot be copied.
+  /// @tparam P The arguments' types: raw references where the wrapper's parameter is a handle, and
+  ///   anything convertible to a parameter otherwise.
+  /// @param p The arguments, the object first.
+  /// @return What the method the object's class runs returns; R{} when the call is refused or the
+  ///   entry did not resolve.
+  template <class... P>
+    requires((detail::is_handle_v<A> || ...) && sizeof...(P) == sizeof...(A) && (detail::RawBridgeArg<P, A> && ...))
+  R virtual_call(P&&... p) const {
+    R (Method::*typed)(A...) const = &Method::virtual_call;
+    return (this->*typed)(detail::raw_bridge_to<A, P>(std::forward<P>(p))...);
   }
 
   /// Whether the method resolved in this game build. Never logs.
@@ -256,10 +407,11 @@ struct Method<D, R(A...)> {
   }
 };
 
-/// An instance field of type T. T is a plain value (bool, int32_t, float, a struct copied whole) or
-/// void* for a managed reference. Where the entry's type is a C# value type by name (bool, int,
-/// float and the like), a T of another size does not compile. Reads and writes go to the resolved
-/// offset in the object. Main thread.
+/// An instance field of type T. T is a plain value (bool, int32_t, float, a struct copied whole), one
+/// of the handles of ref.h, or void* for a managed reference. Where the entry's type is a C# value
+/// type by name (bool, int, float and the like), a T of another size does not compile. Reads and
+/// writes go to the resolved offset in the object; a handle reads the reference and wraps it, and
+/// writing one (or a void*) goes through the GC write barrier exactly as before. Main thread.
 template <const sdk::EntryDesc& D, class T>
 struct Field {
   static_assert(D.kind == sdk::Kind::Field, "Field wraps a map entry of kind Field");
@@ -273,41 +425,65 @@ struct Field {
   /// The entry's use: calling use::entry() or use::resolved() makes the entry required (see Use).
   using use = Use<D>;
 
-  /// The field's value in the managed object `obj`. Unresolved (logged once) or a null `obj`: T{}.
-  /// A reference (void*) is valid for the current frame only: do not keep it across frames.
+  /// The field's value in the managed object `obj`. Unresolved (logged once) or a null `obj`: T{} (a
+  /// null handle for a handle T). A reference (a handle, or void*) is valid for the current frame only:
+  /// do not keep it across frames. The wrapper takes any Object because it cannot know the owner type
+  /// at compile time: an EntryDesc names its owner by a key string, not by a C++ type, so knowing the
+  /// object is of the field's owner class is the caller's job.
   /// @param obj The managed object that holds the field, of the entry's owner type; null allowed.
   /// @return The field's value, or T{}.
   template <int = 0>
-  T get(const void* obj) const {
+  T get(Object obj) const {
     const PmGameEntry* e = use::entry();
     if (!e || !obj) return T{};
-    T value;
-    std::memcpy(&value, static_cast<const char*>(obj) + e->offset, sizeof value);
-    return value;
+    if constexpr (detail::is_handle_v<T>) {
+      void* value = nullptr;
+      std::memcpy(&value, static_cast<const char*>(obj.raw()) + e->offset, sizeof value);
+      return detail::from_raw<T>(value);
+    } else {
+      T value;
+      std::memcpy(&value, static_cast<const char*>(obj.raw()) + e->offset, sizeof value);
+      return value;
+    }
   }
 
-  /// Stores `value` in the managed object `obj`. A managed reference (void*) goes through the GC
-  /// write barrier (the host's set_reference); a plain value is written directly. Unresolved (logged
-  /// once) or a null `obj`: nothing is written. A write changes only this client's copy, and skips
-  /// whatever the game does when it sets the field itself: the field's note names the method to call
-  /// for the game's own behaviour.
+  /// Stores `value` in the managed object `obj`. A managed reference (a handle, or void*) goes through
+  /// the GC write barrier (the host's set_reference); a plain value is written directly. Unresolved
+  /// (logged once) or a null `obj`: nothing is written. A write changes only this client's copy, and
+  /// skips whatever the game does when it sets the field itself: the field's note names the method to
+  /// call for the game's own behaviour. As for get, the owner type is the caller's to know.
   /// @param obj The managed object that holds the field, of the entry's owner type; null allowed.
   /// @param value The value to store.
   template <int = 0>
-  void set(void* obj, T value) const {
+  void set(Object obj, T value) const {
     const PmGameEntry* e = use::entry();
     if (!e || !obj) return;
-    if constexpr (std::is_same_v<T, void*>) {
-      if (const PmHostApi* h = detail::host()) h->set_reference(obj, e->offset, value);
+    if constexpr (std::is_same_v<T, void*> || detail::is_handle_v<T>) {
+      if (const PmHostApi* h = detail::host()) h->set_reference(obj.raw(), e->offset, detail::to_raw(value));
     } else {
-      std::memcpy(static_cast<char*>(obj) + e->offset, &value, sizeof value);
+      std::memcpy(static_cast<char*>(obj.raw()) + e->offset, &value, sizeof value);
     }
+  }
+
+  /// transitional: removed in part 5. The same store where a mod still keeps the value as a raw
+  /// reference: only when T is a handle, taking void*, const void*, nullptr, a pm::api::Held or a pm::api::Object for
+  /// it (the same rule as a wrapper's raw call overload) and converting it before the typed store. A
+  /// Ref of another type is refused. The object parameter is unchanged.
+  /// @tparam P The value's type: a raw reference or Held.
+  /// @param obj The managed object that holds the field.
+  /// @param value The managed reference to store.
+  template <class P>
+    requires(detail::is_handle_v<T> && detail::RawBridgeArg<P, T>)
+  void set(Object obj, P&& value) const {
+    void (Field::*typed)(Object, T) const = &Field::set;
+    (this->*typed)(obj, detail::raw_bridge_to<T, P>(std::forward<P>(value)));
   }
 };
 
-/// A static field of type T, one value for the whole class. T is a number, a bool, an enum, or void* for
-/// a managed reference. A struct is not supported: its bytes are copied whole, which would bypass the
-/// GC write barrier for any managed reference inside it, and the API cannot tell whether one does.
+/// A static field of type T, one value for the whole class. T is a number, a bool, an enum, one of
+/// the handles of ref.h, or void* for a managed reference. A struct is not supported: its bytes are
+/// copied whole, which would bypass the GC write barrier for any managed reference inside it, and the
+/// API cannot tell whether one does.
 /// Reading or writing it first runs the class's static constructor when that has not run
 /// yet, as the game's own first use would, so use it only from code that runs while the game plays
 /// (pmmod_tick, a hook's detour), never from a DLL's initialisation; the host never reads a static
@@ -317,9 +493,10 @@ template <const sdk::EntryDesc& D, class T>
 struct StaticField {
   static_assert(D.kind == sdk::Kind::Field && (D.flags & sdk::kStatic),
                 "StaticField wraps a map entry of kind Field flagged kStatic");
-  static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, void*>,
-                "a static field is a number, a bool, an enum, or void* for a managed reference; a struct "
-                "may hold references, which a whole copy would store without the GC write barrier");
+  static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, void*> || detail::is_handle_v<T>,
+                "a static field is a number, a bool, an enum, or void* or a handle for a managed "
+                "reference; a struct may hold references, which a whole copy would store without the "
+                "GC write barrier");
   static_assert(detail::value_size(D.type) == 0 || detail::value_size(D.type) == sizeof(T),
                 "T's size is not the size of the entry's type");
   /// The map entry this wraps (its key, kind and flags).
@@ -327,15 +504,21 @@ struct StaticField {
   /// The entry's use: calling use::entry() or use::resolved() makes the entry required (see Use).
   using use = Use<D>;
 
-  /// The field's value. Unresolved: logs once and returns T{}. When the host cannot read it (T's size
-  /// is not the field's, or the class's static constructor threw): logs once per bind and returns T{}.
-  /// A reference (void*) is valid for the current frame only: do not keep it across frames.
+  /// The field's value. Unresolved: logs once and returns T{} (a null handle for a handle T). When
+  /// the host cannot read it (T's size is not the field's, or the class's static constructor threw):
+  /// logs once per bind and returns T{}. A reference (a handle, or void*) is valid for the current
+  /// frame only: do not keep it across frames.
   /// @return The field's value, or T{}.
   template <int = 0>
   T get() const {
     if (!use::entry()) return T{};
-    T value{};
-    if (detail::static_get(D.key, &value, sizeof value)) return value;
+    if constexpr (detail::is_handle_v<T>) {
+      void* value = nullptr;
+      if (detail::static_get(D.key, &value, sizeof value)) return detail::from_raw<T>(value);
+    } else {
+      T value{};
+      if (detail::static_get(D.key, &value, sizeof value)) return value;
+    }
     detail::report_refused_static(use::slot());
     return T{};
   }
@@ -347,17 +530,56 @@ struct StaticField {
   /// @return True when the field was read.
   template <int = 0>
   bool read(T& out) const {
-    return use::resolved() && detail::static_get(D.key, &out, sizeof out);
+    if (!use::resolved()) return false;
+    if constexpr (detail::is_handle_v<T>) {
+      void* value = nullptr;
+      if (!detail::static_get(D.key, &value, sizeof value)) return false;
+      out = detail::from_raw<T>(value);
+      return true;
+    } else {
+      return detail::static_get(D.key, &out, sizeof out);
+    }
   }
 
-  /// Stores `value` in the field; a managed reference goes through the GC write barrier. Unresolved:
-  /// logs once and writes nothing. When the host cannot write it: logs once per bind and writes
-  /// nothing. The write is this client's alone.
+  /// transitional: removed in part 5. The same read where a mod still keeps the reference in a
+  /// void*: only when T is a handle; the typed value's raw pointer goes into `out`.
+  /// @param out Receives the raw reference when the read succeeds.
+  /// @return True when the field was read.
+  template <int = 0>
+    requires(detail::is_handle_v<T>)
+  bool read(void*& out) const {
+    T value;
+    if (!read(value)) return false;
+    out = value.raw();
+    return true;
+  }
+
+  /// Stores `value` in the field; a managed reference (a handle, or void*) goes through the GC write
+  /// barrier. Unresolved: logs once and writes nothing. When the host cannot write it: logs once per
+  /// bind and writes nothing. The write is this client's alone.
   /// @param value The value to store.
   template <int = 0>
   void set(T value) const {
     if (!use::entry()) return;
-    if (!detail::static_set(D.key, &value, sizeof value)) detail::report_refused_static(use::slot());
+    if constexpr (detail::is_handle_v<T>) {
+      void* raw = detail::to_raw(value);
+      if (!detail::static_set(D.key, &raw, sizeof raw)) detail::report_refused_static(use::slot());
+    } else {
+      if (!detail::static_set(D.key, &value, sizeof value)) detail::report_refused_static(use::slot());
+    }
+  }
+
+  /// transitional: removed in part 5. The same store where a mod still keeps the value as a raw
+  /// reference: only when T is a handle, taking void*, const void*, nullptr, a pm::api::Held or a pm::api::Object (the
+  /// same rule as a wrapper's raw call overload) and converting it before the typed store. A Ref of
+  /// another type is refused.
+  /// @tparam P The value's type: a raw reference or Held.
+  /// @param value The managed reference to store.
+  template <class P>
+    requires(detail::is_handle_v<T> && detail::RawBridgeArg<P, T>)
+  void set(P&& value) const {
+    void (StaticField::*typed)(T) const = &StaticField::set;
+    (this->*typed)(detail::raw_bridge_to<T, P>(std::forward<P>(value)));
   }
 
   /// Whether the field resolved in this game build. Never logs.
@@ -372,12 +594,24 @@ template <const sdk::EntryDesc& D, class Sig>
 struct Icall;
 
 /// A Unity engine function the runtime registered by its icall name (the map entry's name, such as
-/// "UnityEngine.Animator::SetBoolID"), called as R(A...). It is native code, so unlike a game method
-/// it takes no MethodInfo; an instance function's first parameter is the managed object. Where the
-/// entry gives its params, A... is one argument per param, after the object unless the entry is
-/// kStatic, or the wrapper does not compile; a struct parameter goes as for Method, by address, and
-/// the callee may modify it. A void* it returns is a managed reference: do not keep it across
-/// frames. Main thread.
+/// "UnityEngine.Animator::SetBoolID_Injected"), called as R(A...). It is native code, so unlike a game
+/// method it takes no MethodInfo. A... is one argument per param the entry declares (after the object
+/// unless the entry is kStatic, which every Unity 6 icall is), or the wrapper does not compile; the
+/// params are those of the managed extern behind the icall, which the resolver proves in the build's
+/// metadata. Each argument is the managed value itself, as the extern's C# caller passes it: a Unity
+/// object, a string, an array or a List as its handle, a struct as for Method, by address (the callee
+/// may modify it; "out BlittableArrayWrapper" takes a BlittableArrayWrapper*: see take_array), and
+/// anything else as itself. A Unity object comes back as its handle. How the running engine takes them
+/// is the host's business (core/mod_api.h, game_entry): on Unity 6 the host passes an object's engine
+/// object, a string or array as a span and a List as a list wrapper, and does not call the function
+/// for a null or destroyed object, which answers R{} (the engine's own wrapper would throw). So a mod
+/// built against one engine version calls the same functions on the next.
+/// R is a float or a double only where the entry's `type` says so, and never a struct wider than 8
+/// bytes (an engine function hands one back through an out param). R and any A may be the handles of
+/// ref.h where the map names a game object; a returned handle or void* is a managed reference: do not
+/// keep it across frames. The transitional raw overload is as Method's (removed in part 5). Main
+/// thread.
+/// @since SDK 2.8 R must be a float or a double exactly where the entry's `type` says so.
 template <const sdk::EntryDesc& D, class R, class... A>
 struct Icall<D, R(A...)> {
   static_assert(D.kind == sdk::Kind::Icall, "Icall wraps a map entry of kind Icall");
@@ -389,18 +623,30 @@ struct Icall<D, R(A...)> {
   /// The entry's use: calling use::entry() or use::resolved() makes the entry required (see Use).
   using use = Use<D>;
 
-  /// Calls the engine function with the arguments. Unresolved: logs once and returns R{} without
-  /// calling anything.
+  /// Calls the engine function with the arguments, through the function's raw signature (a void* for
+  /// every handle in R and A...), and brings the raw result back wrapped. Unresolved: logs once and
+  /// returns R{} (a null handle for a handle R) without calling anything.
   /// @param a The function's arguments, the object first unless the entry is kStatic.
   /// @return What the function returns; R{} when the entry did not resolve.
   template <int = 0>
   R operator()(A... a) const {
-    const PmGameEntry* e = use::entry();
-    if (!e || !e->code) {
-      if constexpr (std::is_void_v<R>) return;
-      else return R{};
-    }
-    return reinterpret_cast<R (*)(A...)>(e->code)(a...);
+    return call(a...);
+  }
+
+  /// transitional: removed in part 5. The same call as code that still holds raw void* makes it: each
+  /// argument going to a handle parameter must be void*, const void*, nullptr, a pm::api::Held or a pm::api::Object, and
+  /// each argument is converted to its parameter's type (a handle with Ref::unchecked) before
+  /// operator() runs. A Ref of another type is refused here too. The arguments are forwarding
+  /// references because a Held cannot be copied.
+  /// @tparam P The arguments' types: raw references where the wrapper's parameter is a handle, and
+  ///   anything convertible to a parameter otherwise.
+  /// @param p The arguments, the object first unless the entry is kStatic.
+  /// @return What the function returns; R{} when the entry did not resolve.
+  template <class... P>
+    requires((detail::is_handle_v<A> || ...) && sizeof...(P) == sizeof...(A) && (detail::RawBridgeArg<P, A> && ...))
+  R operator()(P&&... p) const {
+    R (Icall::*typed)(A...) const = &Icall::operator();
+    return (this->*typed)(detail::raw_bridge_to<A, P>(std::forward<P>(p))...);
   }
 
   /// Whether the icall resolved in this game build. Never logs.
@@ -409,7 +655,71 @@ struct Icall<D, R(A...)> {
   bool available() const {
     return use::resolved();
   }
+
+ private:
+  static_assert(!detail::icall_returns_object(D) || detail::is_handle_v<R>,
+                "an icall returning IntPtr gives a Unity object: its wrapper answers a handle");
+  static_assert(std::is_same_v<R, float> == detail::icall_returns(D, "float") &&
+                    std::is_same_v<R, double> == detail::icall_returns(D, "double"),
+                "an icall answers a float or a double exactly where its entry's type names one, so the host can "
+                "pass the result on");
+  static constexpr bool result_fits() {
+    if constexpr (std::is_void_v<R>) return true;
+    else return sizeof(detail::raw_t<R>) <= 8;
+  }
+  static_assert(result_fits(),
+                "an icall's result fits in 8 bytes: an engine function hands a wider struct back through an out param");
+
+  static R call(A... a) {
+    const PmGameEntry* e = use::entry();
+    if (!e || !e->code) {
+      if constexpr (std::is_void_v<R>) return;
+      else return R{};
+    }
+    using Code = detail::raw_t<R> (*)(detail::raw_t<A>...);
+    if constexpr (std::is_void_v<R>) {
+      reinterpret_cast<Code>(e->code)(detail::to_raw(a)...);
+    } else {
+      return detail::from_raw<R>(reinterpret_cast<Code>(e->code)(detail::to_raw(a)...));
+    }
+  }
 };
+
+/// The elements an engine function handed back in `array` (an Icall's "out BlittableArrayWrapper" param, such as
+/// Cloth.get_vertices'), copied, as the engine's own BlittableArrayWrapper.Unmarshal reads them: with updateFlags 1
+/// or 2 the `size` elements at `data`; with 3 the elements the engine's own memory at `data` points to, which is then
+/// freed through the engine's BindingsAllocator.FreeNativeOwnedMemory; with 0 (nothing written), 4 (an empty array)
+/// or 5 (null) none. `array` is emptied, so taking it again gives nothing and frees nothing. Memory the engine owns is
+/// not freed when BindingsAllocator.FreeNativeOwnedMemory did not resolve (logged once). Using it makes that entry
+/// required. Main thread, right after the call that filled `array`.
+/// @tparam T The element type, laid out as the engine's (phasmo::Vector3 for a Vector3[]).
+/// @param array What the engine function wrote.
+/// @return The elements; empty for none.
+/// @since SDK 2.8
+template <class T>
+std::vector<T> take_array(BlittableArrayWrapper& array) {
+  static_assert(std::is_trivially_copyable_v<T>, "an engine array's elements are blittable");
+  const BlittableArrayWrapper given = array;
+  array = {};
+  std::vector<T> out;
+  if (!given.data) return out;
+  const void* elements = nullptr;
+  if (given.updateFlags == 1 || given.updateFlags == 2) {
+    elements = given.data;
+  } else if (given.updateFlags == 3) {
+    // The engine's NativeOwnedMemory: its one field, `data`, points to the elements (BindingsAllocator's own
+    // GetNativeOwnedDataPointer reads it so).
+    std::memcpy(&elements, given.data, sizeof elements);
+  }
+  if (elements && given.size > 0) {
+    out.resize(static_cast<size_t>(given.size));
+    std::memcpy(out.data(), elements, out.size() * sizeof(T));
+  }
+  if (given.updateFlags == 3)
+    if (const PmGameEntry* e = Use<map::BindingsAllocator_FreeNativeOwnedMemory>::entry(); e && e->code)
+      reinterpret_cast<void (*)(void*)>(e->code)(given.data);
+  return out;
+}
 
 #ifdef PM_HOST
 namespace host_only {
@@ -458,16 +768,18 @@ struct Type {
   /// Whether the managed object `obj` is of this type or of a class derived from it (following the
   /// class's parents). An interface type never matches: the check does not look at the interfaces
   /// a class implements. False for a null `obj`, and when the type did not resolve (logged once).
-  /// @param obj Any managed object, or null.
+  /// @param obj Any managed handle, or null; a Ref of any type converts to the Object it takes, and
+  ///   a raw void* still reaches it through the transitional bridge.
   /// @return True when `obj` is of this type.
   template <int = 0>
-  bool is(const void* obj) const {
-    return use::entry() && obj && detail::is_instance(obj, D.key);
+  bool is(Object obj) const {
+    return use::entry() && obj && detail::is_instance(obj.raw(), D.key);
   }
 
   /// The type's System.Type object, as C#'s typeof gives it (for GetComponent, AddComponent and
-  /// the like). A managed object: do not keep it across frames without a pm::api::Held. Unresolved:
-  /// logs once and returns null.
+  /// the like). It stays a raw void* through the typed-handle migration: a System.Type is never used
+  /// as a handle of a game type, so a handle would add nothing to it. A managed object: do not keep
+  /// it across frames without a pm::api::Held. Unresolved: logs once and returns null.
   /// @return The System.Type, or null.
   template <int = 0>
   void* type_object() const {
@@ -477,21 +789,22 @@ struct Type {
   /// A new managed object of this class with every field zeroed. No constructor runs. Nothing else
   /// refers to it yet, so do not keep it across frames without a pm::api::Held (held.h). Not for engine
   /// objects: a Component or MonoBehaviour comes from AddComponent or Instantiate, never from
-  /// make(), which gives an object Unity knows nothing of. Unresolved: logs once and returns null.
-  /// @return The new object, or null.
+  /// make(), which gives an object Unity knows nothing of. Unresolved: logs once and returns a null
+  /// handle.
+  /// @return A handle to the new object, or null.
   template <int = 0>
-  void* make() const {
-    return use::entry() ? detail::object_new(D.key) : nullptr;
+  Ref<D> make() const {
+    return Ref<D>::unchecked(use::entry() ? detail::object_new(D.key) : nullptr);
   }
 
   /// A new managed array of `length` elements of this type, zeroed (read it with pm::api::Array or
   /// RefArray, runtime.h). Do not keep it across frames without a pm::api::Held. Unresolved: logs
-  /// once and returns null.
+  /// once and returns a null handle.
   /// @param length The number of elements.
-  /// @return The new array, or null.
+  /// @return A handle to the new array, or null.
   template <int = 0>
-  void* make_array(size_t length) const {
-    return use::entry() ? detail::array_new(D.key, length) : nullptr;
+  Object make_array(size_t length) const {
+    return Object::unchecked(use::entry() ? detail::array_new(D.key, length) : nullptr);
   }
 
   /// Copies `src`'s settings onto `dst`, two objects of this class or of classes derived from it:
@@ -505,8 +818,8 @@ struct Type {
   /// @param src The object to copy from.
   /// @return True when every setting was copied; false when nothing was.
   template <int = 0>
-  bool copy_settings(void* dst, const void* src) const {
-    return use::entry() && dst && src && detail::copy_settings(D.key, dst, src);
+  bool copy_settings(Object dst, Object src) const {
+    return use::entry() && dst && src && detail::copy_settings(D.key, dst.raw(), src.raw());
   }
 
   /// The references `obj` holds in every instance field this class itself declares of the type
@@ -518,16 +831,29 @@ struct Type {
   /// @tparam FieldType The Type wrapper of the fields' type, for example phasmo::GhostModel::type.
   /// @param obj The managed object of this class to read.
   /// @param arrayOf True to read the fields of an array of FieldType instead.
-  /// @param out Room for `max` references, in layout order; null only with `max` 0.
+  /// @param out Room for `max` raw references, in layout order; null only with `max` 0. The output
+  ///   stays void** for now; a mod wrapping a handle around each is part 2b of the migration.
   /// @param max How many references `out` takes.
   /// @return How many such fields the class declares, or 0.
   template <auto& FieldType>
-  size_t fields_of(const void* obj, bool arrayOf, void** out, size_t max) const {
+  size_t fields_of(Object obj, bool arrayOf, void** out, size_t max) const {
     using F = std::remove_cvref_t<decltype(FieldType)>;
     if (!use::entry() || !F::use::entry() || !obj) return 0;
-    return detail::fields_of_type(D.key, obj, F::desc.key, arrayOf, out, static_cast<uint32_t>(max));
+    return detail::fields_of_type(D.key, obj.raw(), F::desc.key, arrayOf, out, static_cast<uint32_t>(max));
   }
 };
+
+/// The object `x` as a handle of the map's type D, when the runtime says it is one: of D or of a class
+/// derived from it, following the class's parents as Type::is does. The checked way down from a base
+/// type's handle or an Object (ref.h). Calling it makes D required, as Type::is does. Main thread.
+/// @tparam D A map entry of kind Type; never an interface, which no object matches.
+/// @param x Any handle, or null; a Ref of any type converts to the Object it takes.
+/// @return The handle of type D to the same object; null for a null `x`, an object of another type, and
+///   when D did not resolve (logged once).
+template <const sdk::EntryDesc& D>
+Ref<D> as(Object x) {
+  return Use<D>::entry() && x && detail::is_instance(x.raw(), D.key) ? Ref<D>::unchecked(x.raw()) : Ref<D>{};
+}
 
 /// A GameObject of the game's scenes or prefabs, found by its path from an object the mod already holds
 /// (a Scene entry). The path is the entry's, never the mod's: the game API takes no raw path string.
@@ -727,17 +1053,43 @@ struct OriginalOf;
 
 /// What a hook's detour calls to go on with the game's call: the next detour in the chain of the
 /// body the call came in through, or that body itself. It passes the game's MethodInfo on. Valid
-/// only during the detour's call: do not keep it. Main thread, as the hooked call.
+/// only during the detour's call: do not keep it. `code` runs through the trampoline the host made
+/// for this link and leads on into the links below it, and unwinding the chain frees the
+/// trampolines: a kept original calls freed code once its own link, or one below it, is removed.
+/// A mod's hooks are removed when a start fails and when the mods stop, so a mod can never keep
+/// one; only the holder of the chain's lowest link, with nothing removable below it while it is
+/// kept, may. Main thread, as the hooked call.
 template <const sdk::EntryDesc& D, class R, class... A>
 struct OriginalOf<Method<D, R(A...)>> {
-  R (*code)(A..., const void*);  ///< the next detour or the body; null before the hook is placed
-  const void* method;            ///< the game's MethodInfo, passed on as the call's last argument
-  /// Goes on with the game's call.
+  /// the next detour or the body, in the game's raw types (a void* for every handle in R and A...);
+  /// null before the hook is placed
+  detail::raw_t<R> (*code)(detail::raw_t<A>..., const void*);
+  const void* method;  ///< the game's MethodInfo, passed on as the call's last argument
+  /// Goes on with the game's call: the typed arguments go through to_raw to the next link, and its
+  /// raw result comes back through from_raw.
   /// @param a The call's arguments, as the detour received them or changed.
   /// @return What the rest of the chain returns; R{} when `code` is null.
   R operator()(A... a) const {
-    if (code) return code(a..., method);
-    if constexpr (!std::is_void_v<R>) return R{};
+    if (code) {
+      if constexpr (std::is_void_v<R>) code(detail::to_raw(a)..., method);
+      else return detail::from_raw<R>(code(detail::to_raw(a)..., method));
+    } else if constexpr (!std::is_void_v<R>) return R{};
+  }
+
+  /// transitional: removed in part 5. The same call as raw code makes it, with the same rule as a
+  /// wrapper's raw overload: each argument going to a handle parameter must be void*, const void*,
+  /// nullptr, a pm::api::Held or a pm::api::Object, and each argument is converted to the wrapper's parameter type (a
+  /// handle with Ref::unchecked) before the typed call runs. A Ref of another type is refused here
+  /// too. The arguments are forwarding references because a Held cannot be copied.
+  /// @tparam P The arguments' types: raw references where the wrapper's parameter is a handle, and
+  ///   anything convertible to a parameter otherwise.
+  /// @param p The call's arguments, as the detour received them or changed.
+  /// @return What the rest of the chain returns; R{} when `code` is null.
+  template <class... P>
+    requires((detail::is_handle_v<A> || ...) && sizeof...(P) == sizeof...(A) && (detail::RawBridgeArg<P, A> && ...))
+  R operator()(P&&... p) const {
+    R (OriginalOf::*typed)(A...) const = &OriginalOf::operator();
+    return (this->*typed)(detail::raw_bridge_to<A, P>(std::forward<P>(p))...);
   }
 };
 
@@ -750,19 +1102,26 @@ namespace detail {
 // One entry function per body slot, for the Method wrapper W and the handler H that runs for each
 // call (H::run(original, args...)): body_entry<I> is what is hooked on body I, and `original[I]` is
 // what continues that body's chain. Each body_entry<I> reads its own slot, so no two of them are the
-// same code and the linker never folds them into one. Each holds a hooks::Guard while it runs.
+// same code and the linker never folds them into one. Each holds a hooks::Guard while it runs. The
+// entry functions the game calls take and return the game's raw types (a void* for every handle in
+// the wrapper's R and A...): the game never sees a handle, and H::run gets the wrapper's typed
+// arguments and gives back its typed result, converted at this boundary.
 template <class W, class H>
 struct Bodies;
 
 template <const sdk::EntryDesc& D, class R, class... A, class H>
 struct Bodies<Method<D, R(A...)>, H> {
-  using Code = R (*)(A..., const void*);
+  using Code = raw_t<R> (*)(raw_t<A>..., const void*);
   static inline Code original[kMaxBodies] = {};
 
   template <uint32_t I>
-  static R body_entry(A... a, const void* method) {
+  static raw_t<R> body_entry(raw_t<A>... a, const void* method) {
     hooks::Guard guard;
-    return H::run(OriginalOf<Method<D, R(A...)>>{original[I], method}, a...);
+    if constexpr (std::is_void_v<R>) {
+      H::run(OriginalOf<Method<D, R(A...)>>{original[I], method}, detail::from_raw<A>(a)...);
+    } else {
+      return detail::to_raw(H::run(OriginalOf<Method<D, R(A...)>>{original[I], method}, detail::from_raw<A>(a)...));
+    }
   }
 
   template <uint32_t... I>
@@ -775,19 +1134,39 @@ struct Bodies<Method<D, R(A...)>, H> {
   static void* entry(uint32_t i) { return reinterpret_cast<void*>(entries[i]); }
 };
 
-// The handler of hook<M>: the mod's detour, given the body's original. One per wrapper, so a mod
-// hooks a method once.
+// The handler of hook<M>: the mod's detour (typed, or raw through the transitional bridge), given the
+// body's original. One per wrapper, and only one slot is ever set (a second hook<M> of either kind
+// meets the host's existing refusal), so a mod hooks a method once.
 template <class W>
 struct Hooked;
 
 template <const sdk::EntryDesc& D, class R, class... A>
 struct Hooked<Method<D, R(A...)>> {
   using Detour = R (*)(OriginalOf<Method<D, R(A...)>>, A...);
+  // transitional: removed in part 5. The same detour in the game's raw types (a void* for every
+  // handle in R and A...): a mod whose detour still names void* keeps hooking. It is only a separate
+  // type where some A is a handle: otherwise it is Detour itself, and hook<> offers no raw overload.
+  using RawDetour = raw_t<R> (*)(OriginalOf<Method<D, R(A...)>>, raw_t<A>...);
   static inline Detour detour = nullptr;
+  static inline RawDetour raw_detour = nullptr;
+  // Whether hook<> offers the raw overload at all: true when at least one parameter is a handle.
+  static constexpr bool takes_handles = (is_handle_v<A> || ...);
 
   static R run(OriginalOf<Method<D, R(A...)>> original, A... a) {
     const Detour d = detour;
-    return d ? d(original, a...) : original(a...);
+    if (d) return d(original, a...);
+    const RawDetour rd = raw_detour;
+    if (rd) {
+      // The detour stands in for the game's body, so nothing may follow it: for a void method a
+      // fall-through past the call would run the game's body a second time.
+      if constexpr (std::is_void_v<R>) {
+        rd(original, to_raw(a)...);
+        return;
+      } else {
+        return from_raw<R>(rd(original, to_raw(a)...));
+      }
+    }
+    return original(a...);
   }
 };
 
@@ -819,7 +1198,8 @@ struct Hooked<Method<D, R(A...)>> {
 /// @note A detour that does not call `original` skips the game's method and every older detour on
 ///   that body: the game then does not do what the method does, on this client.
 /// @code
-/// void on_unappear(pm::api::Original<phasmo::GhostAI::UnAppear> original, void* ghost) {
+/// void on_unappear(pm::api::Original<phasmo::GhostAI::UnAppear> original,
+///                  pm::api::Ref<pm::map::GhostAI> ghost) {
 ///   original(ghost);  // the game's own UnAppear first
 /// }
 /// pm::api::hook<phasmo::GhostAI::UnAppear>(&on_unappear, "my mod: UnAppear");
@@ -837,6 +1217,49 @@ bool hook(typename detail::Hooked<std::remove_cvref_t<decltype(M)>>::Detour deto
   // Before anything enables the new hooks. A partial hook runs no detour, and any detour left from
   // an earlier attempt goes with it.
   if (created > 0) detail::Hooked<W>::detour = ok ? detour : nullptr;
+  return ok;
+}
+
+/// transitional: removed in part 5. hook<M> for a detour written the way the game names it,
+///
+///   detail::raw_t<R> detour(pm::api::Original<M> original, detail::raw_t<A>... args)
+///
+/// where each handle in M's R and A... appears as the void* the game passes: code that still keeps
+/// game objects as raw pointers hooks a handle wrapper unchanged. The bodies convert at their own
+/// boundary, so the detour receives the game's raw arguments and `original(args...)` takes them back
+/// (OriginalOf's raw overload). It exists only where some parameter of M is a handle: otherwise the
+/// raw signature is the typed one and the overload above already takes this detour. A mod hooks a
+/// method once whichever way it writes the detour: a second hook<M> of either kind is refused (the
+/// host logs it) and the first keeps its detour. The same terms as the typed hook<M> otherwise.
+/// @tparam M The Method wrapper to hook, for example phasmo::GhostAI::ChangeState.
+/// @param detour The detour in the game's raw types, called for every call of the method on this
+///   client, on the thread the game calls it on (the main thread for the game's own code).
+/// @param name What the log calls the hook; null for the entry's key.
+/// @param twins Twins::All (the default) to cover every body the obfuscator made, so the detour runs
+///   whichever body the game calls; Twins::CanonicalOnly for the canonical body alone.
+/// @return True when every body was hooked; enable it with the host contract's enable_hooks.
+/// @tparam Detour Must be exactly the wrapper's RawDetour, so a literal nullptr is never this
+///   overload's: the typed hook<M> above is the one that refuses a null detour.
+/// @code
+/// void on_unappear_raw(pm::api::Original<phasmo::GhostAI::UnAppear> original, void* ghost) {
+///   original(ghost);  // the game's own UnAppear first
+/// }
+/// pm::api::hook<phasmo::GhostAI::UnAppear>(&on_unappear_raw, "my mod: UnAppear");
+/// @endcode
+template <auto& M, class Detour>
+  requires(detail::Hooked<std::remove_cvref_t<decltype(M)>>::takes_handles &&
+           std::is_same_v<Detour, typename detail::Hooked<std::remove_cvref_t<decltype(M)>>::RawDetour>)
+bool hook(Detour detour, const char* name, Twins twins = Twins::All) {
+  using W = std::remove_cvref_t<decltype(M)>;
+  static_assert(W::desc.kind == sdk::Kind::Method || W::desc.kind == sdk::Kind::Inflated, "hook takes a Method wrapper");
+  if (!W::use::entry()) return false;
+  using B = detail::Bodies<W, detail::Hooked<W>>;
+  uint32_t created = 0;
+  const bool ok = detail::hook_bodies(W::desc.key, detour != nullptr, &B::entry, reinterpret_cast<void**>(B::original),
+                                      name ? name : W::desc.key, twins == Twins::All, created);
+  // Before anything enables the new hooks. A partial hook runs no detour, and any raw detour left
+  // from an earlier attempt goes with it.
+  if (created > 0) detail::Hooked<W>::raw_detour = ok ? detour : nullptr;
   return ok;
 }
 

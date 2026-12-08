@@ -25,7 +25,6 @@
 #include "hooks.h"
 #include "log.h"
 #include "mod_api.h"
-#include "steering.h"
 
 #include "check.h"
 
@@ -632,7 +631,7 @@ void abandon_raises_only_under_the_spawn() {
 }
 
 // A native site in a real code page of this process: `mov eax, 5; nop dword ptr [rax]; ret`. A
-// patch replaces its first two instructions (8 bytes, as the steering site's movss is) with a jump to
+// patch replaces its first two instructions (8 bytes, like the site the host's steering used to patch)
 // a stub, `mov eax, 7`, after which the host's jump back resumes at the `ret`.
 constexpr uint8_t kSiteCode[] = {0xB8, 0x05, 0x00, 0x00, 0x00, 0x0F, 0x1F, 0x00, 0xC3};
 constexpr uint8_t kStub[] = {0xB8, 0x07, 0x00, 0x00, 0x00};
@@ -681,23 +680,25 @@ void changed_bytes_refuse_the_patch() {
   CHECK(site_intact() && pm::hooks::mark() == before);
 }
 
-// The bytes the map says steering replaces are ones the host patches: whole instructions, restored after.
-void the_steering_sites_bytes_patch_and_restore() {
-  const auto& replaced = pm::steering::kReplaced;
+// patch_site still works as the contract says, on bytes of the same shape as the crowd steering
+// instruction the host used to patch (steering is a detour now; nothing in the host patches a site):
+// a whole instruction, restored after. The bytes are the test's own, in that instruction's form.
+void patched_bytes_are_restored() {
+  static const uint8_t kReplaced[8] = {0x83, 0xBB, 0x34, 0x12, 0x00, 0x00, 0x00, 0x90};  // cmp + nop
   auto* const site = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   CHECK(site != nullptr);
   if (!site) return;
-  std::memcpy(site, replaced.data(), replaced.size());
-  site[replaced.size()] = 0xC3;
+  std::memcpy(site, kReplaced, sizeof kReplaced);
+  site[sizeof kReplaced] = 0xC3;
   DWORD old = 0;
   CHECK(VirtualProtect(site, 0x1000, PAGE_EXECUTE_READ, &old));
   const size_t before = pm::hooks::mark();
   void* page = nullptr;
-  CHECK(pm::hooks::patch_site(site, replaced.data(), replaced.size(), kStub, sizeof kStub, &page, "steering site"));
+  CHECK(pm::hooks::patch_site(site, kReplaced, sizeof kReplaced, kStub, sizeof kStub, &page, "test site"));
   CHECK(page != nullptr && site[0] == 0xE9);
   CHECK(pm::hooks::site_patched(site));
   pm::hooks::rollback_to(before);
-  CHECK(std::memcmp(site, replaced.data(), replaced.size()) == 0);
+  CHECK(std::memcmp(site, kReplaced, sizeof kReplaced) == 0);
   CHECK(!pm::hooks::site_patched(site));
   VirtualFree(site, 0, MEM_RELEASE);
 }
@@ -1002,7 +1003,7 @@ int main() {
   tracking_counts_every_body();
   abandon_raises_only_under_the_spawn();
   changed_bytes_refuse_the_patch();
-  the_steering_sites_bytes_patch_and_restore();
+  patched_bytes_are_restored();
   no_page_refuses_the_patch();
   patch_and_rollback();
   patch_while_a_thread_runs_the_site();

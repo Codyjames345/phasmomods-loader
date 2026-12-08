@@ -7,12 +7,14 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
 /// One player's voice chat (Assembly-CSharp, global namespace), a MonoBehaviour. Decompiled.
 inline constexpr pm::sdk::EntryDesc PlayerVoice{.key = "PlayerVoice", .confidence = pm::sdk::Confidence::Decompiled,
-                                                .name = "PlayerVoice", .assembly = "Assembly-CSharp", .ns = ""};
+                                                .name = "PlayerVoice", .assembly = "Assembly-CSharp", .ns = "",
+                                                .base = &MonoBehaviour};
 
 /// The voice's player, the game's Player. Inferred: from the field's name.
 inline constexpr pm::sdk::EntryDesc PlayerVoice_player{.key = "PlayerVoice.player", .kind = pm::sdk::Kind::Field,
@@ -59,7 +61,7 @@ inline constexpr pm::sdk::EntryDesc PlayerVoice_globalTap{.key = "PlayerVoice.gl
 /// Unity.Services.Vivox.AudioTaps), on an object with an AudioSource. Inferred: Vivox's documented API.
 inline constexpr pm::sdk::EntryDesc VivoxParticipantTap{.key = "VivoxParticipantTap", .name = "VivoxParticipantTap",
                                                         .assembly = "Unity.Services.Vivox",
-                                                        .ns = "Unity.Services.Vivox.AudioTaps"};
+                                                        .ns = "Unity.Services.Vivox.AudioTaps", .base = &MonoBehaviour};
 
 inline constexpr const char* VivoxParticipantTap_DoAudioFilterRead_params[] = {"int", "Single[]", "int", "int", "int"};
 
@@ -100,7 +102,8 @@ inline constexpr pm::sdk::EntryDesc VivoxServiceInternal_UnmuteInputDevice{
 /// How loud one player's voice plays here (Assembly-CSharp, global namespace), a MonoBehaviour on that
 /// player. Its volume is a product of several volume multipliers. Decompiled.
 inline constexpr pm::sdk::EntryDesc VoiceVolume{.key = "VoiceVolume", .confidence = pm::sdk::Confidence::Decompiled,
-                                                .name = "VoiceVolume", .assembly = "Assembly-CSharp", .ns = ""};
+                                                .name = "VoiceVolume", .assembly = "Assembly-CSharp", .ns = "",
+                                                .base = &MonoBehaviour};
 
 /// The Player whose voice it is. Decompiled.
 inline constexpr pm::sdk::EntryDesc VoiceVolume_player{.key = "VoiceVolume.player", .kind = pm::sdk::Kind::Field,
@@ -171,11 +174,11 @@ struct PlayerVoice {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::PlayerVoice> type{};
   /// Its Player: player.get(voice). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PlayerVoice_player, void*> player{};
+  static constexpr pm::api::Field<pm::map::PlayerVoice_player, pm::api::Object> player{};
   /// Its global voice tap, or null: globalTap.get(voice). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PlayerVoice_globalTap, void*> globalTap{};
+  static constexpr pm::api::Field<pm::map::PlayerVoice_globalTap, pm::api::Ref<pm::map::VivoxParticipantTap>> globalTap{};
   /// Its positional voice tap, or null: localTap.get(voice). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PlayerVoice_localTap, void*> localTap{};
+  static constexpr pm::api::Field<pm::map::PlayerVoice_localTap, pm::api::Ref<pm::map::VivoxParticipantTap>> localTap{};
 };
 
 /// A participant's audio tap. `tap` below is one.
@@ -183,40 +186,40 @@ struct VivoxParticipantTap {
   /// DoAudioFilterRead(tap, tapId, samples, frames, channels, sampleRate): `samples` a float[]. A mod
   /// usually hooks it. Unresolved: 0.
   static constexpr pm::api::Method<pm::map::VivoxParticipantTap_DoAudioFilterRead,
-                                   int32_t(void*, int32_t, void*, int32_t, int32_t, int32_t)>
+                                   int32_t(pm::api::Ref<pm::map::VivoxParticipantTap>, int32_t, pm::api::Object, int32_t, int32_t, int32_t)>
       DoAudioFilterRead{};
 };
 
 /// Vivox's service.
 struct VivoxService {
   /// The running service, a VivoxServiceInternal: get_Instance(), or null. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::VivoxService_get_Instance, void*()> get_Instance{};
+  static constexpr pm::api::Method<pm::map::VivoxService_get_Instance, pm::api::Object()> get_Instance{};
 };
 
 /// Vivox's implementation of the service. `vivox` below is VivoxService::get_Instance().
 struct VivoxServiceInternal {
   /// MuteInputDevice(vivox): mutes this client's microphone. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::VivoxServiceInternal_MuteInputDevice, void(void*)> MuteInputDevice{};
+  static constexpr pm::api::Method<pm::map::VivoxServiceInternal_MuteInputDevice, void(pm::api::Ref<pm::map::VivoxServiceInternal>)> MuteInputDevice{};
   /// UnmuteInputDevice(vivox): unmutes it. A mod hooks it to keep the microphone off. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::VivoxServiceInternal_UnmuteInputDevice, void(void*)>
+  static constexpr pm::api::Method<pm::map::VivoxServiceInternal_UnmuteInputDevice, void(pm::api::Ref<pm::map::VivoxServiceInternal>)>
       UnmuteInputDevice{};
 };
 
 /// How loud one player's voice plays here. `volume` below is the VoiceVolume.
 struct VoiceVolume {
   /// Update(volume): a mod hooks it to decide the death multiplier itself. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::VoiceVolume_Update, void(void*)> Update{};
+  static constexpr pm::api::Method<pm::map::VoiceVolume_Update, void(pm::api::Ref<pm::map::VoiceVolume>)> Update{};
   /// The Player whose voice it is: player.get(volume). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VoiceVolume_player, void*> player{};
+  static constexpr pm::api::Field<pm::map::VoiceVolume_player, pm::api::Object> player{};
   /// Its death multiplier, a VolumeMultiplier: deathMultiplier.get(volume). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VoiceVolume_deathMultiplier, void*> deathMultiplier{};
+  static constexpr pm::api::Field<pm::map::VoiceVolume_deathMultiplier, pm::api::Ref<pm::map::VolumeMultiplier>> deathMultiplier{};
 };
 
 /// One factor of a voice's volume. `multiplier` below is one.
 struct VolumeMultiplier {
   /// set_value(multiplier, value): sets it and tells its stacks. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::VolumeMultiplier_set_value, void(void*, float)> set_value{};
+  static constexpr pm::api::Method<pm::map::VolumeMultiplier_set_value, void(pm::api::Ref<pm::map::VolumeMultiplier>, float)> set_value{};
 };
 
 /// @}

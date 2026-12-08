@@ -19,7 +19,8 @@ foreach(case "no-such-dump" "unreadable-image" "unreadable-unity-player")
       "${WORK}/dump/PhotonRealtime" "${WORK}/dump/Photon3Unity3D" "${WORK}/dump/DoozyRuntime" "${WORK}/dump/UnityEngine.PhysicsModule"
       "${WORK}/dump/UnityEngine.AIModule" "${WORK}/dump/UnityEngine.AudioModule" "${WORK}/dump/DOTween"
       "${WORK}/dump/Micosmo.SensorToolkit" "${WORK}/dump/Unity.Services.Vivox" "${WORK}/dump/UnityEngine.UIModule" "${WORK}/dump/Unity.InputSystem"
-      "${WORK}/dump/com.rlabrecque.steamworks.net")
+      "${WORK}/dump/com.rlabrecque.steamworks.net" "${WORK}/dump/Assembly-CSharp-firstpass"
+      "${WORK}/dump/Unity.RenderPipelines.Core.Runtime" "${WORK}/dump/Unity.RenderPipelines.Universal.Runtime" "${WORK}/dump/EasySave3")
     set(args --dump "${WORK}/dump" --image "${WORK}/not-an-image.dll")
   endif()
   execute_process(COMMAND "${GAMECHECK}" ${args} --addresses "${table}" RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
@@ -55,22 +56,112 @@ message(STATUS "--mods names the mod that would be switched off and what it lack
 
 # The host's own steering entries are no mod's: without a UnityPlayer.dll its native sites are missing, and the
 # HOST line names them, after the summary.
-string(REGEX MATCH "HOST steering unavailable: [^\n]*UnityPlayer\\.SteerSite[^\n]*\n" hostLine "${out}")
+string(REGEX MATCH "HOST steering unavailable: [^\n]*UnityPlayer\\.SteerDirectionCall[^\n]*\n" hostLine "${out}")
 string(FIND "${out}" "HOST steering" hostAt)
 if(NOT hostLine OR hostAt LESS summary)
-  message(FATAL_ERROR "no HOST steering line naming UnityPlayer.SteerSite after the summary\n${out}${err}")
+  message(FATAL_ERROR "no HOST steering line naming UnityPlayer.SteerDirectionCall after the summary\n${out}${err}")
 endif()
 message(STATUS "The HOST line names the steering entries this build lacks.")
 
-# An icall cannot be checked without the running game: it is listed as checked at startup only and
-# counted apart from the entries that failed.
-string(FIND "${out}" "STARTUP Animator.SetBoolID UnityEngine.Animator::SetBoolID (checked at startup only)\n" icall)
-string(REGEX MATCH "missing, [0-9]+ ambiguous, [0-9]+ blocked, 15 checked at startup only, 41 checked in the scene files\n"
+# An icall's code cannot be checked without the running game: one whose owner resolved (Camera.CopyFrom and
+# Camera.WorldToViewportPoint, whose externs the fixture strips) or that has no owner (AssetBundle's, a class this build strips) is listed as checked
+# at startup only and counted apart from the entries that failed. One whose owner is missing from the dump is
+# blocked by it, as any member is.
+string(FIND "${out}" "STARTUP Camera.CopyFrom UnityEngine.Camera::CopyFrom_Injected (checked at startup only)\n" icall)
+string(FIND "${out}" "STARTUP AssetBundle.Unload UnityEngine.AssetBundle::Unload_Injected (checked at startup only)\n"
+  ownerless)
+string(FIND "${out}" "BLOCKED Animator.SetBoolID (depends on Animator, which did not resolve)\n" blocked)
+string(REGEX MATCH "missing, [0-9]+ ambiguous, [0-9]+ blocked, 6 checked at startup only, 56 checked in the scene files\n"
   counted "${out}")
-if(icall EQUAL -1 OR NOT counted)
-  message(FATAL_ERROR "the icall is not listed and counted as checked at startup only\n${out}${err}")
+if(icall EQUAL -1 OR ownerless EQUAL -1 OR blocked EQUAL -1 OR NOT counted)
+  message(FATAL_ERROR "the icalls are not listed and counted as checked at startup only\n${out}${err}")
 endif()
 message(STATUS "An icall is listed as checked at startup only.")
+
+# A build strips the externs its own code never calls, so its dump cannot prove those icalls' shapes (Camera's two
+# and AssetBundle's here). Without the engine's own externs the check says they are unproven, and that alone fails
+# nothing.
+string(FIND "${out}" "EXTERNS 6 stripped by this build, not proven: give --engine-externs\n" unproven)
+if(unproven EQUAL -1)
+  message(FATAL_ERROR "the stripped externs are not counted as unproven\n${out}${err}")
+endif()
+message(STATUS "The externs a build strips are named unproven without the engine's.")
+
+# The checks below read the --mods run's output again, so it is kept aside.
+set(modsOut "${out}")
+set(modsErr "${err}")
+# The fixture data folders: "known" is the Unity version the host was written for.
+set(engines "${CMAKE_CURRENT_LIST_DIR}/fixtures/engine")
+# With the externs of the build's Unity version (tools/engine_externs.ps1), each stripped icall must be declared there
+# exactly as its entry says: name, static or instance, parameters, and the return type when the entry names one.
+set(rightExterns "# unity 6000.0.71f1
+UnityEngine.Camera::CopyFrom_Injected static System.Void (System.IntPtr, System.IntPtr)
+UnityEngine.Camera::CopyFrom instance System.Void (UnityEngine.Camera)
+UnityEngine.Camera::WorldToViewportPoint_Injected static System.Void (System.IntPtr, UnityEngine.Vector3&, UnityEngine.Camera/MonoOrStereoscopicEye, UnityEngine.Vector3&)
+UnityEngine.AssetBundle::LoadFromFile_Internal_Injected static System.IntPtr (UnityEngine.Bindings.ManagedSpanWrapper&, System.UInt32, System.UInt64)
+UnityEngine.AssetBundle::LoadAsset_Internal_Injected static System.IntPtr (System.IntPtr, UnityEngine.Bindings.ManagedSpanWrapper&, System.Type)
+UnityEngine.AssetBundle::GetAllAssetNames_Injected static System.String[] (System.IntPtr)
+UnityEngine.AssetBundle::Unload_Injected static System.Void (System.IntPtr, System.Boolean)
+")
+function(run_externs name text)
+  set(file "${WORK}/externs-${name}.txt")
+  file(WRITE "${file}" "${text}")
+  execute_process(COMMAND "${GAMECHECK}" --dump "${DUMP}" --image "${GAMECHECK}" --no-method-tables
+    --game-data "${engines}/known" --engine-externs "${file}" RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  set(code "${code}" PARENT_SCOPE)
+  set(out "${out}" PARENT_SCOPE)
+  set(err "${err}" PARENT_SCOPE)
+endfunction()
+run_externs(right "${rightExterns}")
+string(FIND "${out}" "EXTERNS 6 stripped by this build, 6 proven from Unity 6000.0.71f1's assemblies, 0 wrong\n" proven)
+string(FIND "${out}" "EXTERN " named)
+if(proven EQUAL -1 OR NOT named EQUAL -1)
+  message(FATAL_ERROR "the stripped externs are not proven from the engine's\n${out}${err}")
+endif()
+# A parameter that differs, an instance declaration where the entry is static, a return type that differs and a name
+# the engine lacks are each wrong, and fail the check.
+string(REPLACE "System.UInt32, System.UInt64" "System.UInt32, System.Int64" wrongParam "${rightExterns}")
+string(REPLACE "Unload_Injected static" "Unload_Injected instance" wrongStatic "${wrongParam}")
+string(REPLACE "LoadAsset_Internal_Injected static System.IntPtr" "LoadAsset_Internal_Injected static System.Object"
+  wrongReturn "${wrongStatic}")
+string(REPLACE "CopyFrom_Injected" "CopyFromOther_Injected" wrongAll "${wrongReturn}")
+run_externs(wrong "${wrongAll}")
+foreach(said
+    "EXTERN AssetBundle.LoadFromFile_Internal: Unity 6000.0.71f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadFromFile_Internal_Injected(ref ManagedSpanWrapper, uint, ulong)\n"
+    "EXTERN AssetBundle.Unload: Unity 6000.0.71f1's assemblies declare no static UnityEngine.AssetBundle::Unload_Injected(IntPtr, bool)\n"
+    "EXTERN AssetBundle.LoadAsset_Internal: Unity 6000.0.71f1's assemblies declare no static IntPtr UnityEngine.AssetBundle::LoadAsset_Internal_Injected(IntPtr, ref ManagedSpanWrapper, Type)\n"
+    "EXTERN Camera.CopyFrom: Unity 6000.0.71f1's assemblies declare no static UnityEngine.Camera::CopyFrom_Injected(IntPtr, IntPtr)\n"
+    "EXTERNS 6 stripped by this build, 2 proven from Unity 6000.0.71f1's assemblies, 4 wrong\n")
+  string(FIND "${out}" "${said}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "no line \"${said}\"\nexit ${code}\n${out}${err}")
+  endif()
+endforeach()
+if(NOT code EQUAL 1)
+  message(FATAL_ERROR "wrong externs: gamecheck exited ${code}, expected 1\n${out}${err}")
+endif()
+# Externs of another Unity version prove nothing: the check refuses them, and that fails it.
+string(REPLACE "# unity 6000.0.71f1" "# unity 2022.3.40f1" otherUnity "${rightExterns}")
+run_externs(other-unity "${otherUnity}")
+string(FIND "${out}" "EXTERNS refused: the engine's externs are Unity 2022.3.40f1's, and this build is Unity 6000.0.71f1's\n" refused)
+if(refused EQUAL -1 OR NOT code EQUAL 1)
+  message(FATAL_ERROR "externs of another Unity version were not refused: exit ${code}\n${out}${err}")
+endif()
+# A file with no version line, or a line that is not an extern, is unreadable input; so are externs without the build's
+# data folder, whose version they must match.
+string(REPLACE "# unity 6000.0.71f1\n" "" noVersion "${rightExterns}")
+run_externs(no-version "${noVersion}")
+set(noVersionCode "${code}")
+run_externs(malformed "${rightExterns}not an extern\n")
+set(malformedCode "${code}")
+execute_process(COMMAND "${GAMECHECK}" --dump "${DUMP}" --image "${GAMECHECK}" --no-method-tables
+  --engine-externs "${WORK}/externs-right.txt" RESULT_VARIABLE noDataCode OUTPUT_QUIET ERROR_QUIET)
+if(NOT noVersionCode EQUAL 2 OR NOT malformedCode EQUAL 2 OR NOT noDataCode EQUAL 2)
+  message(FATAL_ERROR "unreadable externs were accepted: ${noVersionCode} ${malformedCode} ${noDataCode}")
+endif()
+message(STATUS "The externs a build strips are proven from the build's own Unity version.")
+set(out "${modsOut}")
+set(err "${modsErr}")
 
 # A scene fact is not in the code: it is listed as checked in the scene files, counted apart from the
 # failures, and written with --scene-entries for tools/assetcheck.py.
@@ -82,7 +173,7 @@ file(READ "${sceneEntries}" written)
 # One line per scene fact, in map order: the first, one whose path ends in a space (kept), the last.
 set(first "Scene.JournalBookContent\tscene\t1\tResources/PCPlayer\tContent/GhostHuntingBookContent\tJournalController\t\n")
 set(spaced "Scene.JournalGhostPageEvidence2\tscene\t1\tResources/PCPlayer\tContent/GhostHuntingBookContent/Spirit/Evidence 2 \tJournalController\t\n")
-set(last "AnimatorParam.JournalOpened\tanimator\t1\tResources/PCPlayer\t\tBookController\tisOpened\n")
+set(last "ShaderProperty.Lit.Smoothness\tshader\t0\tTanglewood_Street_House\t\tUniversal Render Pipeline/Lit\t_Smoothness\n")
 string(FIND "${written}" "${first}" atFirst)
 string(FIND "${written}" "${spaced}" atSpaced)
 string(FIND "${written}" "${last}" atLast)
@@ -91,7 +182,7 @@ list(LENGTH lines count)
 string(LENGTH "${written}" size)
 string(LENGTH "${last}" lastSize)
 math(EXPR lastAt "${size} - ${lastSize}")
-if(NOT atFirst EQUAL 0 OR atSpaced EQUAL -1 OR NOT atLast EQUAL lastAt OR NOT count EQUAL 41)
+if(NOT atFirst EQUAL 0 OR atSpaced EQUAL -1 OR NOT atLast EQUAL lastAt OR NOT count EQUAL 56)
   message(FATAL_ERROR "--scene-entries wrote\n${written}")
 endif()
 message(STATUS "--scene-entries writes the scene facts for assetcheck.")
@@ -156,7 +247,9 @@ file(MAKE_DIRECTORY "${expectDump}/Assembly-CSharp" "${expectDump}/UnityEngine.A
   "${expectDump}/com.rlabrecque.steamworks.net" "${expectDump}/PhotonRealtime" "${expectDump}/Photon3Unity3D" "${expectDump}/DoozyRuntime" "${expectDump}/UnityEngine.PhysicsModule"
   "${expectDump}/UnityEngine.AIModule" "${expectDump}/UnityEngine.AudioModule" "${expectDump}/DOTween"
   "${expectDump}/Micosmo.SensorToolkit" "${expectDump}/Unity.Services.Vivox" "${expectDump}/UnityEngine.UIModule" "${expectDump}/Unity.InputSystem"
-  "${expectDump}/Unity.TextMeshPro")
+  "${expectDump}/Unity.TextMeshPro" "${expectDump}/Assembly-CSharp-firstpass"
+  "${expectDump}/Unity.RenderPipelines.Core.Runtime" "${expectDump}/Unity.RenderPipelines.Universal.Runtime"
+  "${expectDump}/EasySave3")
 file(COPY "${EXPECT_DUMP}/GhostAI.cs" DESTINATION "${expectDump}/Assembly-CSharp")
 function(run_expect name text)
   set(file "${WORK}/${name}.txt")
@@ -211,7 +304,8 @@ function(content_dump name extra)
   file(MAKE_DIRECTORY "${dir}/Assembly-CSharp" "${dir}/UnityEngine.AnimationModule" "${dir}/UnityEngine.CoreModule" "${dir}/UnityEngine.UI" "${dir}/mscorlib" "${dir}/PhotonUnityNetworking"
     "${dir}/com.rlabrecque.steamworks.net" "${dir}/PhotonRealtime" "${dir}/Photon3Unity3D" "${dir}/DoozyRuntime" "${dir}/UnityEngine.PhysicsModule"
     "${dir}/UnityEngine.AIModule" "${dir}/UnityEngine.AudioModule" "${dir}/DOTween"
-    "${dir}/Micosmo.SensorToolkit" "${dir}/Unity.Services.Vivox" "${dir}/UnityEngine.UIModule" "${dir}/Unity.TextMeshPro" "${dir}/Unity.InputSystem")
+    "${dir}/Micosmo.SensorToolkit" "${dir}/Unity.Services.Vivox" "${dir}/UnityEngine.UIModule" "${dir}/Unity.TextMeshPro" "${dir}/Unity.InputSystem" "${dir}/Assembly-CSharp-firstpass"
+    "${dir}/Unity.RenderPipelines.Core.Runtime" "${dir}/Unity.RenderPipelines.Universal.Runtime" "${dir}/EasySave3")
   set(values "")
   set(i 0)
   foreach(ghost IN LISTS ghostNames)
@@ -242,10 +336,43 @@ if(said EQUAL -1)
 endif()
 message(STATUS "The CONTENT line reports the ranges custom content is numbered after.")
 
+# gamecheck_checks_bases: a Type entry's base (EntryDesc::base, what typed handles convert by) must be an ancestor of
+# its class in the dump. A dump of Unity's chain in which GhostAI derives from MonoBehaviourPun, as the map says, passes
+# the check; one in which GhostAI derives from MonoBehaviour directly fails it, naming both keys. The dump holds only
+# these classes, so other entries' failures set the exit code: the BASE lines are what is checked.
+function(base_dump name ghostBase)
+  set(dir "${WORK}/${name}")
+  file(MAKE_DIRECTORY "${dir}/Assembly-CSharp" "${dir}/UnityEngine.AnimationModule" "${dir}/UnityEngine.CoreModule" "${dir}/UnityEngine.UI" "${dir}/mscorlib" "${dir}/PhotonUnityNetworking"
+    "${dir}/com.rlabrecque.steamworks.net" "${dir}/PhotonRealtime" "${dir}/Photon3Unity3D" "${dir}/DoozyRuntime" "${dir}/UnityEngine.PhysicsModule"
+    "${dir}/UnityEngine.AIModule" "${dir}/UnityEngine.AudioModule" "${dir}/DOTween"
+    "${dir}/Micosmo.SensorToolkit" "${dir}/Unity.Services.Vivox" "${dir}/UnityEngine.UIModule" "${dir}/Unity.TextMeshPro" "${dir}/Unity.InputSystem" "${dir}/Assembly-CSharp-firstpass"
+    "${dir}/Unity.RenderPipelines.Core.Runtime" "${dir}/Unity.RenderPipelines.Universal.Runtime" "${dir}/EasySave3")
+  file(WRITE "${dir}/Assembly-CSharp/GhostAI.cs" "public class GhostAI : ${ghostBase}\n{\n}\n")
+  file(WRITE "${dir}/PhotonUnityNetworking/Photon/Pun/MonoBehaviourPun.cs" "public class MonoBehaviourPun : MonoBehaviour\n{\n}\n")
+  file(WRITE "${dir}/UnityEngine.CoreModule/UnityEngine/MonoBehaviour.cs" "public class MonoBehaviour : Behaviour\n{\n}\n")
+  file(WRITE "${dir}/UnityEngine.CoreModule/UnityEngine/Behaviour.cs" "public class Behaviour : Component\n{\n}\n")
+  file(WRITE "${dir}/UnityEngine.CoreModule/UnityEngine/Component.cs" "public class Component : object\n{\n}\n")
+  file(WRITE "${dir}/UnityEngine.CoreModule/UnityEngine/Object.cs" "public class object\n{\n}\n")
+  execute_process(COMMAND "${GAMECHECK}" --dump "${dir}" --image "${GAMECHECK}" --no-method-tables RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  set(base_out "${out}${err}" PARENT_SCOPE)
+endfunction()
+base_dump(base-right "MonoBehaviourPun")
+string(FIND "${base_out}" "\nBASE " wrongLine)
+string(FIND "${base_out}" "\nBASES 5 checked, 0 wrong\n" said)
+if(NOT wrongLine EQUAL -1 OR said EQUAL -1)
+  message(FATAL_ERROR "gamecheck_checks_bases: the map's bases did not hold in a dump that has them\n${base_out}")
+endif()
+base_dump(base-wrong "MonoBehaviour")
+string(FIND "${base_out}" "\nBASE GhostAI does not derive from MonoBehaviourPun: " wrongLine)
+string(FIND "${base_out}" "\nBASES 5 checked, 1 wrong\n" said)
+if(wrongLine EQUAL -1 OR said EQUAL -1)
+  message(FATAL_ERROR "gamecheck_checks_bases: a wrong base was not named\n${base_out}")
+endif()
+message(STATUS "The BASE lines name an entry whose class does not derive from its base.")
+
 # gamecheck_writes_the_build_record: the file is the two libraries' SHA-256 and the map's digest, named for the
 # build, and nothing else; writing it again replaces it. A library that cannot be read writes nothing and exits 2.
 set(records "${WORK}/records/sdk/builds")
-set(engines "${CMAKE_CURRENT_LIST_DIR}/fixtures/engine")
 file(WRITE "${WORK}/GameAssembly.dll" "the game's code")
 file(WRITE "${WORK}/UnityPlayer.dll" "the engine")
 file(SHA256 "${WORK}/GameAssembly.dll" gameHash)
@@ -304,7 +431,7 @@ foreach(data "other-unity" "other-metadata" "no-such-folder")
 endforeach()
 execute_process(COMMAND "${GAMECHECK}" --dump "${DUMP}" --image "${GAMECHECK}" --no-method-tables --game-data "${engines}/known"
   RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
-string(FIND "${out}" "ENGINE 2022.3.40f1, metadata 31\n" said)
+string(FIND "${out}" "ENGINE 6000.0.71f1, metadata 31\n" said)
 if(said EQUAL -1)
   message(FATAL_ERROR "the check does not name the versions it accepts\n${out}${err}")
 endif()

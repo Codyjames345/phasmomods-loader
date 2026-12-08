@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <atomic>
 #include <cstddef>
 
@@ -45,12 +47,18 @@ bool patch_site(void* site, const void* expected, size_t expectedSize, const voi
                 const char* name);
 // Host only: whether a patch_site patch is in place at `site`, so it has not been written back.
 bool site_patched(const void* site);
+// Host only: whether the detour made by create(target, detour, ...) is still recorded and switched on,
+// so no rollback has removed it since. It answers for a hook as site_patched does for a patch.
+bool created(void* target, void* detour);
 // Host only. Each mod's start is a group: rollback_group disables and removes the hooks created
 // since begin_group, for a mod that did not start. rollback_to removes every hook created since
 // mark() returned, newest first, so detours chained on one function unwind in order: the mods'
 // hooks, all of them, when the mods are restarted. Site patches count as hooks in both.
 void begin_group();
 void rollback_group();
+// Host only: the first hook that could not be made or switched on since begin_group (its log line, without "hooks: "),
+// or empty. The host keeps a mod with one off, whatever its start answered (host/mods.cpp).
+std::string group_failure();
 size_t mark();
 void rollback_to(size_t mark);
 // Host only: writes back every site patch still in place, newest first, as a rollback does (a write

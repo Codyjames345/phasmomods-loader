@@ -837,6 +837,10 @@ void flame_world(bool tint) {
   g_tint = {kCandleTint.r, kCandleTint.g, kCandleTint.b, 1};
   if (tint) fake::shader_property(map::ShaderProperty_CandleFlame_TintColour);
   fake::shader_property(map::ShaderProperty_CandleFlame_CandleSprite);
+  // Object.m_CachedPtr, past every other field: the material is its own engine object, so an icall gets it.
+  constexpr int32_t kCachedPtr = 0xF0;
+  put(g_material, kCachedPtr, static_cast<void*>(&g_material));
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   fake::icall(map::Material_HasProperty, reinterpret_cast<void*>(&has_property));
   fake::icall(map::Material_GetColorImpl, reinterpret_cast<void*>(&get_color));
   fake::icall(map::Material_SetColorImpl, reinterpret_cast<void*>(&set_color));

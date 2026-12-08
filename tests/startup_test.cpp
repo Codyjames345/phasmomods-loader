@@ -20,7 +20,7 @@ bool releaseFrame = false;
 bool enabled = false, stopped = false, eventOk = true, threadOk = true;
 bool startThrows = false;
 int tornDown = 0;
-int resolved = 0, created = 0, attached = 0, starts = 0, ticks = 0, activeLogs = 0, threads = 0;
+int resolved = 0, hookCreates = 0, attached = 0, starts = 0, ticks = 0, activeLogs = 0, threads = 0;
 int detached = 0;
 bool suiteDone = false;              // what suite::tick answers: true while it has something left to do
 int rolledBack = 0, rolledBackTo = -1;  // calls of hooks::rollback_to, and the last mark
@@ -116,7 +116,7 @@ FARPROC WINAPI proc_address(HMODULE, LPCSTR name) {
 #include "../host/main.cpp"
 #include "../host/il2cpp.cpp"
 pm::build::Hashes startedWith;
-pm::engine::Versions runningVersions{"2022.3.40f1", 31};
+pm::engine::Versions runningVersions{"6000.0.71f1", 31};
 #undef GetTickCount64
 #undef GetModuleHandleW
 #undef WaitForSingleObject
@@ -184,7 +184,7 @@ std::atomic<int> g_inflight{0};
 bool init() { return true; }
 /** Count hook creation without installing detours. */
 bool create(void*, void* detour, void** original, const char*) {
-  ++created;
+  ++hookCreates;
   frame = reinterpret_cast<void (*)(void*, const void*)>(detour);
   *original = reinterpret_cast<void*>(&original_frame);
   return true;
@@ -233,12 +233,12 @@ void reset() {
   mapOk = true;
   mapped = mappedInOrder = 0;
   tornDown = 0;
-  resolved = created = attached = starts = ticks = activeLogs = threads = detached = 0;
+  resolved = hookCreates = attached = starts = ticks = activeLogs = threads = detached = 0;
   sitesRestored = 0;
   parkedAttached = restoredWhileEnabled = false;
   messages.clear();
   frame = nullptr;
-  runningVersions = {"2022.3.40f1", 31};
+  runningVersions = {"6000.0.71f1", 31};
   suiteDone = false;
   rolledBack = 0;
   rolledBackTo = -1;
@@ -259,21 +259,21 @@ void stays_inactive(const pm::engine::Versions& versions, const char* found) {
   runningVersions = versions;
   deliverFrame = true;
   run_worker();
-  CHECK(attached == 0 && mapped == 0 && created == 0 && starts == 0 && ticks == 0 && activeLogs == 0 && !enabled);
-  CHECK(logged("ModHost inactive: this loader's layouts were written for Unity 2022.3.x and metadata version 31"));
+  CHECK(attached == 0 && mapped == 0 && hookCreates == 0 && starts == 0 && ticks == 0 && activeLogs == 0 && !enabled);
+  CHECK(logged("ModHost inactive: this loader's layouts were written for Unity 6000.0.x and metadata version 31"));
   CHECK(logged(found));
 }
 
 // Another Unity, or one its files do not say, reaches none of the layouts compiled in for this one.
 void unknown_engine_version_stays_inactive() {
-  stays_inactive({"6000.0.23f1", 31}, "this game is on Unity 6000.0.23f1 and metadata version 31");
-  stays_inactive({"2022.2.9f1", 31}, "this game is on Unity 2022.2.9f1");
+  stays_inactive({"2022.3.40f1", 31}, "this game is on Unity 2022.3.40f1 and metadata version 31");
+  stays_inactive({"6000.1.2f1", 31}, "this game is on Unity 6000.1.2f1");
   stays_inactive({"", 31}, "this game is on Unity (unknown)");
 }
 
 void unknown_metadata_version_stays_inactive() {
-  stays_inactive({"2022.3.40f1", 32}, "and metadata version 32");
-  stays_inactive({"2022.3.40f1", -1}, "and metadata version (unknown)");
+  stays_inactive({"6000.0.71f1", 32}, "and metadata version 32");
+  stays_inactive({"6000.0.71f1", -1}, "and metadata version (unknown)");
 }
 
 // Only the frame is hooked before the player answers: the suite makes every other hook on "I agree", so the worker makes
@@ -283,12 +283,12 @@ void declined_leaves_no_hook_in_the_game() {
   reset();
   deliverFrame = true;
   run_worker();
-  CHECK(created == 1 && rolledBack == 0);  // a session going on keeps it, whatever the player has yet to answer
+  CHECK(hookCreates == 1 && rolledBack == 0);  // a session going on keeps it, whatever the player has yet to answer
   reset();
   suiteDone = true;
   deliverFrame = releaseFrame = true;
   run_worker();
-  CHECK(created == 1 && ticks == 1 && tornDown == 1);
+  CHECK(hookCreates == 1 && ticks == 1 && tornDown == 1);
   CHECK(rolledBack == 1 && rolledBackTo == 0 && !enabled);
   CHECK(logged("no hook of the loader's stays in the game"));
   CHECK(!logged("main thread did not tick"));
@@ -298,7 +298,7 @@ void declined_leaves_no_hook_in_the_game() {
 // A patch on the branch keeps the layouts: the host runs, as on any other new build.
 void a_patch_on_the_branch_runs() {
   reset();
-  runningVersions = {"2022.3.62f2", 31};
+  runningVersions = {"6000.0.23f1", 31};
   deliverFrame = releaseFrame = true;
   run_worker();
   CHECK(mapped == 1 && starts == 1 && activeLogs == 1);
@@ -323,11 +323,11 @@ int main() {
   a_patch_on_the_branch_runs();
   declined_leaves_no_hook_in_the_game();
   reset(); stopped = true; run_worker();
-  CHECK(attached == 0 && resolved == 0 && created == 0);
+  CHECK(attached == 0 && resolved == 0 && hookCreates == 0);
   reset(); modulesAt = 100000; run_worker();
-  CHECK(clockMs <= 60000 && created == 0); CHECK(logged("module timeout"));
+  CHECK(clockMs <= 60000 && hookCreates == 0); CHECK(logged("module timeout"));
   reset(); runtimeAt = 100000; run_worker();
-  CHECK(clockMs <= 60000 && attached == 0 && created == 0 && mapped == 0); CHECK(logged("runtime timeout"));
+  CHECK(clockMs <= 60000 && attached == 0 && hookCreates == 0 && mapped == 0); CHECK(logged("runtime timeout"));
   reset(); modulesAt = 59000; runtimeAt = 100000; run_worker();
   CHECK(clockMs <= 60000 && attached == 0); CHECK(logged("runtime timeout"));
   reset(); run_worker();

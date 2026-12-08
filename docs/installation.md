@@ -17,8 +17,9 @@ only in private lobbies with friends who have agreed to them.
 | --- | --- |
 | Playable Ghost | One player in a private lobby plays the ghost. The game's own rules decide its evidence, abilities and hunts. |
 | Spectral Flame | An eighth evidence. A candle, lantern or candelabra left burning where the ghost spends its time slowly turns blue. A new row on the journal's evidence page. |
-| Custom Ghosts | Fifteen new ghost types, each with its own journal page, evidence and tells: the Echo, Dullahan, Kikimora, Draugr and Black Shuck, and ten that carry Spectral Flame (Lithobolia, Gremlin, Brownie, Bogeyman, Lethe, Mesmer, Knell, Asterion, Tempest, Hydra). Needs Spectral Flame, which switches on with it. |
+| Custom Ghosts | Sixteen new ghost types, each with its own journal page and tells: the Echo, Dullahan and Black Shuck; twelve that carry Spectral Flame (Kikimora, Draugr, Lithobolia, Gremlin, Brownie, Bogeyman, Lethe, Mesmer, Knell, Asterion, Tempest, Hydra); and the Squatter, a person in a bedsheet with no evidence at all. Needs Spectral Flame, which switches on with it. |
 | Ghost Tells | Three new tells each for the Spirit, Mare, Shade, Yurei, Goryo and Onryo, so they can be told apart by how they behave. Their journal pages name the new tells. |
+| Emotes | A wheel of eight dances: hold X (D-pad up on a gamepad, X on the left VR controller), pick one and let go. Everyone sees and hears it, and the ghost hears the song as you talking. Moving, using an item or crouching ends it. Rebind the key in the game's keybinds menu. |
 
 Playing the ghost: Interact, Primary Use (tap: an event; hold: a hunt), Secondary Use (the type's
 ability), the torch key (the fuse box) and Crouch held while tapping Primary Use (an event in an
@@ -104,6 +105,15 @@ on in the **Mods** panel switches on what it needs, and switching one off switch
 the mods that need it. If a mod can't run, every mod that needs it stays off too, and its
 row in the panel says why.
 
+## Someone else's mods
+
+A mod you downloaded goes in `%LOCALAPPDATA%\PhasmoMods\mods`: one folder each holding
+the mod's `manifest.json`, its DLL and any `i18n` folder it brings. The launcher finds
+it there, the same as the mods that come with the loader, and you tick it in the
+**Mods** panel. That folder is yours: no update replaces it, and uninstalling the
+loader leaves it alone. The `mods` folder inside the loader's own install folder holds
+the mods that ship with it, and an update may replace it, so put nothing there yourself.
+
 ## Install
 
 1. Download `PhasmoModsLoader-win-Setup.exe` from the latest release and run it.
@@ -132,18 +142,31 @@ initialization. To change which mods run, use the **Mods** button in the game.
 
 ## Updates
 
-PhasmoMods Loader checks GitHub for the latest release each time it starts, waits at
-most ten seconds, and then carries on with the version you have. When the latest
-release differs from yours, newer or older, it installs that release and restarts
-itself, with the same Steam launch option. A release that is taken down therefore
-moves everyone back to the one before it. With no network, it starts the installed
-version unchanged.
+PhasmoMods Loader checks GitHub for the latest release each time it starts. The check
+waits at most ten seconds. With no network, or no answer in time, PhasmoMods Loader
+starts the installed version unchanged and writes why in its status box, or in its
+log when Steam starts it.
+
+When the latest release differs from yours, newer or older, a popup names it and
+offers three choices:
+
+- **Update now** downloads the release with a progress bar, installs it and restarts
+  PhasmoMods Loader, with the same Steam launch option. A slow connection is left to
+  finish. The download gives up only if it fails or makes no progress for 30 seconds,
+  and then the installed version starts. **Cancel** starts the installed version too.
+- **Remind me later** starts the installed version and asks again next time.
+- **Ignore** starts the installed version and never asks about that release again.
+  Any other release, newer or older, asks again. The choice is kept in
+  `%LOCALAPPDATA%\PhasmoMods\update_ignored.txt`; delete it to be asked again.
+
+A release that is taken down therefore offers everyone the one before it.
 
 ## Development builds
 
 PhasmoMods Loader has a checkbox for development builds, which are newer and less tested than a release, with the same ban risk.
-Ticking it installs the latest development build and restarts. Each time the program starts after that, it moves to the newest
-one. Unticking it moves you back to the latest release. The box can't be changed once mods are loaded into the game.
+Ticking it asks you to confirm the development build it will install, then installs it and restarts. Each time the program starts after that, it moves to the newest
+one. Unticking it asks the same, then moves you back to the latest release. If you say no, or the check
+can't reach GitHub, the box stays as it was. The box can't be changed once mods are loaded into the game.
 
 Everyone in a lobby needs the same build, so a player on a development build can only play with others on that same build. After
 a new one comes out, restart PhasmoMods Loader before joining.
@@ -193,3 +216,9 @@ agree, each mod logs its own load and start. Steam wrapper game logs are written
 `%LOCALAPPDATA%\PhasmoMods\logs` unless you supplied an explicit Unity
 `-logFile` argument. Preserve that file when reporting a startup failure. Review
 logs before sharing them; game logs can contain account identifiers.
+
+The loader tidies these folders as it starts: staged copies of the host and mods
+belonging to a game that has closed are removed, and so are logs whose process has
+gone. Once `mods.log` passes 20 MB, the next start moves it to `mods.log.old` and
+opens a fresh one, so when reporting a failure, check both files for the session
+you mean.

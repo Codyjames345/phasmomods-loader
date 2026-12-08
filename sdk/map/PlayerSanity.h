@@ -6,12 +6,15 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "Candle.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
 /// A player's sanity (Assembly-CSharp, global namespace), a MonoBehaviour on each player. Decompiled.
 inline constexpr pm::sdk::EntryDesc PlayerSanity{.key = "PlayerSanity", .confidence = pm::sdk::Confidence::Decompiled,
-                                                 .name = "PlayerSanity", .assembly = "Assembly-CSharp", .ns = ""};
+                                                 .name = "PlayerSanity", .assembly = "Assembly-CSharp", .ns = "",
+                                                 .base = &MonoBehaviour};
 
 /// Every frame, the sanity drain in the dark: it takes the first of the candles near the player (the
 /// class's List<Candle>) for which CandleIsOn answers true, Enumerable.FirstOrDefault with that test,
@@ -66,7 +69,7 @@ inline constexpr pm::sdk::EntryDesc PlayerSanity_insanity{.key = "PlayerSanity.i
 
 /// The truck's sanity monitor (Assembly-CSharp, global namespace). Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc HeartRateData{.key = "HeartRateData", .name = "HeartRateData",
-                                                  .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// Redraws the monitor: it reads every player's insanity. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc HeartRateData_UpdateUI{.key = "HeartRateData.UpdateUI", .kind = pm::sdk::Kind::Method,
@@ -85,12 +88,17 @@ namespace phasmo {
 
 /// A player's sanity. `sanity` below is the PlayerSanity.
 struct PlayerSanity {
+  /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::PlayerSanity> type{};
   /// Update(sanity). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PlayerSanity_Update, void(void*)> Update{};
+  static constexpr pm::api::Method<pm::map::PlayerSanity_Update, void(pm::api::Ref<pm::map::PlayerSanity>)> Update{};
   /// The candle test of Update: CandleIsOn(closure, candle). A mod hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::PlayerSanity_CandleIsOn, bool(void*, void*)> CandleIsOn{};
+  static constexpr pm::api::Method<pm::map::PlayerSanity_CandleIsOn, bool(pm::api::Ref<pm::map::PlayerSanity_Closures>, pm::api::Ref<pm::map::Candle>)> CandleIsOn{};
   /// ChangeSanity(sanity, amount): a positive amount is sanity lost. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PlayerSanity_ChangeSanity, void(void*, float)> ChangeSanity{};
+  static constexpr pm::api::Method<pm::map::PlayerSanity_ChangeSanity, void(pm::api::Ref<pm::map::PlayerSanity>, float)> ChangeSanity{};
+  /// SetInsanity(sanity, percent): sets the insanity to a number of percent, 0 to 100. Outside a room
+  /// nothing is sent. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::PlayerSanity_SetInsanity, void(pm::api::Ref<pm::map::PlayerSanity>, int32_t)> SetInsanity{};
   /// The insanity, 0 to 100: insanity.get(sanity), insanity.set(sanity, value). Unresolved: 0, writes
   /// nothing.
   static constexpr pm::api::Field<pm::map::PlayerSanity_insanity, float> insanity{};
@@ -99,7 +107,7 @@ struct PlayerSanity {
 /// The truck's sanity monitor. `monitor` below is one.
 struct HeartRateData {
   /// UpdateUI(monitor). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::HeartRateData_UpdateUI, void(void*)> UpdateUI{};
+  static constexpr pm::api::Method<pm::map::HeartRateData_UpdateUI, void(pm::api::Ref<pm::map::HeartRateData>)> UpdateUI{};
 };
 
 /// @}

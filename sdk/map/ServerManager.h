@@ -5,6 +5,8 @@
 // fields are real; the card list and the card's player spot are obfuscated, so they are found by their
 // types. Notes read from decompiled code are from build 25811160.
 
+#include "Photon.h"
+#include "Player.h"
 #include "UnityRendering.h"
 #include "entry.h"
 #include "game_api.h"
@@ -14,7 +16,7 @@ namespace pm::map {
 /// The lobby's manager (Assembly-CSharp, global namespace), a MonoBehaviourPunCallbacks: the Ready
 /// button and the players' ID cards. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc ServerManager{.key = "ServerManager", .name = "ServerManager",
-                                                  .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviourPun};
 
 /// The lobby's Ready button, a Toggle. Inferred: from the field's name.
 inline constexpr pm::sdk::EntryDesc ServerManager_readyToggle{.key = "ServerManager.readyToggle",
@@ -32,21 +34,21 @@ inline constexpr pm::sdk::EntryDesc ServerManager_enabledColour{
     .key = "ServerManager.enabledColour", .kind = pm::sdk::Kind::Field, .flags = pm::sdk::kOptional,
     .owner = "ServerManager", .name = "enabledColour", .type = "Color"};
 
+/// A player's card (Assembly-CSharp, global namespace), a MonoBehaviourPun: the lobby's ID card and
+/// the others. Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc ProfileCard{.key = "ProfileCard", .name = "ProfileCard",
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviourPun};
+
 /// A player's lobby ID card (Assembly-CSharp, global namespace), a ProfileCard. Inferred: from the
 /// class dump.
 inline constexpr pm::sdk::EntryDesc MultiplayerProfile{.key = "MultiplayerProfile", .name = "MultiplayerProfile",
-                                                       .assembly = "Assembly-CSharp", .ns = ""};
+                                                       .assembly = "Assembly-CSharp", .ns = "", .base = &ProfileCard};
 
 /// The lobby's ID cards, a List<MultiplayerProfile>: ServerManager's one list of them. Inferred: from
 /// the class dump.
 inline constexpr pm::sdk::EntryDesc ServerManager_cards{.key = "ServerManager.cards", .kind = pm::sdk::Kind::Field,
                                                         .owner = "ServerManager",
                                                         .type = "List<@MultiplayerProfile>"};
-
-/// A player's card (Assembly-CSharp, global namespace), a MonoBehaviourPun: the lobby's ID card and
-/// the others. Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc ProfileCard{.key = "ProfileCard", .name = "ProfileCard",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
 
 /// The room's player the card shows, a PlayerSpot, or null for a card with no player: ProfileCard's
 /// one PlayerSpot field. Inferred: from the class dump.
@@ -149,7 +151,8 @@ inline constexpr pm::sdk::EntryDesc ServerManager_RemovePlayerCard{
 /// The room browser's controller (Assembly-CSharp, global namespace), on the main menu's Main Controller. Decompiled.
 inline constexpr pm::sdk::EntryDesc LobbyController{.key = "LobbyController",
                                                     .confidence = pm::sdk::Confidence::Decompiled,
-                                                    .name = "LobbyController", .assembly = "Assembly-CSharp", .ns = ""};
+                                                    .name = "LobbyController", .assembly = "Assembly-CSharp", .ns = "",
+                                                    .base = &MonoBehaviourPun};
 
 /// Creates a room from the Create Lobby paper's room options, and keeps whether they list it, for the master's return from
 /// a contract. A player's choice of a public or private room reaches a room only here (sdk/systems/photon.md). Decompiled.
@@ -173,29 +176,29 @@ struct ServerManager {
   /// The type: type_object() for Object.FindObjectOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::ServerManager> type{};
   /// The Ready button, a Toggle: readyToggle.get(manager). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ServerManager_readyToggle, void*> readyToggle{};
+  static constexpr pm::api::Field<pm::map::ServerManager_readyToggle, pm::api::Object> readyToggle{};
   /// The Ready label: readyText.get(manager). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ServerManager_readyText, void*> readyText{};
+  static constexpr pm::api::Field<pm::map::ServerManager_readyText, pm::api::Object> readyText{};
   /// The Ready label's clickable colour: enabledColour.get(manager). Optional; check it with
   /// pm::api::all_resolved. Unresolved: all zero.
   static constexpr pm::api::Field<pm::map::ServerManager_enabledColour, Color> enabledColour{};
   /// The ID cards, a List<MultiplayerProfile>: cards.get(manager), read as a pm::api::List, or null
   /// before the lobby lists any. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ServerManager_cards, void*> cards{};
+  static constexpr pm::api::Field<pm::map::ServerManager_cards, pm::api::Object> cards{};
   /// LeaveServer(manager): the lobby's own Leave. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::ServerManager_LeaveServer, void(void*)> LeaveServer{};
+  static constexpr pm::api::Method<pm::map::ServerManager_LeaveServer, void(pm::api::Ref<pm::map::ServerManager>)> LeaveServer{};
   /// KickPlayer(manager, card): the lobby's kick; the game itself refuses it on a client that is not the master.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::ServerManager_KickPlayer, void(void*, void*)> KickPlayer{};
+  static constexpr pm::api::Method<pm::map::ServerManager_KickPlayer, void(pm::api::Ref<pm::map::ServerManager>, pm::api::Ref<pm::map::MultiplayerProfile>)> KickPlayer{};
   /// The Start button, a Button: startGameButton.get(manager). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ServerManager_startGameButton, void*> startGameButton{};
+  static constexpr pm::api::Field<pm::map::ServerManager_startGameButton, pm::api::Object> startGameButton{};
   /// A contract's start: hook nothing here for a click, which runs an inlined copy. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::ServerManager_StartGame, void*(void*)> StartGame{};
+  static constexpr pm::api::Method<pm::map::ServerManager_StartGame, pm::api::Object(pm::api::Ref<pm::map::ServerManager>)> StartGame{};
   /// Ready(manager, ready): this client's Ready, sent to everyone. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::ServerManager_Ready, void(void*, bool)> Ready{};
+  static constexpr pm::api::Method<pm::map::ServerManager_Ready, void(pm::api::Ref<pm::map::ServerManager>, bool)> Ready{};
   /// UpdateUI(manager, reset): refreshes the lobby's Ready and Start state, clearing every player's Ready when `reset`.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::ServerManager_UpdateUI, void(void*, bool)> UpdateUI{};
+  static constexpr pm::api::Method<pm::map::ServerManager_UpdateUI, void(pm::api::Ref<pm::map::ServerManager>, bool)> UpdateUI{};
 };
 
 /// A player's lobby ID card.
@@ -207,7 +210,7 @@ struct MultiplayerProfile {
 /// A player's card. `card` below is the ProfileCard.
 struct ProfileCard {
   /// The room's player it shows, a PlayerSpot: spot.get(card), or null. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ProfileCard_spot, void*> spot{};
+  static constexpr pm::api::Field<pm::map::ProfileCard_spot, pm::api::Ref<pm::map::PlayerSpot>> spot{};
 };
 
 /// @}

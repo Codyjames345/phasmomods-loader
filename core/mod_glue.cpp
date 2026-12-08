@@ -5,11 +5,14 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <vector>
 
+#include "data_folder.h"
 #include "game_api.h"
 #include "hooks.h"
 #include "managed_exception.h"
 #include "log.h"
+#include "mod_ids.h"
 #include "net.h"
 #include "text_files.h"
 #include "text_table.h"
@@ -21,6 +24,7 @@ const PmHostApi* g_host = nullptr;
 const PmModInfo* g_info = nullptr;
 std::string g_prefix;
 net::Handler g_handler = nullptr;
+std::filesystem::path g_dataFolder;  // made since the last bind; empty until the first ask
 
 /** Hands a payload to the mod's handler; nothing thrown may unwind into the host. */
 void receive(int32_t sender, const uint8_t* data, size_t size) {
@@ -60,7 +64,10 @@ bool bind(const PmHostApi* api, const PmModInfo* info) {
   g_host = api;
   g_info = info;
   g_prefix = std::string("[") + info->id + "] ";
+  g_dataFolder.clear();
   log::set_sink(api->log, g_prefix.c_str());
+  // log_level came in contract 2.7; without it a line's level goes into its text (core/log.h).
+  log::set_level_sink(api->version >= ((PMMOD_API_MAJOR << 16) | 7u) ? api->log_level : nullptr);
   load_text();
   std::string missing;
   if (!api::bind(api, missing)) {
@@ -93,7 +100,10 @@ void guarded_tick(const bool& running, void (*tick)()) {
   try {
     tick();
   } catch (const Il2CppExceptionWrapper& e) {
-    if (g_host) g_host->log_exception("tick: managed exception caught at the frame boundary", e.ex);
+    // The host writes this line, not the mod's own log sink, so it carries no mod prefix: name the mod.
+    const std::string where = std::string(g_info && g_info->id ? g_info->id : "a mod") +
+                              ": tick: managed exception caught at the frame boundary";
+    if (g_host) g_host->log_exception(where.c_str(), e.ex);
     else PM_LOG("tick: managed exception caught at the frame boundary");
   } catch (...) {
     PM_LOG("tick: unknown exception caught at the frame boundary");
@@ -112,7 +122,49 @@ void guarded_stop(bool& running, void (*stop)()) {
 
 bool peer_has(int actor, const char* id) { return g_host && g_host->peer_has_mod(actor, id); }
 
+bool bound() { return g_host && g_info; }
+
 bool mod_started(const char* id) { return g_host && g_host->mod_started(id); }
+
+std::string shown_name() {
+  const char* name = g_host && g_info ? g_host->mod_name(g_info->id) : nullptr;
+  return name && *name ? std::string(name) : std::string(g_info ? g_info->name : "");
+}
+
+std::vector<ModEntry> mod_entries() {
+  std::vector<ModEntry> out;
+  // mod_entry came in contract 2.5: a host built before it has no such member to call.
+  if (!g_host || g_host->version < ((PMMOD_API_MAJOR << 16) | 5u) || !g_host->mod_entry) return out;
+  for (int32_t i = 0;; ++i) {
+    PmModEntry e{};
+    e.size = sizeof e;
+    if (!g_host->mod_entry(i, &e)) break;
+    out.push_back({e.id ? e.id : "", e.name ? e.name : "", e.version ? e.version : "", e.author ? e.author : "",
+                   e.offReason ? e.offReason : "", e.flags});
+  }
+  return out;
+}
+
+std::filesystem::path data_folder() {
+  namespace fs = std::filesystem;
+  if (!g_dataFolder.empty()) return g_dataFolder;
+  if (!g_host || !g_info || !g_host->dataDirectory || !*g_host->dataDirectory) return {};
+  if (!g_info->id || !modid::valid_any_id(g_info->id)) return {};  // the host never starts such a mod: no folder to name
+  const fs::path base(g_host->dataDirectory);
+  const fs::path folder = base / L"data" / text::widen(g_info->id);
+  std::error_code ec;
+  fs::create_directories(folder, ec);
+  if (!fs::is_directory(folder, ec)) {
+    PM_LOG_AT(log::Level::Error, "data folder: cannot make %s", text::narrow(folder.wstring()).c_str());
+    return {};
+  }
+  // Only a new-format id, `<author>.<mod>`, built a folder of its own there: an old-format one ("bin", "logs", "mods",
+  // "data") may name one of the loader's own folders, which never move.
+  const fs::path old = base / text::widen(g_info->id);
+  if (modid::valid_id(g_info->id) && fs::is_directory(old, ec)) datafolder::move_old_files(old, folder);
+  g_dataFolder = folder;
+  return g_dataFolder;
+}
 
 void show_message(const std::string& title, const std::string& body) {
   if (g_host) g_host->show_message(title.c_str(), body.c_str());
@@ -133,16 +185,24 @@ bool enable_all() { return g_host && g_host->enable_hooks(); }
 }  // namespace hooks
 
 namespace net {
+namespace {
+
+/** The channel this mod's messages go on: the one it declared, or, when it declared 0, the one the
+ *  host derives from its id. The host works it out the same way (core/mod_ids.h hashed_channel), so
+ *  the two agree without a word between them. */
+uint8_t own_channel() { return g_info->channel ? g_info->channel : modid::hashed_channel(g_info->id); }
+
+}  // namespace
 
 void set_handler(Handler handler) {
   g_handler = handler;
-  if (g_host) g_host->set_receiver(g_info->channel, handler ? &receive : nullptr);
+  if (g_host) g_host->set_receiver(own_channel(), handler ? &receive : nullptr);
 }
 
 bool send(const uint8_t* data, size_t size, To to, bool reliable, int actor) {
   if (!g_host) return false;
   const int32_t target = to == To::Master ? PM_TO_MASTER : to == To::Actor ? PM_TO_ACTOR : PM_TO_OTHERS;
-  return g_host->send(g_info->channel, data, size, target, reliable, actor);
+  return g_host->send(own_channel(), data, size, target, reliable, actor);
 }
 
 }  // namespace net

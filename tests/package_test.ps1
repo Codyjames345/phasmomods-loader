@@ -76,21 +76,30 @@ try {
         New-Item -ItemType Directory -Path (Join-Path $fixture 'tests') | Out-Null
         Set-Content -LiteralPath (Join-Path $fixture 'tests/package_test.ps1') -Value '# Fixture package checks do not recurse.'
         Set-Content -LiteralPath (Join-Path $fixture 'tests/stage_test.ps1') -Value '# Fixture stage checks run on their own.'
+        Set-Content -LiteralPath (Join-Path $fixture 'tests/pinned_assets_test.ps1') -Value '# Fixture pinned asset checks run on their own.'
         Set-Content -LiteralPath (Join-Path $fixture 'tests/release_test.ps1') -Value '# Fixture release checks run on their own.'
+        Set-Content -LiteralPath (Join-Path $fixture 'tests/changelog_section_test.ps1') -Value 'exit 0 # Fixture changelog section checks run on their own.'
         Set-Content -LiteralPath (Join-Path $fixture 'tests/assetcheck_test.ps1') -Value 'exit 0 # Fixture scene check tests run on their own.'
         Set-Content -LiteralPath (Join-Path $fixture 'tests/docs_test.ps1') -Value 'exit 0 # Fixture docs tests run on their own.'
         Set-Content -LiteralPath (Join-Path $fixture 'tests/dev_release_test.ps1') -Value 'exit 0 # Fixture development build tests run on their own.'
+        Set-Content -LiteralPath (Join-Path $fixture 'tests/style_check_test.ps1') -Value 'exit 0 # Fixture style checks run on their own.'
+        Set-Content -LiteralPath (Join-Path $fixture 'tests/cycles_test.ps1') -Value 'exit 0 # Fixture cycle checks run on their own.'
         Set-Content -LiteralPath (Join-Path $fixture 'tools/gamecheck.ps1') -Value 'exit 0 # The fixture has no game to check.'
         Set-Content -LiteralPath (Join-Path $fixture 'tools/docs.ps1') -Value 'exit 0 # The fixture has no reference to build.'
+        Set-Content -LiteralPath (Join-Path $fixture 'tools/style_check.ps1') -Value 'exit 0 # The fixture tree is not the project source.'
         $buildExit = if ($failure -eq 'native build') { 7 } else { 0 }
         $testExit = if ($failure -eq 'native tests') { 7 } else { 0 }
         Set-Content -LiteralPath (Join-Path $fixture 'build.ps1') -Value "exit $buildExit"
         $fakeCtest = Join-Path $fixture 'ctest.cmd'
         Set-Content -LiteralPath $fakeCtest -Encoding ASCII -Value "@exit /b $testExit"
+        # The emote tools tests pass in the fixture, so only the guard under test can stop the package.
+        $fakeDotnet = Join-Path $fixture 'dotnet.cmd'
+        Set-Content -LiteralPath $fakeDotnet -Encoding ASCII -Value '@exit /b 0'
         $originalPath = $env:PATH
         try {
             $env:PATH = $fixture + ';' + $originalPath
             if ((Get-Command ctest).Source -ne $fakeCtest) { throw 'The fixture did not isolate the CTest command.' }
+            if ((Get-Command dotnet).Source -ne $fakeDotnet) { throw 'The fixture did not isolate the dotnet command.' }
             Assert-PackageFailure $fixture "The $failure failed"
 
             # Removing either real exit-code guard must let an invalid release through and fail the assertion.
@@ -152,6 +161,12 @@ try {
     if (Compare-Object $expectedPrefix @($arguments[0..4]) -SyncWindow 0) { throw "vpk did not receive the pack command, id and version: $arguments" }
     $mainExe = $arguments[[array]::IndexOf($arguments, '--mainExe') + 1]
     if ($mainExe -ne 'PhasmoMods Loader.exe') { throw "vpk received the wrong main executable: $mainExe" }
+    # The title names the Start menu shortcut and the installed-apps entry; without it they read the id, with no space.
+    $title = if ($arguments -contains '--packTitle') { $arguments[[array]::IndexOf($arguments, '--packTitle') + 1] } else { '' }
+    if ($title -ne 'PhasmoMods Loader') { throw "vpk received the wrong title: $title" }
+    # Setup.exe and the installed-apps entry take the launcher's own icon.
+    $icon = if ($arguments -contains '--icon') { $arguments[[array]::IndexOf($arguments, '--icon') + 1] } else { '' }
+    if ($icon -ne (Join-Path $fixture 'tools/launcher.ico')) { throw "vpk received the wrong icon: $icon" }
 
     # pack stages exactly the payload, and nothing from a stale dist/PhasmoMods
     $staged = @(Get-Content -LiteralPath (Join-Path $fixture 'vpk-content.txt') | Sort-Object)

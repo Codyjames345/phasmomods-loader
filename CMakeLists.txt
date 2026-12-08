@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(PhasmoMods LANGUAGES C CXX ASM_MASM RC)
+project(PhasmoMods LANGUAGES C CXX RC)
 
 # The suite version: one line in VERSION, compiled into the launcher and the host.
 file(STRINGS VERSION PM_SUITE_VERSION LIMIT_COUNT 1)
@@ -37,6 +37,13 @@ pm_options(pmcore)
 file(GLOB PMSDK_RESOLVER_SOURCES CONFIGURE_DEPENDS sdk/resolver/*.cpp)
 add_library(pmsdk_resolver STATIC ${PMSDK_RESOLVER_SOURCES})
 target_include_directories(pmsdk_resolver PUBLIC sdk/api sdk/resolver)
+
+# The engine calls' bridge (host/icall_bridge.h): the host publishes it for an icall whose engine function takes or
+# returns other than its managed extern does, and the fake game does the same, so every test calls through it.
+add_library(pmicall STATIC host/icall_bridge.cpp)
+target_include_directories(pmicall PUBLIC host sdk/api)
+target_include_directories(pmicall PRIVATE core sdk/map)
+pm_options(pmicall)
 target_link_libraries(pmsdk_resolver PUBLIC minhook)
 target_include_directories(pmsdk_resolver PRIVATE third_party/minhook/src/hde)
 pm_options(pmsdk_resolver)
@@ -51,7 +58,10 @@ pm_options(gamecheck)
 add_custom_command(TARGET gamecheck POST_BUILD COMMAND gamecheck --map-digest "${CMAKE_BINARY_DIR}/map-digest.txt")
 
 # A mod's side of the host contract (core/mod_api.h) and the game API it calls (sdk/api, sdk/map).
-add_library(pmmod STATIC core/mod_glue.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/api/content.cpp)
+add_library(pmmod STATIC core/mod_glue.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/api/content.cpp sdk/api/assets.cpp
+  sdk/api/bundles.cpp sdk/api/models.cpp sdk/api/keybinds.cpp sdk/api/menu_rows.cpp sdk/api/buttons.cpp sdk/api/settings.cpp
+  sdk/api/packs.cpp sdk/api/player_anim.cpp sdk/api/third_person.cpp sdk/api/talk_loudness.cpp sdk/api/screen_effects.cpp
+  sdk/api/movement.cpp sdk/api/input_device.cpp sdk/api/journal.cpp sdk/api/frame_time.cpp)
 target_include_directories(pmmod PUBLIC sdk/api sdk/map)
 target_link_libraries(pmmod PUBLIC pmcore)
 pm_options(pmmod)
@@ -82,7 +92,6 @@ add_library(ModHost SHARED
   host/mod_session.cpp
   host/room_watch.cpp
   host/steering.cpp
-  host/steer_stub.asm
   host/content_types.cpp
   host/content_target.cpp
   host/content_journal.cpp
@@ -98,7 +107,7 @@ add_library(ModHost SHARED
   sdk/runtime/scene_facts.cpp)
 # host/hooks.cpp checks a native site's bytes with HDE64, vendored inside MinHook.
 target_include_directories(ModHost PRIVATE host sdk/map sdk/runtime third_party/minhook/src/hde)
-target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver minhook bcrypt)
+target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver pmicall minhook bcrypt)
 pm_options(ModHost)
 # PM_HOST: host-only parts of the game API (pm::api::host_only), which mods never see.
 target_compile_definitions(ModHost PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
@@ -152,10 +161,16 @@ add_library(CustomGhosts SHARED
   mods/custom_ghosts/echo.cpp
   mods/custom_ghosts/restraint.cpp
   mods/custom_ghosts/sound.cpp
+  mods/custom_ghosts/squatter.cpp
+  mods/custom_ghosts/squatter_voice.cpp
+  mods/custom_ghosts/squatter_figure.cpp
+  mods/custom_ghosts/squatter_ragdoll.cpp
+  mods/custom_ghosts/squatter_door.cpp
   mods/custom_ghosts/apparition.cpp
   mods/custom_ghosts/hydra.cpp
   mods/custom_ghosts/sensor_copy.cpp
   mods/custom_ghosts/asterion.cpp
+  mods/custom_ghosts/ghost_sight.cpp
   mods/custom_ghosts/lithobolia.cpp
   mods/custom_ghosts/gremlin.cpp
   mods/custom_ghosts/bogeyman.cpp
@@ -201,12 +216,29 @@ target_include_directories(GhostTells BEFORE PRIVATE sdk/api sdk/map)
 target_link_libraries(GhostTells PRIVATE pmmod)
 pm_options(GhostTells)
 
-add_executable(pminject tools/inject.cpp)
+# Emotes: an eight-dance wheel on a rebindable key (docs/superpowers/specs/2026-11-10-emotes-design.md).
+add_library(Emotes SHARED mods/emotes/mod.cpp mods/emotes/wheel.cpp mods/emotes/emote.cpp mods/emotes/join_prompt.cpp
+  mods/emotes/gear.cpp)
+target_include_directories(Emotes PRIVATE mods/emotes mods/custom_ghosts)
+target_include_directories(Emotes BEFORE PRIVATE sdk/api sdk/map)
+target_link_libraries(Emotes PRIVATE pmmod)
+pm_options(Emotes)
+
+# Dev Menu: the single player sandbox, developerOnly so players never see it
+# (docs/superpowers/specs/2026-11-10-dev-menu-content-plan.md).
+add_library(DevMenu SHARED mods/dev_menu/mod.cpp mods/dev_menu/actions.cpp mods/dev_menu/menu.cpp
+            mods/dev_menu/overlay.cpp mods/dev_menu/dummy.cpp)
+target_include_directories(DevMenu PRIVATE mods/dev_menu)
+target_include_directories(DevMenu BEFORE PRIVATE sdk/api sdk/map)
+target_link_libraries(DevMenu PRIVATE pmmod)
+pm_options(DevMenu)
+
+add_executable(pminject tools/inject.cpp tools/session_sweep.cpp)
 target_include_directories(pminject PRIVATE tools core)
 pm_options(pminject)
 target_compile_definitions(pminject PRIVATE UNICODE _UNICODE)
 
-add_library(pmloader STATIC tools/inject.cpp)
+add_library(pmloader STATIC tools/inject.cpp tools/session_sweep.cpp)
 target_include_directories(pmloader PUBLIC tools core)
 pm_options(pmloader)
 target_compile_definitions(pmloader PRIVATE PM_LOADER_NO_MAIN UNICODE _UNICODE)
@@ -219,7 +251,9 @@ set_target_properties(velopack PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/third_party/velopack)
 
 add_executable(ModLauncher WIN32 tools/launcher.cpp host/mod_deps.cpp tools/update.cpp tools/update_velopack.cpp tools/launcher.rc)
-target_link_libraries(ModLauncher PRIVATE pmloader velopack user32 shell32 gdi32)
+target_link_libraries(ModLauncher PRIVATE pmloader velopack user32 shell32 gdi32 comctl32)
+# Common Controls 6, which the update popup's task dialog needs; it also gives the window the current Windows style.
+target_link_options(ModLauncher PRIVATE "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")
 set_target_properties(ModLauncher PROPERTIES OUTPUT_NAME "PhasmoMods Loader")
 pm_options(ModLauncher)
 target_compile_definitions(ModLauncher PRIVATE UNICODE _UNICODE PM_SUITE_VERSION="${PM_SUITE_VERSION}")
@@ -234,6 +268,7 @@ function(pm_test name)
   # The shipped string tables, which tests read through tests/text_fixture.h.
   target_compile_definitions(${name}_test PRIVATE PM_TEXT_DIR="${CMAKE_SOURCE_DIR}")
   pm_options(${name}_test)
+  target_link_libraries(${name}_test PRIVATE pmicall)
   add_test(NAME ${name} COMMAND ${name}_test)
 endfunction()
 
@@ -244,13 +279,16 @@ pm_test(ghostbook mods/playable_ghost/ghostbook.cpp)
 pm_test(room_pick)
 pm_test(exit_route)
 pm_test(tether)
+pm_test(dev_menu)
+target_include_directories(dev_menu_test PRIVATE mods/dev_menu)
 pm_test(startup)
 target_include_directories(startup_test PRIVATE third_party/minhook/include sdk/api sdk/resolver sdk/runtime)
 target_compile_definitions(startup_test PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
 target_include_directories(startup_test PRIVATE sdk/map)
 pm_test(build_check)
 target_link_libraries(build_check_test PRIVATE bcrypt)
-pm_test(inject)
+pm_test(inject core/log.cpp)  # core/log.cpp: the level words the launcher strips
+pm_test(assets sdk/api/assets.cpp)
 target_compile_definitions(inject_test PRIVATE UNICODE _UNICODE)
 pm_test(update tools/update.cpp tools/launcher.cpp host/mod_deps.cpp)
 target_link_libraries(update_test PRIVATE pmloader user32 shell32)
@@ -279,8 +317,11 @@ target_compile_definitions(mod_manifest_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOUR
 pm_test(mod_deps host/mod_deps.cpp)
 target_compile_definitions(mod_deps_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 pm_test(presence)
+pm_test(pack_files)
+target_link_libraries(pack_files_test PRIVATE bcrypt)
 pm_test(join_guard host/mod_deps.cpp)
 pm_test(start_close)
+pm_test(start_flow)
 pm_test(text_table)
 target_compile_definitions(text_table_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_include_directories(join_guard_test PRIVATE sdk/runtime)
@@ -302,12 +343,111 @@ pm_test(mods_panel host/mod_deps.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sd
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
 target_include_directories(mods_panel_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(custom_ghosts sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
-  sdk/runtime/content_acting.cpp mods/custom_ghosts/gremlin.cpp mods/custom_ghosts/hunt.cpp
-  mods/custom_ghosts/sensor_copy.cpp)
+  sdk/runtime/content_acting.cpp mods/custom_ghosts/gremlin.cpp mods/custom_ghosts/hunt.cpp mods/custom_ghosts/squatter.cpp
+  mods/custom_ghosts/squatter_figure.cpp mods/custom_ghosts/squatter_ragdoll.cpp mods/custom_ghosts/squatter_door.cpp
+  mods/custom_ghosts/sensor_copy.cpp
+  mods/custom_ghosts/ghost_sight.cpp mods/custom_ghosts/squatter_voice.cpp mods/custom_ghosts/sound.cpp)
 target_compile_definitions(custom_ghosts_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(custom_ghosts_test PRIVATE pmmod)
 # Before the mods' folders, as for content_difficulty_test below.
 target_include_directories(custom_ghosts_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+pm_test(squatter mods/custom_ghosts/squatter_voice.cpp mods/custom_ghosts/sound.cpp mods/custom_ghosts/squatter_figure.cpp
+  mods/custom_ghosts/squatter_ragdoll.cpp
+  sdk/api/bundles.cpp sdk/api/models.cpp sdk/api/game_api.cpp
+  sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
+  sdk/runtime/content_acting.cpp core/log.cpp)
+target_compile_definitions(squatter_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Before the mods' folders, as for content_difficulty_test below.
+target_include_directories(squatter_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+pm_test(squatter_door mods/custom_ghosts/squatter_door.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+  sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
+  core/log.cpp)
+# Before the mods' folders, as for content_difficulty_test below.
+target_include_directories(squatter_door_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+pm_test(squatter_ragdoll mods/custom_ghosts/squatter_ragdoll.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+  sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
+  core/log.cpp)
+# Before the mods' folders, as for content_difficulty_test below.
+target_include_directories(squatter_ragdoll_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The Asterion's broken doors and what a re-type gives back (mods/custom_ghosts/asterion.cpp). Its source is
+# not listed: the test includes it, so its clock can be the test's.
+pm_test(asterion sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
+  sdk/runtime/content_acting.cpp)
+target_link_libraries(asterion_test PRIVATE pmmod)
+target_include_directories(asterion_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The Tempest's model and what a re-type gives back (mods/custom_ghosts/tempest.cpp). Its source is not
+# listed: the test includes it, so its clock can be the test's.
+pm_test(tempest mods/custom_ghosts/apparition.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
+  sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
+target_link_libraries(tempest_test PRIVATE pmmod)
+target_include_directories(tempest_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A mod's rebindable keys (sdk/api/keybinds.h).
+pm_test(keybinds sdk/api/keybinds.cpp sdk/api/menu_rows.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+  sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
+  core/log.cpp)
+target_include_directories(keybinds_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A mod's own settings on the journal's audio page (sdk/api/settings.h).
+pm_test(settings sdk/api/settings.cpp sdk/api/menu_rows.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+  sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
+  core/log.cpp)
+target_include_directories(settings_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A mod's buttons from the game's own UI (sdk/api/buttons.h).
+pm_test(buttons sdk/api/buttons.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+  sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
+  core/log.cpp)
+target_include_directories(buttons_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The Emotes mod's rules, message and emotes' table (mods/emotes/emote_rule.h, emote_net.h, emote_assets.h).
+pm_test(emotes)
+target_include_directories(emotes_test PRIVATE mods/emotes)
+pm_test(emotes_play)
+target_include_directories(emotes_play_test PRIVATE mods/emotes)
+pm_test(emotes_wheel)
+target_include_directories(emotes_wheel_test PRIVATE mods/emotes)
+pm_test(emotes_pages)
+target_include_directories(emotes_pages_test PRIVATE mods/emotes)
+pm_test(emotes_catalogue)
+target_include_directories(emotes_catalogue_test PRIVATE mods/emotes)
+# Head-mounted gear worn on a body while it dances (mods/emotes/gear.h).
+pm_test(emotes_gear mods/emotes/gear.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(emotes_gear_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime mods/emotes)
+# Playing a clip on a player's own body (sdk/api/player_anim.h).
+pm_test(player_anim sdk/api/player_anim.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(player_anim_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The third-person view and the shown body (sdk/api/third_person.h).
+pm_test(third_person sdk/api/third_person.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(third_person_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A sound counted as a player talking (sdk/api/talk_loudness.h).
+pm_test(talk_loudness sdk/api/talk_loudness.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(talk_loudness_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The shared log and its levels (core/log.h), written to a temporary LOCALAPPDATA.
+pm_test(log core/log.cpp)
+# The frame's time (sdk/api/frame_time.h): Unity's Time getters over the fake game backend.
+pm_test(frame_time sdk/api/frame_time.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(frame_time_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# Whether this client's journal or pause screen is open (sdk/api/journal.h).
+pm_test(journal_open sdk/api/journal.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(journal_open_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# Which input the local player uses, by the game's own check (sdk/api/input_device.h).
+pm_test(input_device sdk/api/input_device.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(input_device_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# Whether the local investigator sprints, by the game's rule (sdk/api/movement.h).
+pm_test(sprint sdk/api/movement.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(sprint_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A screen blur and vignette of a mod's own (sdk/api/screen_effects.h).
+pm_test(screen_effects sdk/api/screen_effects.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(screen_effects_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+pm_test(models sdk/api/bundles.cpp sdk/api/models.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(models_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(brownie mods/custom_ghosts/brownie.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 target_compile_definitions(brownie_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -327,7 +467,9 @@ pm_test(hunt_rules mods/custom_ghosts/hunt.cpp sdk/api/game_api.cpp sdk/api/runt
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 # Before the mods' folders, as for content_difficulty_test below.
 target_include_directories(hunt_rules_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
-pm_test(movement host/steering.cpp host/steer_stub.asm host/hooks.cpp tests/steer_harness.asm
+# The engine calls' bridge (host/icall_bridge.h), over stand-in engine functions.
+pm_test(icall_bridge)
+pm_test(movement host/steering.cpp host/hooks.cpp
   mods/playable_ghost/walk_state.cpp
   sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
@@ -343,7 +485,7 @@ target_include_directories(senses_test BEFORE PRIVATE sdk/api sdk/map sdk/fake s
 pm_test(loadout mods/playable_ghost/session.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 target_include_directories(loadout_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
-pm_test(round mods/playable_ghost/round.cpp mods/playable_ghost/session.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+pm_test(round mods/playable_ghost/round.cpp mods/playable_ghost/session.cpp sdk/api/content.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
   sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
   core/log.cpp)
 target_include_directories(round_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
@@ -415,6 +557,11 @@ pm_test(game_gates host/host_game.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_f
   sdk/runtime/content_acting.cpp)
 target_link_libraries(game_gates_test PRIVATE pmmod)
 target_include_directories(game_gates_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# core/game.cpp's helpers that ask an object for its own Transform or GameObject, over the fake game backend.
+pm_test(object_kind sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
+  sdk/runtime/content_acting.cpp)
+target_link_libraries(object_kind_test PRIVATE pmmod)
+target_include_directories(object_kind_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 # Before the mods' folders, as for content_difficulty_test.
 target_include_directories(glue_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(score)
@@ -438,6 +585,19 @@ add_library(pm_fake_mod_2_1 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_2_1 PRIVATE pmmod)
 target_compile_definitions(pm_fake_mod_2_1 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 1u)")
 pm_options(pm_fake_mod_2_1)
+# And against host contract 2.2, the released minor before PM_GHOST_NO_MIMIC_COPY.
+add_library(pm_fake_mod_2_2 SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_2_2 PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_2_2 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 2u)")
+pm_options(pm_fake_mod_2_2)
+add_library(pm_fake_mod_2_6 SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_2_6 PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_2_6 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 6u)")
+pm_options(pm_fake_mod_2_6)
+add_library(pm_fake_mod_2_7 SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_2_7 PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_2_7 PRIVATE "PM_FAKE_MOD_API_VERSION=((2u << 16) | 7u)")
+pm_options(pm_fake_mod_2_7)
 # And as built against the first contract (version 1, no minor), for gamecheck's version check.
 add_library(pm_fake_mod_1 SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_1 PRIVATE pmmod)
@@ -446,24 +606,62 @@ pm_options(pm_fake_mod_1)
 # Another mod, which uses the first when it is there, for mods_test's dependency checks.
 add_library(pm_fake_mod_optional SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_optional PRIVATE pmmod)
-target_compile_definitions(pm_fake_mod_optional PRIVATE PM_FAKE_MOD_ID="fake-optional" PM_FAKE_MOD_CHANNEL=201
+target_compile_definitions(pm_fake_mod_optional PRIVATE PM_FAKE_MOD_ID="fake-optional"
   PM_FAKE_MOD_ASKS="fake-mod")
 pm_options(pm_fake_mod_optional)
 # One that says in its DLL that it records voice, for the check against its manifest.
 add_library(pm_fake_mod_voice SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_voice PRIVATE pmmod)
-target_compile_definitions(pm_fake_mod_voice PRIVATE PM_FAKE_MOD_ID="fake-voice" PM_FAKE_MOD_CHANNEL=202 PM_FAKE_MOD_FLAGS=PM_MOD_RECORDS_VOICE)
+target_compile_definitions(pm_fake_mod_voice PRIVATE PM_FAKE_MOD_ID="fake-voice" PM_FAKE_MOD_FLAGS=PM_MOD_RECORDS_VOICE)
 pm_options(pm_fake_mod_voice)
 # One that requires no game entry, which runs whatever a build lacks.
 add_library(pm_fake_mod_plain SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_plain PRIVATE pmmod)
-target_compile_definitions(pm_fake_mod_plain PRIVATE PM_FAKE_MOD_ID="fake-plain" PM_FAKE_MOD_CHANNEL=203 PM_FAKE_MOD_NO_ENTRIES)
+target_compile_definitions(pm_fake_mod_plain PRIVATE PM_FAKE_MOD_ID="fake-plain" PM_FAKE_MOD_NO_ENTRIES)
 pm_options(pm_fake_mod_plain)
-# Another on that one's channel.
-add_library(pm_fake_mod_same_channel SHARED tests/fixtures/fake_mod/mod.cpp)
-target_link_libraries(pm_fake_mod_same_channel PRIVATE pmmod)
-target_compile_definitions(pm_fake_mod_same_channel PRIVATE PM_FAKE_MOD_ID="fake-same" PM_FAKE_MOD_CHANNEL=203 PM_FAKE_MOD_NO_ENTRIES)
-pm_options(pm_fake_mod_same_channel)
+# One that declares channel 0, as the default one does, to check the channel the host gives from the id.
+add_library(pm_fake_mod_zero SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_zero PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_zero PRIVATE PM_FAKE_MOD_ID="fake-zero" PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_zero)
+# One declaring a channel from the range the loader's own mods keep (1 to 63), under an author that is
+# not the project's: refused. The two next to it declare the same channel under the project's author.
+add_library(pm_fake_mod_low SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_low PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_low PRIVATE PM_FAKE_MOD_ID="fake-low" PM_FAKE_MOD_CHANNEL=5 PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_low)
+add_library(pm_fake_mod_bundled_low SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_bundled_low PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_bundled_low PRIVATE PM_FAKE_MOD_ID="phasmomods.low-one" PM_FAKE_MOD_CHANNEL=5 PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_bundled_low)
+add_library(pm_fake_mod_bundled_low_two SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_bundled_low_two PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_bundled_low_two PRIVATE PM_FAKE_MOD_ID="phasmomods.low-two" PM_FAKE_MOD_CHANNEL=5 PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_bundled_low_two)
+# Three ids that all hash to channel 234 (modid::hashed_channel), found by a throwaway search: mods_test
+# collides them through the hash itself.
+add_library(pm_fake_mod_hash_one SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_hash_one PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_hash_one PRIVATE PM_FAKE_MOD_ID="cn.aaaa" PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_hash_one)
+add_library(pm_fake_mod_hash_two SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_hash_two PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_hash_two PRIVATE PM_FAKE_MOD_ID="cn.aaem" PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_hash_two)
+add_library(pm_fake_mod_hash_three SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_hash_three PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_hash_three PRIVATE PM_FAKE_MOD_ID="cn.aaoo" PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_hash_three)
+# One id that hashes to the same channel (93) as "fake-plain": mods_test lets it arrive while that mod runs.
+add_library(pm_fake_mod_latecomer SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_latecomer PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_latecomer PRIVATE PM_FAKE_MOD_ID="tst.abac" PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_latecomer)
+# One declaring a channel from the range the loader hands out from the id: refused too.
+add_library(pm_fake_mod_high SHARED tests/fixtures/fake_mod/mod.cpp)
+target_link_libraries(pm_fake_mod_high PRIVATE pmmod)
+target_compile_definitions(pm_fake_mod_high PRIVATE PM_FAKE_MOD_ID="fake-high" PM_FAKE_MOD_CHANNEL=200 PM_FAKE_MOD_NO_ENTRIES)
+pm_options(pm_fake_mod_high)
 # One built before the rename, exporting the old names, which the host still loads (core/mod_exports.h).
 add_library(pm_fake_mod_old_exports SHARED tests/fixtures/fake_mod/mod.cpp)
 target_link_libraries(pm_fake_mod_old_exports PRIVATE pmmod)
@@ -484,19 +682,48 @@ target_include_directories(mods_test PRIVATE third_party/minhook/src/hde)
 target_link_libraries(mods_test PRIVATE minhook bcrypt)
 target_compile_definitions(mods_test PRIVATE PM_FAKE_MOD="$<TARGET_FILE:pm_fake_mod>"
   PM_FAKE_MOD_2_0="$<TARGET_FILE:pm_fake_mod_2_0>" PM_FAKE_MOD_2_1="$<TARGET_FILE:pm_fake_mod_2_1>"
+  PM_FAKE_MOD_2_2="$<TARGET_FILE:pm_fake_mod_2_2>" PM_FAKE_MOD_2_6="$<TARGET_FILE:pm_fake_mod_2_6>"
+  PM_FAKE_MOD_2_7="$<TARGET_FILE:pm_fake_mod_2_7>"
   PM_FAKE_MOD_OPTIONAL="$<TARGET_FILE:pm_fake_mod_optional>" PM_FAKE_MOD_VOICE="$<TARGET_FILE:pm_fake_mod_voice>"
-  PM_FAKE_MOD_PLAIN="$<TARGET_FILE:pm_fake_mod_plain>" PM_FAKE_MOD_SAME_CHANNEL="$<TARGET_FILE:pm_fake_mod_same_channel>"
+  PM_FAKE_MOD_PLAIN="$<TARGET_FILE:pm_fake_mod_plain>"
+  PM_FAKE_MOD_ZERO="$<TARGET_FILE:pm_fake_mod_zero>" PM_FAKE_MOD_LOW="$<TARGET_FILE:pm_fake_mod_low>"
+  PM_FAKE_MOD_BUNDLED_LOW="$<TARGET_FILE:pm_fake_mod_bundled_low>" PM_FAKE_MOD_BUNDLED_LOW_TWO="$<TARGET_FILE:pm_fake_mod_bundled_low_two>"
+  PM_FAKE_MOD_HASH_ONE="$<TARGET_FILE:pm_fake_mod_hash_one>" PM_FAKE_MOD_HASH_TWO="$<TARGET_FILE:pm_fake_mod_hash_two>"
+  PM_FAKE_MOD_HASH_THREE="$<TARGET_FILE:pm_fake_mod_hash_three>"
+  PM_FAKE_MOD_LATECOMER="$<TARGET_FILE:pm_fake_mod_latecomer>"
+  PM_FAKE_MOD_HIGH="$<TARGET_FILE:pm_fake_mod_high>"
   PM_FAKE_MOD_THROWS="$<TARGET_FILE:pm_fake_mod_throws>" PM_FAKE_MOD_THROWS_REQUIRES="$<TARGET_FILE:pm_fake_mod_throws_requires>"
   PM_FAKE_MOD_1="$<TARGET_FILE:pm_fake_mod_1>" PM_FAKE_MOD_OLD_EXPORTS="$<TARGET_FILE:pm_fake_mod_old_exports>"
   PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_optional pm_fake_mod_voice
-  pm_fake_mod_plain pm_fake_mod_same_channel pm_fake_mod_throws pm_fake_mod_throws_requires pm_fake_mod_old_exports)
+add_dependencies(mods_test pm_fake_mod pm_fake_mod_1 pm_fake_mod_2_0 pm_fake_mod_2_1 pm_fake_mod_2_2 pm_fake_mod_2_6 pm_fake_mod_2_7 pm_fake_mod_optional pm_fake_mod_voice
+  pm_fake_mod_plain pm_fake_mod_zero pm_fake_mod_low pm_fake_mod_bundled_low pm_fake_mod_bundled_low_two
+  pm_fake_mod_hash_one pm_fake_mod_hash_two pm_fake_mod_hash_three pm_fake_mod_latecomer
+  pm_fake_mod_high pm_fake_mod_throws pm_fake_mod_throws_requires pm_fake_mod_old_exports)
 pm_test(mod_glue core/mod_glue.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/api/content.cpp sdk/fake/fake_game.cpp
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 target_include_directories(mod_glue_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# A mod's own content packs (sdk/api/packs.h): the host contract's content_packs and content_pack_failed.
+pm_test(content_packs sdk/api/packs.cpp core/mod_glue.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(content_packs_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(game_api sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 target_include_directories(game_api_test PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# Typed handles (sdk/api/ref.h): base conversions from the map, as<> and HeldRef over the fake game backend.
+pm_test(ref sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
+  sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(ref_test PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The wrapper templates taking and giving handles, and the transitional raw bridge (part 5).
+pm_test(typed_wrapper sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
+  sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(typed_wrapper_test PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# Compile-time: each getter entry 0b-2c gave a `type` has a wrapper returning that handle.
+pm_test(getter_returns_are_typed)
+# Compile-time: each map-header cycle (sdk/internals/mapping.md) compiles in both include orders;
+# one translation unit per cycle, each in the order opposite to what most code uses.
+pm_test(map_headers_compile_in_any_order tests/map_order_props_door.cpp tests/map_order_transform_unityobject.cpp)
+# Compile-time: each helper 0b-3a typed returns the handle its body's evidence names.
+pm_test(helper_returns_are_typed)
 pm_test(content sdk/api/content.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp host/content_types.cpp
   host/content_text.cpp host/content_evidence.cpp
@@ -516,11 +743,11 @@ pm_test(content_difficulty sdk/api/content.cpp sdk/api/game_api.cpp sdk/api/runt
 # Before the mods' folders, so no mod's header stands for one of the map's on a file system that ignores
 # case.
 target_include_directories(content_difficulty_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime sdk/resolver)
-# Wrappers that must not compile (PM_EXPECT_COMPILE_FAIL 1 to 7) and the same written right (0), built
-# only by the test, which expects each wrong one to fail with its static_assert. The test builds them
-# outside the developer environment validate.ps1 builds in, so it gets this configure's compiler
+# Wrappers and handles that must not compile (PM_EXPECT_COMPILE_FAIL 1 to 18) and the same written right
+# (0), built only by the test, which expects each wrong one to fail with its own error. The test builds
+# them outside the developer environment validate.ps1 builds in, so it gets this configure's compiler
 # environment.
-foreach(case RANGE 0 7)
+foreach(case RANGE 0 18)
   add_library(compile_fail_${case} OBJECT EXCLUDE_FROM_ALL tests/compile_fail/wrappers.cpp)
   target_include_directories(compile_fail_${case} PRIVATE core sdk/api sdk/map)
   target_compile_definitions(compile_fail_${case} PRIVATE PM_EXPECT_COMPILE_FAIL=${case})
@@ -537,6 +764,7 @@ add_test(NAME wrapper_arity_matches_entry COMMAND ${CMAKE_COMMAND} -DBUILD=${CMA
   -P ${CMAKE_SOURCE_DIR}/tests/compile_fail_test.cmake)
 set_tests_properties(wrapper_arity_matches_entry PROPERTIES ENVIRONMENT "${PM_COMPILER_ENVIRONMENT}")
 pm_test(sdk_types)
+pm_test(gc_handle_table)
 target_link_libraries(sdk_types_test PRIVATE pmsdk_resolver)
 pm_test(sdk_resolver)
 target_link_libraries(sdk_resolver_test PRIVATE pmsdk_resolver)

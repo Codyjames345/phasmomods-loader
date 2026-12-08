@@ -43,6 +43,7 @@ Assert-That ($workflow -match '--pre\b') 'a development build is a pre-release, 
 Assert-That ($workflow -match '--channel dev\b') 'a development build is on its own channel'
 Assert-That ($workflow -match '--tag "dev-') 'a development tag doesn''t match the release pattern'
 Assert-That ($workflow -match 'Remove-OldDevReleases') 'the job clears old development builds'
+Assert-That ($workflow -match 'changelog_section\.ps1' -and $workflow -match 'gh release edit') 'every release and development build keeps its notes from the changelog'
 # A development push and a release's tag each build and test once: the publishing job's own package.ps1 validates what ships, so the
 # validate job would only repeat it. A push to main validates, having nothing else to do it.
 Assert-That ($workflow -match "  validate:\s+name: Validate\s+(#[^\n]*\s+)*if: github\.ref != 'refs/heads/development' && !startsWith\(github\.ref, 'refs/tags/'\)") 'the validate job leaves a development push and a tag to the jobs that publish them'
@@ -55,5 +56,24 @@ Assert-That ($releaseJob -and $releaseJob -notmatch 'needs:') 'the release job d
 Assert-That ($releaseJob -match 'package\.ps1') 'the release job packs through package.ps1, which validates it'
 Assert-That ($releaseJob.IndexOf('package.ps1') -lt $releaseJob.IndexOf('vpk upload')) 'a release is validated and packed before anything is uploaded'
 Write-Host 'The workflow keeps development builds apart from releases.'
+
+# The compile cache: the validate and development jobs compile through ccache, kept between runs, so an unchanged file is
+# not compiled again. The release job compiles everything from source, so what every player installs owes nothing to an
+# earlier run. Each ccache download is the pinned release, checked against its hash before it runs, and build.ps1 hands
+# it to CMake only when PM_CCACHE names it, so a local build compiles directly.
+$validateJob = [regex]::Match($workflow, "(?s)  validate:.*?(?=\n  publish-development:)").Value
+foreach ($job in @{ 'validate' = $validateJob; 'development' = $developmentJob }.GetEnumerator()) {
+    Assert-That ($job.Value -match 'uses: actions/cache@[0-9a-f]{40} ') "the $($job.Key) job keeps the compile cache, by a pinned action"
+    Assert-That ($job.Value -match 'PM_CCACHE=') "the $($job.Key) job compiles through ccache"
+    $buildAt = [Math]::Max($job.Value.IndexOf('run: .\validate.ps1'), $job.Value.IndexOf('run: .\package.ps1'))
+    Assert-That ($buildAt -gt $job.Value.IndexOf('PM_CCACHE=')) "the $($job.Key) job has ccache before it builds"
+}
+Assert-That ($releaseJob -notmatch 'actions/cache@' -and $releaseJob -notmatch 'PM_CCACHE') 'the release job compiles from source alone'
+$downloads = [regex]::Matches($workflow, 'ccache-4\.14\.2-windows-x86_64\.zip').Count
+$checks = [regex]::Matches($workflow, "6993CE645E53192CEC592EE23186200B574AC4C59097ECDE8D9CFD681B47AE84").Count
+Assert-That ($downloads -eq 2 -and $checks -eq 2) 'each ccache download is checked against the pinned hash'
+$build = Get-Content -LiteralPath (Join-Path $project 'build.ps1') -Raw
+Assert-That ($build -match 'CMAKE_CXX_COMPILER_LAUNCHER=\$launcher' -and $build -match '\$env:PM_CCACHE') 'build.ps1 compiles through ccache only when PM_CCACHE names it'
+Write-Host 'CI compiles through a kept cache, and a release from source alone.'
 
 Write-Host 'Development build tests passed.'

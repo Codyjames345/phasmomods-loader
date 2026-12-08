@@ -40,6 +40,20 @@ For maintainers and for anyone expanding the SDK. A mod author needs [The menus]
   animator of a copy holds the copy's button, since `Object.Instantiate` remaps references inside what it copies. So
   nobody but the button need call `Play`.
 
+## Why the Mods tape faded (2026-11-13)
+
+The user saw the Mods tape see-through at the game's start and after leaving a lobby, until the menu was focused. The
+tapes' colour data was read from the `Main_Menu` scene (`level2`) with UnityPy. A `UISelectableColorAnimator`'s type
+tree is stripped, so its five animations were read from its raw data, laid out as `ColorTargetReaction`'s serialized
+fields in the class dump. Every tape's states end on their custom colour. For the disabled state, News and Training
+differ in one value only: the custom colour's alpha, half for News, whole for Training and Singleplayer. The reaction's
+colour resolver (decompiled) returns a custom colour as it is and applies the offsets only to the start or current
+colour. `Selectable.OnEnable` and `Selectable.OnCanvasGroupChanged` (decompiled) both recompute whether the parent
+groups allow interaction and transition to disabled when they do not. The focus's listeners on `CameraFocusUI`
+(decompiled) set each registered board's `CanvasGroup.interactable` to whether it is the focused one, and the corkboard's
+`CameraFocusUI` holds the main menu canvas's group. So the tape is disabled whenever the board is not focused, and only
+the saved colour decides how that looks.
+
 ## How a Unity button is clicked
 
 The Multiplayer tape is a Unity `Button`. Its `OnPointerClick` checks the event is the left button's and runs
@@ -80,3 +94,33 @@ target is the copied button stops with the copy.
 The host makes such a delegate for its own code through the runtime services (`host/runtime_services.h`): the runtime's
 own constructor, with a method the host describes to the runtime as an instance method of no arguments whose code is
 the host's. It is the host's alone; the host contract does not offer it to mods.
+
+## A keybinds row's label (2026-11-10)
+
+`RebindActionUI.set_actionReference` and the row's enabling were decompiled for the Emotes mod's key. Both read the
+action's binding and write only the text showing the binding, and
+raise the row's update event; neither writes `RebindActionUI.m_ActionLabel`. The first in-game run showed a copied row
+labelled with the copied row's words ("Forward Movement"), which is the label's `TextLocaliserUI` writing its key's text
+when the copy woke. The SDK takes the localiser off a copy's label (`sdk/api/keybinds.cpp`).
+
+The menu's place and layout were read from `resources.assets` with UnityPy (the `PCPlayer` prefab's hierarchy and its
+RectTransforms; the layout group's spacing from its raw serialized fields, its type tree being stripped). The main menu's
+scene (`level2`) holds no `RebindActionUI`; the maps' (the prison's `level11`, the training map's `level3`) hold only the
+whiteboards'. The row's object references were read from its serialized bytes (the PPtrs that resolve in the file):
+`m_ActionLabel` is null, `m_BindingText` is `TriggerRebindButton/ActionBindingText`, and the rebind button's persistent
+call names `StartInteractiveRebind` on the row. The rebinding error was in the game's own log of the fifth run. The fourth in-game run showed why the list's size matters: the row was made, at the end of a list whose `Content` it
+did not grow, and could not be scrolled to.
+
+## The audio page's lines (2026-11-10)
+
+The doubled lines the player saw on the audio page were read from the same `PCPlayer` prefab, again with UnityPy. Under
+`Audio Settings/Scroll View/Viewport/Content` the children alternate a row and a divider, but not evenly: the divider
+after the master volume and the one before the microphone have the speaker mode row between them, saved switched off
+when there is one output device, so the two dividers sit side by side; and the voice bar ("Current Microphone Input")
+and the voice input mode row touch, with no divider between them in the prefab at all. A divider is an image with no
+text under it; the rows all have a `TextLocaliserUI` name. That is what `rows::space_out` works from: a child with a
+name or children is a row, one with neither is a line, and a switched-off child is neither, since the layout gives it
+no room. The keybinds page hangs its rows one level deeper, under a single `Layout` child of its `Content`, and its
+dividers (1679 wide, 6 high, named `-` and its clones) are the thin lines the player called perfect. UnityPy notes from
+this pass: a `GameObject`'s switch is `m_IsActive`; a `RectTransform` gives `m_SizeDelta`, not a finished rect; a
+`MonoBehaviour` with a stripped type tree is only recognizable by its raw length and its script PPtr.

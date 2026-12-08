@@ -35,7 +35,7 @@ ids (players, light switches, doors, incense, flames, the hunt state and Unity's
 Spectral Flame reaches the game only through the game API and the content functions, over the flames, candles, rooms, sanity, Photon
 and Unity rendering entries (`FireSource.h`, `Candle.h`, `Equipment.h`, `LevelRoom.h`,
 `PlayerSanity.h`, `Photon.h`, `UnityRendering.h`; [flames](systems/flames.md)). Custom Ghosts registers
-its fifteen ghosts and their rules through the content functions alone (`mods/custom_ghosts/registration.h`);
+its sixteen ghosts and their rules through the content functions alone (`mods/custom_ghosts/registration.h`);
 its ghosts' behaviour rules (`apparition`, `asterion`, `behaviour` with `hunt`, `bogeyman`, `brownie`, `echo`,
 `gremlin`, `hydra`, `kikimora`, `lethe`, `lithobolia`, `mesmer`, `restraint`, `sound` and `tempest`, with
 `sensor_copy` for the Hydra's and the Lithobolia's copies of the ghost's sensors) reach the game only through
@@ -45,15 +45,14 @@ which are themselves written on the game API.
 Does not exist yet. These arrive with stage 2, when every bundled mod is on the game API:
 
 - the downloadable SDK zip with a template mod;
-- the mods folder in `%LOCALAPPDATA%\PhasmoMods\mods` for other authors' mods;
-- the channel scheme for network messages of other authors' mods;
 - the generated game API reference. Until then this README, the headers and `sdk/systems` are the
   documentation, and each header's `///` notes are the reference. The pages include
   [the vanilla ghosts, type by type](systems/vanilla-ghosts.md) (what each ghost type does differently),
   [the contract](systems/contract.md) (its start, both ends, every way out) and
   [Photon](systems/photon.md) (rooms, views and the cleanup, and the game's RPC checks),
   [the menus](systems/menus.md) (how a menu button is clicked, and how a copy of one keeps working),
-  [weather and lightning](systems/weather.md), [doors](systems/doors.md) (finding, opening and locking them),
+  [weather and lightning](systems/weather.md), [doors, exits and keys](systems/doors.md) (finding, opening and
+  locking doors, every map's exits, and who is out of the map),
   [navigation](systems/navigation.md) (routes over the level's navigation mesh), [voice chat](systems/voice.md),
   [photos, video and screens](systems/media.md) and
   [Steam achievements](systems/achievements.md) (how the game unlocks one).
@@ -61,10 +60,17 @@ Does not exist yet. These arrive with stage 2, when every bundled mod is on the 
 Until then, mods are built inside this repository, as the bundled ones are (see `CMakeLists.txt`, the
 `GhostTells` target), and the host loads the mods that sit in a `mods` folder beside it. The guides walk through
 whole mods: [adding a ghost](guides/adding-a-ghost.md) builds `sdk/examples/example_ghost/`;
+[an emote pack](guides/emotes.md#an-emote-pack) builds `sdk/examples/example_emote_pack/`;
 [adding evidence](guides/adding-evidence.md) follows Spectral Flame; [tells for vanilla
 ghosts](guides/tells-for-vanilla-ghosts.md) follows Ghost Tells; [the Mimic and your
 ghost](guides/mimic-and-your-ghost.md) and [lobbies, saves and players](guides/lobbies-saves-and-players.md)
-say what the loader guarantees; and [equipment](guides/equipment.md) describes the game's equipment system. Everything below
+say what the loader guarantees; [a mod's own files](guides/mod-files.md) says where a mod puts data files
+(an `assets` folder beside its DLL, copied for each launch and read-only, found with `pm::api::assets_folder()`, and a mod
+whose files cannot be copied is off); [custom animation](guides/custom-animation.md) shows a figure of a mod's own
+(an AssetBundle of clips, a script-free copy of the investigator's body and Unity Cloth, with the helpers in
+`sdk/api/bundles.h` and `sdk/api/models.h`); [emotes](guides/emotes.md) covers a key in the game's keybinds menu, a clip on
+a player's own body, a third-person view, a sound the ghost hears as talking, a screen blur and an emote pack of your
+own; and [equipment](guides/equipment.md) describes the game's equipment system. Everything below
 describes what is in the code now.
 
 ## Making a mod
@@ -76,8 +82,9 @@ describes what is in the code now.
   called from any thread; everything else runs on the main thread.
 - **Never keep a raw managed reference across frames.** The garbage collector moves and frees
   managed objects. Keep one in a `pm::api::Held` (`sdk/api/held.h`), which holds it through the host
-  contract's `gc_hold`, as `mods/ghost_tells/shade.cpp` does with its ghost. `tests/held_scan_test.cpp` fails the build on a raw `void*` kept at namespace
-  or struct scope. It scans `core/`, `host/` and the four bundled mod folders by name, so a new mod
+  contract's `gc_hold`, as `mods/ghost_tells/shade.cpp` does with its ghost (a typed handle, `pm::api::Ref<D>`, in a
+  `pm::api::HeldRef<D>`). `tests/held_scan_test.cpp` fails the build on a raw `void*`, a `Ref` or an `Object` kept at
+  namespace or struct scope. It scans `core/`, `host/` and the four bundled mod folders by name, so a new mod
   folder must be added to the list in that test.
 - **Private lobbies only.** Play with mods in private lobbies only. Playing with mods risks a ban on
   the account. Nothing in the SDK changes that, and `send` already refuses outside a private room.
@@ -192,6 +199,10 @@ and `sdk/manifest.schema.json` lets an editor check it (point `"$schema"` at it)
   notice then adds a "Voices are recorded." paragraph that names the mod. The player agrees before your DLL loads, so
   this is what they agreed to: a DLL that sets `PM_MOD_RECORDS_VOICE` when its manifest does not say `true` stays off,
   with a reason on its row. An old-format `mod.ini` cannot say it, so such a mod that records voice needs a `manifest.json`.
+- `developerOnly`: optional, `true` when the mod is a tool for mod authors rather than for players. Players never see it:
+  with the developer setting off (the default in launcher.ini), the launcher, the Mods panel, the loading order and every
+  lobby list treat it as not installed. A developer puts `developer=1` in launcher.ini to make it appear; it is then chosen
+  like any mod and follows every lobby rule while chosen.
 - A field the loader does not know is named once in the log and ignored, so a later loader can add fields.
 
 An old-format `mod.ini` may not use the id `vanilla`, or a bundled mod's old flat id (`custom-ghosts` and the
@@ -229,11 +240,13 @@ then stays loaded until the game exits, whether the mod runs or not.
 
 Once it has loaded a DLL, the host refuses one that lacks any of `pmmod_info`, `pmmod_start`, `pmmod_tick` or
 `pmmod_stop` ("is not a mod for this loader"), one whose `apiVersion` is not compatible with the host's
-(`pm_api_compatible`) or whose `channel` is 0, one whose `id` is not its manifest's, one that repeats the channel
-of a mod already loaded, and one that sets `PM_MOD_RECORDS_VOICE` when its manifest does not say `recordsVoice`.
+(`pm_api_compatible`), one whose `id` is not its manifest's, one that names a channel it may not (1 to 63 belong to
+the loader's own mods, and 64 to 255 are the ones the loader gives out from ids), and one that sets
+`PM_MOD_RECORDS_VOICE` when its manifest does not say `recordsVoice`.
 The mod stays off until the game restarts, with its row and the log saying why, and a mod that requires it reads
-"Needs <name>, which did not start". Channels are judged as the mods load, so of two with one channel, the first to
-start keeps it.
+"Needs <name>, which did not start". Channels are settled before any mod starts: every planned mod's DLL is loaded and
+asked what it is first, and every mod not yet running on a channel two or more mods land on is refused, each row naming
+the others, so a colliding mod never runs. A mod already running from an earlier start keeps its channel.
 
 `PmModInfo` (`core/mod_api.h`), returned by `pmmod_info`, callable at any time:
 
@@ -242,7 +255,7 @@ start keeps it.
 | `apiVersion` | `PMMOD_API_VERSION`, the version the mod was built against. |
 | `id` | The manifest's `id`, `<author>.<mod>`. |
 | `name` | For the log. Players read the manifest's `name`. |
-| `channel` | The mod's own network channel, 1 to 255, unique among the loaded mods and never 0 (the host's own). Today the author picks it. Stage 2 reserves 1 to 63 for the bundled mods and gives every other mod a channel from 64 to 255 derived from its id. |
+| `channel` | The mod's own network channel. A mod outside the loader's own declares 0 and the host gives it one from 64 to 255, derived from a stable FNV-1a hash of its id, so every client computes the same one with nothing to negotiate; declaring 64 to 255 yourself is refused. 1 to 63 are reserved: only the loader's own mods, whose id author is the project's, name a fixed channel. Channel 0 on the wire stays the host's own: no mod ever runs on it. |
 | `flags` | `PmModFlags`, below. |
 
 Flags:
@@ -285,6 +298,35 @@ process lifetime, so version it in the name (`"playable-ghost.v1"`) and make the
 (`core/services.h` lists the bundled ones). A name is published once: the host refuses a second
 `register_service` of a name already registered, logs it, and keeps the first table, so no mod can
 take over another's service. The host forgets the services when it stops.
+
+### The loader's services
+
+What the loader gives every mod besides the game, so no mod builds its own:
+
+- **The log.** `PM_LOG(...)` (`core/log.h`, printf-style) writes one line to the shared log,
+  `%LOCALAPPDATA%\PhasmoMods\mods.log`, with the mod's id in front. `PM_LOG_AT(level, ...)` writes it at a level,
+  `pm::log::Level::Trace`, `Debug`, `Info`, `Warn`, `Error` or `Alert`, as SMAPI's `LogLevel`; `PM_LOG` is `Info`.
+  Every line of `mods.log` shows its level, five letters wide, after the process and thread:
+  `12:00:00.000 [pid=4 tid=8] WARN  [someone.mod] the saved keys cannot be read`. The host contract's
+  `log_level` (version 2.7) carries it; on a host without it a line goes to `log` with its level's word in the text.
+- **A data folder.** `pm::mod::data_folder()` (`core/mod_glue.h`) is the mod's own folder for the files it keeps
+  between games, `%LOCALAPPDATA%\PhasmoMods\data\<mod id>\`, as SMAPI's `DirectoryPath` gives a mod one (the user's
+  choice, 2026-11-14). The first ask makes it. Before it, mods built `%LOCALAPPDATA%\PhasmoMods\<mod id>\`
+  themselves (the Dev Menu and Emotes did); for a mod with a new-format id the first ask moves each file from there
+  that the new folder lacks, logged, and never deletes a file it did not copy. A file that cannot be moved stays and
+  is tried again next start. The old folder goes once it is empty; one left holding only files the new folder already
+  has is renamed `<mod id>.moved`, so the move runs once and a kept file never comes back. An old-format id (`logs`,
+  `bin`) moves nothing, since it may name one of the loader's own folders. It answers empty before bind or when the
+  folder cannot be made (logged): build a file's path from it only when it is not empty, so nothing lands in the
+  game's working folder.
+  `PmHostApi::dataDirectory` stays `%LOCALAPPDATA%\PhasmoMods`, which the loader's own files share.
+- **The frame's time.** `pm::api::frame_time()` (`sdk/api/frame_time.h`) gives the frame's `deltaTime` and
+  `unscaledDeltaTime` and the game's `time` and `unscaledTime`, in seconds, read from Unity's `Time` through the map
+  (`Time.get_deltaTime`, `Time.get_unscaledDeltaTime`, `Time.get_time`, `Time.get_unscaledTime`), the values the
+  game's own scripts read in the same frame. `pmmod_tick` takes no time, so a timer reads these rather than a clock of
+  its own: game time follows the time scale and stands still while it is 0, real time does not. Ghost Tells' rules
+  run on `deltaTime`, read alone (`phasmo::Time::get_deltaTime`), so that is the one Time entry they require: calling
+  `frame_time()` makes all four required.
 
 ### Dependencies
 
@@ -487,9 +529,9 @@ that requires one whose hook could not be made stays off, and the log names the 
 false for that reason alone while a mod runs.
 It replaces return-address checks, which break when several mods chain detours on one function.
 
-### The host contract, version 2.2
+### The host contract, version 2.7
 
-`PMMOD_API_VERSION` is a major number in the high 16 bits and a minor in the low 16 (2.2 today).
+`PMMOD_API_VERSION` is a major number in the high 16 bits and a minor in the low 16 (2.7 today).
 `pm_api_compatible(host, mod)` accepts a mod of the same major and a minor no newer than the host's.
 Within a major, `PmHostApi` and every published struct only grow at the end; a new major refuses
 older mods. Version 2.0 added these members, after the services of version 1:
@@ -557,8 +599,16 @@ it keeps the answer in between. Playable Ghost shows it on its player's HUD.
   0, or 0 (logged with the id and why) for a call outside `pmmod_start`, a repeated or malformed id,
   text without English or over the limits (64 tells, 64 languages, 64 KB a text), or an evidence that
   is neither vanilla nor a content id. A custom evidence a ghost gives may come from any mod that
-  starts, before or after it: once every mod has started the host settles the content, and drops (and
-  logs) a ghost whose evidence nobody registered. A mod that fails to start takes its content with it.
+  starts, before or after it: once every mod has started the host settles the content, and drops a
+  ghost whose evidence nobody registered. Since 2.3 the mod that registered it stays off for that start, logged
+  and on its Mods panel row, and the others start again without it. A mod that fails to start takes its
+  content with it.
+  Since 2.3 the host also refuses every ghost and evidence while custom content is off on this client (the
+  game's enums unreadable, or a game entry or hook its content needs missing), and keeps off any mod whose
+  `pmmod_start` registered something it refused, whatever `pmmod_start` returned: it stops the mod, removes
+  its hooks and content, and logs why. The same holds for every host call that fails during `pmmod_start`:
+  a hook that cannot be made or switched on, a game entry that cannot be hooked, a service name already
+  taken. A mod need not check what such a call returned: no mod runs with part of itself missing.
 - `content_type(ghostId)`, `content_ghost_id(type)` and `content_evidence(evidenceId)`: a mod names
   content by its stable id, `"<mod id>.<name>"` (`phasmomods.custom-ghosts.draugr`), and never chooses a
   number. A name holds no dot, so the id splits at its last dot (`core/mod_ids.h`). Nothing here fixes the
@@ -596,7 +646,7 @@ puts each custom ghost into the game as a ghost type (`host/content_types.h`, fo
 [ghost types](systems/ghost-types.md)): a GhostData in the contract's GhostCollection in its
 alphabetical place, its name for the game's name key, the custom type as its identity and the game's
 "no type" as its AI's behaviour type on every client, and the custom types after the game's own in the
-Mimic's copy list. Whether a contract has them is decided once, when it loads: content active then
+Mimic's copy list (not one marked `PM_GHOST_NO_MIMIC_COPY`). Whether a contract has them is decided once, when it loads: content active then
 puts them in, and the decision holds until the contract ends (content going pending or off in between
 changes nothing, and the contract's custom rules keep running). They leave at the contract's end and
 when the mods stop, only the types this client's content numbers; a removal the game's List refused is
@@ -608,6 +658,11 @@ game's enums give the first custom ghost and evidence, so two clients whose game
 enums never agree; an enum value whose name would give another value's id (a future `Orbs` beside
 `GhostOrb`'s `orbs`) gets no id, logged; and the host logs the enum ranges it read
 (`content: GhostType 0..30, EvidenceType 0..7`).
+
+A ghost may give no evidence at all: its three slots empty, null or `""`. Its GhostData then holds the game's own
+"no evidence" in each, the game's pick gives only that, and the journal's filter lists it until any evidence is found
+([evidence](systems/evidence.md#a-ghost-that-gives-no-evidence)). Version 2.3 added `PM_GHOST_NO_MIMIC_COPY`, a bit
+of `PmGhostDef.flags`: a ghost with it is never on the Mimic's copy list, so a Mimic never copies it.
 
 - `ghost_rules(ghostId, rules)`, from `pmmod_start` only: attaches a `PmGhostRules` (`start`, `tick`,
   `stop`, `huntSpeed`, `heldBack`, each optional) to a custom ghost's id or a vanilla one
@@ -641,6 +696,18 @@ stay, until they announce again: a client whose mods stop while it is in a room 
 A message on a mod's channel goes only to verified players and reaches the mod only from one, so nothing a mod receives comes
 from a client that lacks it, or from an older suite, whose presence reads as nothing here. A mod's own messages in single
 player pass.
+
+#### Content packs
+
+A content pack is a mod folder of data alone, as SMAPI's: a manifest.json whose `contentPackFor` names the
+mod it is for (`{"id": "<mod id>", "minimumVersion": "1.2.0"}`), an `assets` folder, an `i18n/default.json`,
+and no `dll`. A pack lists no `dependencies` of its own: its framework is its one dependency, so the framework
+never holds a pack that then cannot start. The loader treats a pack as a mod in every way but code: the Mods panel lists it, it needs its
+framework (a required dependency), it starts right after the framework and stops with it, and the lobby's
+list includes it, so a joiner without it is removed. Its build is a hash of its files. The framework reads
+its packs from its own `pmmod_start` with `pm::api::packs::owned()` and reports a pack it cannot use with
+`pm::api::packs::failed(id, why)`, which keeps that pack off with the reason in the Mods panel. What a pack
+holds is the framework's own format: the Emotes mod reads an `emotes.json` catalogue and a bundle.
 
 #### The lobby's rules
 
@@ -770,10 +837,33 @@ evidence in the world stays its mod's job.
 - `mod_started(modId)`: whether that mod has started on this client and runs now, for an
   optional dependency, from `pmmod_start` onwards (`pm::mod::mod_started` in `core/mod_glue.h`). See
   "Dependencies". The fake backend answers it from `pm::fake::started_mods`.
-- `show_message(title, body)`, the last member: a one-button message in the game's own popup on the menu's and the lobby's
+- `show_message(title, body)`: a one-button message in the game's own popup on the menu's and the lobby's
   board (`pm::mod::show_message` in `core/mod_glue.h`). One asked for in a contract shows once the lobby is back. It
   replaces any message showing or waiting, so keep it for news a player needs. This is how a mod tells a player something
   outside a contract: never draw a window of your own. The fake backend records each in `pm::fake::messages`.
+- Version 2.3 added `content_flags_of(type)`, a custom ghost's `PM_GHOST_*` flags, and `mod_name(modId)`, the name the
+  installed mod's manifest gives it (`pm::mod::shown_name` in `core/mod_glue.h`).
+- Version 2.4 added `unity_action_new(target, listener)`, a UnityAction made the way the game makes its own listeners, so a
+  mod's button takes the game's own click (`sdk/api/buttons.h`).
+- Version 2.5 added `mod_entry(index, out)`: the installed mod at an index (id, name, version, author,
+  whether it runs, developer-only, records voice, and why it is off), filling a `PmModEntry` up to the `size` the mod sets.
+  `pm::mod::mod_entries()` in `core/mod_glue.h` copies every one out. Read-only; it says nothing of other players' mods.
+- Version 2.6 added `content_packs(modId, out, max, itemSize)` and `content_pack_failed(packId, why)`, the last
+  members: the content packs made
+  for a mod (wrapper: `sdk/api/packs.h`, `pm::api::packs`; see "Content packs", below). `content_packs`
+  fills `out`, at most `max` entries, with the packs whose framework is `modId`, in id order: entries sit
+  `itemSize` bytes apart, the host writes at most `sizeof(PmContentPack)` bytes into each and sets its
+  `size`, and the answer is how many there are, which may be more than `max`; 0 for a null `modId` or an
+  `itemSize` smaller than `sizeof(PmContentPack)`. `content_pack_failed(packId, why)` is for the framework,
+  from its `pmmod_start` while its pack has not started: that pack stays off for this start, its Mods panel
+  row says `why`, and it is not in the lobby's list; asked anywhere else it logs and changes nothing. The
+  fake backend answers the first from `pm::fake::content_packs` and lists every second call, in order, in
+  `pm::fake::failed_packs`.
+- Version 2.7 added `log_level(level, line)`, the last member: one line of the shared log at a level, `PM_LOG_TRACE`,
+  `PM_LOG_DEBUG`, `PM_LOG_INFO`, `PM_LOG_WARN`, `PM_LOG_ERROR` or `PM_LOG_ALERT` (`PmLogLevel`, SMAPI's `LogLevel`).
+  `log` writes at info, and a level the contract does not know is written as info. A mod reaches it through
+  `PM_LOG_AT` (`core/log.h`; see "The loader's services", above). The fake backend's `log_level`, like its `log`,
+  writes nothing.
 
 Which rules run. The host keeps the contract ghost's acting-as type (`sdk/runtime/content_acting.h`):
 its behaviour type, or its identity when the behaviour type is "no type" (a custom ghost). The Mimic's

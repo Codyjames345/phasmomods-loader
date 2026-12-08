@@ -6,6 +6,7 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "UnityPostProcessing.h"
 
 namespace pm::map {
 
@@ -15,7 +16,8 @@ inline constexpr const char* GhostCollection_GetGhostOfType_params[] = {"@GhostT
 /// has one (GhostController.allGhostsCollection) and the difficulty menu another. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostCollection{.key = "GhostCollection",
                                                     .confidence = pm::sdk::Confidence::Decompiled,
-                                                    .name = "GhostCollection", .assembly = "Assembly-CSharp", .ns = ""};
+                                                    .name = "GhostCollection", .assembly = "Assembly-CSharp", .ns = "",
+                                                    .base = &ScriptableObject};
 
 /// The collection's ghosts, a List<GhostData>, alphabetical by name as the assets ship it. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostCollection_ghosts{.key = "GhostCollection.ghosts",
@@ -29,11 +31,20 @@ inline constexpr pm::sdk::EntryDesc GhostCollection_ghosts{.key = "GhostCollecti
 inline constexpr pm::sdk::EntryDesc GhostCollection_GetGhostOfType{
     .key = "GhostCollection.GetGhostOfType", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostCollection", .name = "GetGhostOfType",
-    .params = GhostCollection_GetGhostOfType_params};
+    .type = "@GhostData", .params = GhostCollection_GetGhostOfType_params};
+
+/// The type roll's weights: a new Dictionary<GhostType, int> holding a weight of 1 for the type of every GhostData in
+/// ghosts, a custom ghost the host put there included. GhostController.Spawn takes some types out of it and lays
+/// other weights over it before GhostController.PickType draws (sdk/systems/ghost-ai.md, "The ghost's setup").
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostCollection_GetDefaultWeightedGhostList{
+    .key = "GhostCollection.GetDefaultWeightedGhostList", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostCollection", .name = "GetDefaultWeightedGhostList"};
 
 /// One ghost type's data (Assembly-CSharp, global namespace), a ScriptableObject. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostData{.key = "GhostData", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "GhostData", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "GhostData", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &ScriptableObject};
 
 /// The ghost type this data describes, a GhostType number. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostData_type{.key = "GhostData.type", .kind = pm::sdk::Kind::Field,
@@ -94,9 +105,14 @@ struct GhostCollection {
   /// null and false.
   static constexpr pm::api::Type<pm::map::GhostCollection> type{};
   /// The List<GhostData>, a managed reference: ghosts.get(collection). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostCollection_ghosts, void*> ghosts{};
+  static constexpr pm::api::Field<pm::map::GhostCollection_ghosts, pm::api::Object> ghosts{};
   /// The GhostData of a type, or null: GetGhostOfType(collection, type). Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostCollection_GetGhostOfType, void*(void*, int32_t)> GetGhostOfType{};
+  static constexpr pm::api::Method<pm::map::GhostCollection_GetGhostOfType, pm::api::Ref<pm::map::GhostData>(pm::api::Ref<pm::map::GhostCollection>, int32_t)> GetGhostOfType{};
+  /// The roll's default weights, a new Dictionary<GhostType, int> (a managed reference) with 1 for every type in the
+  /// collection: GetDefaultWeightedGhostList(collection). Read its entries with pm::api::dictionary_entries. Main
+  /// thread, any client. Unresolved: null.
+  static constexpr pm::api::Method<pm::map::GhostCollection_GetDefaultWeightedGhostList, pm::api::Object(pm::api::Ref<pm::map::GhostCollection>)>
+      GetDefaultWeightedGhostList{};
 };
 
 /// One ghost type's data. `data` below is the GhostData.
@@ -109,7 +125,7 @@ struct GhostData {
   static constexpr pm::api::Field<pm::map::GhostData_type, int32_t> ghostType{};
   /// The name's localisation key, a managed string: ghostNameLocalisationKey.get(data). Unresolved:
   /// null.
-  static constexpr pm::api::Field<pm::map::GhostData_ghostNameLocalisationKey, void*> ghostNameLocalisationKey{};
+  static constexpr pm::api::Field<pm::map::GhostData_ghostNameLocalisationKey, pm::api::Object> ghostNameLocalisationKey{};
   /// The first evidence, an EvidenceType number. Unresolved: 0.
   static constexpr pm::api::Field<pm::map::GhostData_evidence1, int32_t> evidence1{};
   /// The second evidence. Unresolved: 0.
@@ -117,7 +133,7 @@ struct GhostData {
   /// The third evidence. Unresolved: 0.
   static constexpr pm::api::Field<pm::map::GhostData_evidence3, int32_t> evidence3{};
   /// A new List<EvidenceType> of the three: GetEvidenceList(data). Unresolved: null.
-  static constexpr pm::api::Method<pm::map::GhostData_GetEvidenceList, void*(void*)> GetEvidenceList{};
+  static constexpr pm::api::Method<pm::map::GhostData_GetEvidenceList, pm::api::Object(pm::api::Ref<pm::map::GhostData>)> GetEvidenceList{};
 };
 
 /// @}

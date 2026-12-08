@@ -1,0 +1,34 @@
+// Emotes' player-facing text: the label of its key in the game's keybinds menu, of its volume slider on the audio page,
+// and each emote's name under the wheel
+// (the author's own song titles). A {{token}} is a value the code fills in. Keep one entry per line.
+{
+  "emotes.key-label": "Emote wheel",
+  "emotes.volume-label": "Music",
+  "emotes.pack-unusable": "PM_TEXT_TODO",  // PM_TEXT_TODO
+  "emotes.page": "{{page}} / {{pages}}",  // the page number over the wheel (the user's, 2026-11-13)
+  "emotes.join": "Join",  // the join prompt over a synced emote's dancer (the user's word, 2026-11-13)
+  "emotes.name.disco-fever": "Disco Fever",
+  "emotes.name.electro-swing": "Electro Swing",
+  "emotes.name.floss": "Floss",
+  "emotes.name.groove-jam": "Groove Jam",
+  "emotes.name.orange-justice": "Orange Justice",
+  "emotes.name.scenario": "Scenario",
+  "emotes.name.smooth-moves": "Smooth Moves",
+  "emotes.name.take-the-l": "Take The L",
+  "emotes.name.build-up": "Build Up",
+  "emotes.name.get-griddy": "Get Griddy",
+  "emotes.name.lavish": "Lavish",
+  "emotes.name.never-gonna": "Never Gonna",
+  "emotes.name.running-man": "Running Man",
+  "emotes.name.savor-the-w": "Savor The W",
+  "emotes.name.sprinkler": "Sprinkler",
+  "emotes.name.stride": "Stride",
+  "emotes.name.sway": "Sway",
+  "emotes.name.crackdown": "Crackdown",
+  "emotes.name.forget-me-not": "Forget Me Not",
+  "emotes.name.im-diamond": "I'm Diamond",
+  "emotes.name.monster-mash": "Monster Mash",
+  "emotes.name.say-so": "Say So",
+  "emotes.name.the-macarena": "The Macarena",
+  "emotes.name.true-heart": "True Heart"
+}

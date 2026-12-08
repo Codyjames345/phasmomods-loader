@@ -6,9 +6,10 @@ code of Steam build 25811160 (`re/decomp.mjs <key>`), and this page names map ke
 
 ## The only way to Steam
 
-The game's copy of Steamworks.NET is trimmed to what the game calls. `SteamUserStats` has five members:
-`SteamUserStats.SetAchievement`, `SteamUserStats.StoreStats`, `SteamUserStats.GetAchievement`,
-`SteamUserStats.RequestCurrentStats` and a reader of an achievement's display text. There is no call that sets a stat, so
+The game's copy of Steamworks.NET is trimmed to what the game calls. On build 26953584 `SteamUserStats` has four
+members: `SteamUserStats.SetAchievement`, `SteamUserStats.StoreStats`, `SteamUserStats.GetAchievement` and a reader of
+an achievement's display text. Up to build 25811160 it had `SteamUserStats.RequestCurrentStats` as well. There is no
+call that sets a stat, so
 no stat can unlock an achievement by itself, and no other Steamworks class in the build writes an achievement.
 
 Every unlock takes one path, from the game's achievement list, a static class whose name is obfuscated:
@@ -32,6 +33,7 @@ Every unlock takes one path, from the game's achievement list, a static class wh
 - **The in-memory mark lasts until the game restarts.** In the rest of that run the game counts the achievement as
   unlocked and asks Steam no more, whatever Steam answered. The game's trophies (`TieredAchievementCollectable`),
   collectables and event leaflet read the same list; what each does with it was not followed.
-- **The next run reads Steam again.** The game's answer to `RequestCurrentStats` rereads every achievement's mark from
-  `GetAchievement`.
+- **The next run reads Steam again.** Up to build 25811160 the game's answer to `RequestCurrentStats` reread every
+  achievement's mark from `GetAchievement`. Build 26953584 has no `RequestCurrentStats`; how it rereads the marks was
+  not traced.
 - **Nothing is queued.** An unlock that Steam refused is not sent again later by itself.

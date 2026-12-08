@@ -7,13 +7,15 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "Photon.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
 /// The menu scene's manager (Assembly-CSharp, global namespace), a MonoBehaviourPunCallbacks.
 /// Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc MainManager{.key = "MainManager", .name = "MainManager",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviourPun};
 
 /// The menu scene's MainManager: the class's one static field of its own type. Null, or a destroyed
 /// one, outside the menu scene. Inferred: from the class dump.
@@ -23,7 +25,7 @@ inline constexpr pm::sdk::EntryDesc MainManager_instance{.key = "MainManager.ins
 
 /// The lobby computer (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc GhostOS{.key = "GhostOS", .name = "GhostOS", .assembly = "Assembly-CSharp",
-                                            .ns = ""};
+                                            .ns = "", .base = &MonoBehaviour};
 
 /// The lobby's computer: MainManager's one GhostOS field. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc MainManager_ghostOS{.key = "MainManager.ghostOS", .kind = pm::sdk::Kind::Field,
@@ -32,7 +34,7 @@ inline constexpr pm::sdk::EntryDesc MainManager_ghostOS{.key = "MainManager.ghos
 /// The lobby's shared equipment pool (Assembly-CSharp, global namespace), a MonoBehaviour: each
 /// player's loadout is added to it, and the truck is stocked from it. Inferred: from its methods' names.
 inline constexpr pm::sdk::EntryDesc InventoryManager{.key = "InventoryManager", .name = "InventoryManager",
-                                                     .assembly = "Assembly-CSharp", .ns = ""};
+                                                     .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// The computer's equipment pool: GhostOS's one InventoryManager field. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc GhostOS_inventory{.key = "GhostOS.inventory", .kind = pm::sdk::Kind::Field,
@@ -56,6 +58,12 @@ inline constexpr pm::sdk::EntryDesc InventoryManager_RemoveMyEquipmentFromLobby{
     .key = "InventoryManager.RemoveMyEquipmentFromLobby", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "InventoryManager", .name = "RemoveMyEquipmentFromLobby"};
 
+/// Whether this player may add the item to the lobby's pool: the store's unlock check (StoreItem.IsUnlocked) and the
+/// amount the player owns. Decompiled.
+inline constexpr pm::sdk::EntryDesc InventoryEquipment_CanAddToLobby{
+    .key = "InventoryEquipment.CanAddToLobby", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "InventoryEquipment", .name = "CanAddToLobby"};
+
 /// The reward screen's loss of the brought equipment: InventoryEquipment.ResetItem(true) on each of the pool's items.
 /// The screen calls it instead of ReturnItemstoInventory when its copy of the death status is set and the
 /// contract's Difficulty.loseItemsOnDeath is set. Decompiled.
@@ -71,7 +79,8 @@ inline constexpr pm::sdk::EntryDesc InventoryManager_ReturnItemstoInventory{
 
 /// A piece of equipment the player owns (Assembly-CSharp, global namespace). Decompiled.
 inline constexpr pm::sdk::EntryDesc EquipmentInfo{.key = "EquipmentInfo", .confidence = pm::sdk::Confidence::Decompiled,
-                                                  .name = "EquipmentInfo", .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .name = "EquipmentInfo", .assembly = "Assembly-CSharp", .ns = "",
+                                                  .base = &MonoBehaviourPun};
 
 inline constexpr const char* EquipmentInfo_int[] = {"int"};
 
@@ -86,7 +95,7 @@ inline constexpr pm::sdk::EntryDesc EquipmentInfo_RemoveAmountOwned{
 inline constexpr pm::sdk::EntryDesc InventoryEquipment{.key = "InventoryEquipment",
                                                        .confidence = pm::sdk::Confidence::Decompiled,
                                                        .name = "InventoryEquipment", .assembly = "Assembly-CSharp",
-                                                       .ns = ""};
+                                                       .ns = "", .base = &EquipmentInfo};
 
 inline constexpr const char* InventoryEquipment_bool[] = {"bool"};
 
@@ -130,7 +139,7 @@ inline constexpr pm::sdk::EntryDesc InventoryEquipment_AddToLobbyNetworked{
 /// The player's saved loadouts (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from its
 /// name.
 inline constexpr pm::sdk::EntryDesc LoadoutManager{.key = "LoadoutManager", .name = "LoadoutManager",
-                                                   .assembly = "Assembly-CSharp", .ns = ""};
+                                                   .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// The computer's loadouts: GhostOS's one LoadoutManager field. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc GhostOS_loadouts{.key = "GhostOS.loadouts", .kind = pm::sdk::Kind::Field,
@@ -157,37 +166,55 @@ struct MainManager {
   /// The menu scene's MainManager: instance.get(), or null; check it with pm::api::alive, since a
   /// destroyed one stays after the scene. Reading it may run the class's static constructor, so read it
   /// while the game plays. Unresolved: null.
-  static constexpr pm::api::StaticField<pm::map::MainManager_instance, void*> instance{};
+  static constexpr pm::api::StaticField<pm::map::MainManager_instance, pm::api::Ref<pm::map::MainManager>> instance{};
   /// Its lobby computer, a GhostOS: ghostOS.get(main). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::MainManager_ghostOS, void*> ghostOS{};
+  static constexpr pm::api::Field<pm::map::MainManager_ghostOS, pm::api::Ref<pm::map::GhostOS>> ghostOS{};
 };
 
 /// The lobby computer. `os` below is the GhostOS.
 struct GhostOS {
   /// Its InventoryManager: inventory.get(os). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostOS_inventory, void*> inventory{};
+  static constexpr pm::api::Field<pm::map::GhostOS_inventory, pm::api::Ref<pm::map::InventoryManager>> inventory{};
   /// Its LoadoutManager: loadouts.get(os). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostOS_loadouts, void*> loadouts{};
+  static constexpr pm::api::Field<pm::map::GhostOS_loadouts, pm::api::Ref<pm::map::LoadoutManager>> loadouts{};
 };
 
 /// The lobby's shared equipment pool. `inventory` below is the InventoryManager.
 struct InventoryManager {
   /// AddLoadoutToLobby(inventory, loadout). A mod hooks it to refuse a loadout. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::InventoryManager_AddLoadoutToLobby, void(void*, void*)>
+  static constexpr pm::api::Method<pm::map::InventoryManager_AddLoadoutToLobby, void(pm::api::Ref<pm::map::InventoryManager>, pm::api::Object)>
       AddLoadoutToLobby{};
   /// AddLoadoutItemToLobby(inventory, item). A mod hooks it to refuse an item. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::InventoryManager_AddLoadoutItemToLobby, void(void*, void*)>
+  static constexpr pm::api::Method<pm::map::InventoryManager_AddLoadoutItemToLobby, void(pm::api::Ref<pm::map::InventoryManager>, pm::api::Object)>
       AddLoadoutItemToLobby{};
   /// RemoveMyEquipmentFromLobby(inventory): withdraws this player's contribution. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::InventoryManager_RemoveMyEquipmentFromLobby, void(void*)>
+  static constexpr pm::api::Method<pm::map::InventoryManager_RemoveMyEquipmentFromLobby, void(pm::api::Ref<pm::map::InventoryManager>)>
       RemoveMyEquipmentFromLobby{};
+  /// ResetAllEquipment(inventory): the reward screen's loss of the brought equipment, on a death with the
+  /// difficulty's lose-items set. Local, and saved. A mod hooks it to keep the equipment. Unresolved: does
+  /// nothing.
+  static constexpr pm::api::Method<pm::map::InventoryManager_ResetAllEquipment, void(pm::api::Ref<pm::map::InventoryManager>)> ResetAllEquipment{};
+  /// ReturnItemstoInventory(inventory): the screen's return of the brought equipment to the player's stock, the
+  /// branch the game takes when nothing is lost (and on leaving a room). Local, and saved. Unresolved: does
+  /// nothing.
+  static constexpr pm::api::Method<pm::map::InventoryManager_ReturnItemstoInventory, void(pm::api::Ref<pm::map::InventoryManager>)>
+      ReturnItemstoInventory{};
+};
+
+/// One item type's saved stock. `info` below is the EquipmentInfo.
+struct EquipmentInfo {
+  /// RemoveAmountOwned(info, amount): takes an amount off the saved stock of the item's current tier,
+  /// kept between 0 and 1000, and saves it; a negative amount adds. A mod hooks it to refuse a
+  /// decrement. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::EquipmentInfo_RemoveAmountOwned, void(pm::api::Ref<pm::map::EquipmentInfo>, int32_t)>
+      RemoveAmountOwned{};
 };
 
 /// The player's saved loadouts. `loadouts` below is the LoadoutManager.
 struct LoadoutManager {
   /// CheckEquipped(loadouts): equips the saved loadout again. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::LoadoutManager_CheckEquipped, void(void*)> CheckEquipped{};
+  static constexpr pm::api::Method<pm::map::LoadoutManager_CheckEquipped, void(pm::api::Ref<pm::map::LoadoutManager>)> CheckEquipped{};
 };
 
 /// @}

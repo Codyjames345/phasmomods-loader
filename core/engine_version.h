@@ -16,7 +16,7 @@
 // keeps the layouts and passes. Both files are only read, and only their first bytes.
 namespace pm::engine {
 
-inline constexpr std::string_view kEngineBranch = "2022.3.";  // a version on this branch starts so
+inline constexpr std::string_view kEngineBranch = "6000.0.";  // a version on this branch starts so
 inline constexpr int32_t kMetadataVersion = 31;
 inline constexpr uint32_t kMetadataMagic = 0xFAB11BAF;  // pm:not-game-data: IL2CPP's own magic number
 inline constexpr uint32_t kFirstLongHeader = 22;        // the serialized-file format from which the header below holds
@@ -24,7 +24,7 @@ inline constexpr size_t kLongHeaderBytes = 48;          // where such a file's U
 inline constexpr size_t kMaxVersionBytes = 32;
 
 struct Versions {
-  std::string engine;    // "2022.3.40f1"; empty when it cannot be read
+  std::string engine;    // "6000.0.71f1"; empty when it cannot be read
   int32_t metadata = -1;  // -1 when it cannot be read
 };
 

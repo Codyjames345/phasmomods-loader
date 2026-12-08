@@ -372,6 +372,19 @@ void bad_module_or_missing_assembly_fails() {
   CHECK(!load_runtime(partial, game.module.base(), kCSharp, model));
 }
 
+// An assembly named as optional that the runtime has not loaded is left out of the model; a required one still fails it.
+void a_missing_optional_assembly_is_left_out() {
+  Game game;
+  GameModel model;
+  const std::vector<std::string> named{"Assembly-CSharp", "NoSuchAssembly"};
+  const std::vector<std::string> optional{"NoSuchAssembly"};
+  CHECK(load_runtime(fake_api(), game.module.base(), named, model, {}, optional));
+  CHECK(find(model, "GhostAI") >= 0);
+  for (const ModelType& t : model.types) CHECK(t.assembly == "Assembly-CSharp");
+  GameModel again;
+  CHECK(!load_runtime(fake_api(), game.module.base(), named, again, {}, std::vector<std::string>{"Assembly-CSharp"}));
+}
+
 // The same class, written once as the runtime serves it and once as Cpp2IL dumps it
 // (tests/fixtures/parity), gives the same model.
 struct Probe {
@@ -495,8 +508,8 @@ void same_model(const GameModel& a, const GameModel& b) {
       CHECK(same);
       if (!same) std::printf("  field %s.%s differs\n", ta.name.c_str(), fa.name.c_str());
     }
-    CHECK(ta.bases == tb.bases);
-    if (ta.bases != tb.bases) std::printf("  bases of %s differ\n", ta.name.c_str());
+    CHECK(ta.bases == tb.bases && ta.baseArities == tb.baseArities);
+    if (ta.bases != tb.bases || ta.baseArities != tb.baseArities) std::printf("  bases of %s differ\n", ta.name.c_str());
     CHECK(ta.methods.size() == tb.methods.size());
     for (size_t k = 0; k < ta.methods.size() && k < tb.methods.size(); ++k) {
       const ModelMethod& ma = ta.methods[k];
@@ -554,6 +567,7 @@ void runtime_matches_dump() {
     CHECK(sensor >= 0 && handle >= 0 && iprobe >= 0 && probeType >= 0);
     if (sensor < 0 || handle < 0 || iprobe < 0 || probeType < 0) continue;
     CHECK((m->types[sensor].bases == std::vector<std::string>{"Inner", "IProbe", "IComparable"}));
+    CHECK((m->types[sensor].baseArities == std::vector<int>{0, 0, 1}));  // IComparable<Probe>
     CHECK((m->types[handle].bases == std::vector<std::string>{"Object"}));
     CHECK((m->types[probeType].bases == std::vector<std::string>{"MonoBehaviour"}));
     CHECK(m->types[iprobe].isInterface && !m->types[sensor].isInterface);
@@ -647,6 +661,7 @@ int main() {
   pointer_outside_module_gets_zero_rva();
   types_are_canonical();
   bad_module_or_missing_assembly_fails();
+  a_missing_optional_assembly_is_left_out();
   runtime_matches_dump();
   return g_failures ? 1 : 0;
 }

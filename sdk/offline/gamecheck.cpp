@@ -25,14 +25,28 @@
 // a failure; a key the map lacks, a kind that has no number, or a line that is not "<key> <hex>" is
 // unreadable input. The files are the migration's record of the values an entry replaced, kept
 // outside the repository (re/dump/expect).
+// An icall whose extern the build stripped (Result::undeclared: its own code never calls it) has a shape the dump cannot
+// prove. After the summary, "EXTERNS <n> stripped by this build, not proven: give --engine-externs" counts them, which
+// fails nothing. With --engine-externs <file> (tools/engine_externs.ps1 writes it from the managed assemblies of a Unity
+// install), each must be declared there exactly as its entry says: its name, static or not, its parameters, and its
+// return type when the entry names one. "EXTERN <key>: Unity <version>'s assemblies declare no <shape>" names each that
+// is not, and "EXTERNS <n> stripped by this build, <p> proven from Unity <version>'s assemblies, <w> wrong" counts them;
+// a wrong one counts as a failure. The file must come from the build's own Unity version, so it needs --game-data:
+// another version's prints "EXTERNS refused: ..." and counts as a failure. A file with no "# unity <version>" line
+// first, or with a line that is not an extern, is unreadable input.
 // After the summary it prints the ranges of the game's GhostType and EvidenceType enums, from which
 // custom content is numbered at runtime ("CONTENT GhostType 0..30, EvidenceType 0..7"), and a line for
 // each value whose name cannot be a vanilla id, or "CONTENT not read: <why>" when the enums cannot be
 // read (the entries' own lines are the failure). Nothing here asserts a fixed number. Then "HOST steering
 // available", or "HOST steering unavailable: <keys>" naming the host's own steering entries
-// (pm::map::kSteeringEntries) that did not resolve; their own lines are the failure.
-// Exit 0 when every required entry it can check resolved and no mod would be switched off, 1 when
-// one did not or one would, 2 on bad arguments, unreadable input or an exception (its reason printed).
+// (pm::map::kSteeringEntries) that did not resolve; their own lines are the failure. Then
+// "BASE <key> does not derive from <base key>: <why>" for each resolved Type entry whose base (the map's
+// data for typed handles, sdk/api/ref.h) the dump does not prove an ancestor of its class, each parent
+// on the way read exactly, "BASE <key>: its base <base key> is not a type entry of the map" for a base of
+// the wrong kind, and "BASES <n> checked, <m> wrong"; a wrong or unproved base counts as a failure.
+// Exit 0 when every required entry it can check resolved, every base holds and no mod would be switched
+// off, 1 when one did not or one would, 2 on bad arguments, unreadable input or an exception (its reason
+// printed).
 //
 // usage: gamecheck --map-digest <file>
 // Writes the map's digest (sdk/resolver/map_digest.h) to the file and checks nothing. The build runs it, for
@@ -62,6 +76,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include "all.h"
@@ -76,6 +91,7 @@
 #include "image.h"
 #include "mod_api.h"
 #include "resolver.h"
+#include "types.h"
 
 namespace {
 
@@ -84,12 +100,13 @@ using namespace pm::sdk;
 constexpr const char* kUsage =
     "usage: gamecheck --dump <DiffableCs root> --image <GameAssembly.dll> [--unity-player <UnityPlayer.dll>]\n"
     "                 [--addresses <tsv>] [--mods <dir>] [--scene-entries <tsv>] [--expect <file>]...\n"
-    "                 [--game-data <dir>] [--no-method-tables]\n"
+    "                 [--game-data <dir>] [--engine-externs <file>] [--no-method-tables]\n"
     "       gamecheck --map-digest <file>\n"
     "       gamecheck --write-record <folder> --image <GameAssembly.dll> --unity-player <UnityPlayer.dll> --game-data <dir>\n";
 
 struct Args {
-  std::filesystem::path dump, image, unityPlayer, addresses, mods, sceneEntries, mapDigest, recordFolder, gameData;
+  std::filesystem::path dump, image, unityPlayer, addresses, mods, sceneEntries, mapDigest, recordFolder, gameData,
+      engineExterns;
   std::vector<std::filesystem::path> expect;
   bool noMethodTables = false;  // an image without code-gen modules: the dump's addresses stand (the tool's tests)
 };
@@ -115,13 +132,15 @@ bool parse(int argc, wchar_t** argv, Args& out) {
                                     : flag == L"--map-digest"    ? &out.mapDigest
                                     : flag == L"--write-record"  ? &out.recordFolder
                                     : flag == L"--game-data"     ? &out.gameData
+                                    : flag == L"--engine-externs" ? &out.engineExterns
                                                                  : nullptr;
     if (!target || !target->empty()) return false;
     *target = argv[++i];
   }
   if (!out.mapDigest.empty()) return true;
   if (!out.recordFolder.empty()) return !out.image.empty() && !out.unityPlayer.empty() && !out.gameData.empty();
-  return !out.dump.empty() && !out.image.empty();
+  // Externs prove a shape only for the build's own Unity version, which only the data folder gives.
+  return !out.dump.empty() && !out.image.empty() && (out.engineExterns.empty() || !out.gameData.empty());
 }
 
 const char* kind_word(Kind k) {
@@ -390,6 +409,108 @@ int check_expectations(const std::vector<std::filesystem::path>& files, const Re
   return unreadable ? -1 : different;
 }
 
+// One managed extern of the engine, as tools/engine_externs.ps1 writes it: types as .NET reflection names them.
+struct Extern {
+  std::string name;  // "UnityEngine.Camera::CopyFrom_Injected"
+  bool isStatic = false;
+  std::string returns;
+  std::vector<std::string> params;
+};
+struct EngineExterns {
+  std::string unity;  // the Unity version whose assemblies declare them
+  std::vector<Extern> externs;
+};
+
+// Reads the file: "# unity <version>" first, then one line per extern,
+// "<Namespace.Class>::<name> <static|instance> <return type> (<type>, <type>)". False, with the reason printed, when
+// the file cannot be read or a line is not that.
+bool read_engine_externs(const std::filesystem::path& file, EngineExterns& out) {
+  std::ifstream in(file);
+  if (!in) {
+    std::fprintf(stderr, "gamecheck: cannot read %s\n", utf8(file).c_str());
+    return false;
+  }
+  std::string line;
+  for (int number = 1; std::getline(in, line); ++number) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    if (out.unity.empty()) {
+      constexpr std::string_view kVersion = "# unity ";
+      if (line.starts_with(kVersion) && line.size() > kVersion.size()) {
+        out.unity = line.substr(kVersion.size());
+        continue;
+      }
+      std::fprintf(stderr, "gamecheck: %s:%d: expected \"# unity <version>\" first\n", utf8(file).c_str(), number);
+      return false;
+    }
+    Extern e;
+    const size_t nameEnd = line.find(' ');
+    const size_t kindEnd = nameEnd == std::string::npos ? nameEnd : line.find(' ', nameEnd + 1);
+    const size_t open = kindEnd == std::string::npos ? kindEnd : line.find(" (", kindEnd + 1);
+    const std::string kind = kindEnd == std::string::npos ? "" : line.substr(nameEnd + 1, kindEnd - nameEnd - 1);
+    if (open == std::string::npos || open == kindEnd || line.back() != ')' || (kind != "static" && kind != "instance") ||
+        line.find("::") > nameEnd) {
+      std::fprintf(stderr, "gamecheck: %s:%d: expected \"<class>::<name> <static|instance> <return type> (<types>)\"\n",
+                   utf8(file).c_str(), number);
+      return false;
+    }
+    e.name = line.substr(0, nameEnd);
+    e.isStatic = kind == "static";
+    e.returns = line.substr(kindEnd + 1, open - kindEnd - 1);
+    // Parameters are separated by ", "; a generic's arguments inside one are separated by "," alone.
+    const std::string params = line.substr(open + 2, line.size() - open - 3);
+    for (size_t at = 0; !params.empty();) {
+      const size_t comma = params.find(", ", at);
+      e.params.push_back(params.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+      if (comma == std::string::npos) break;
+      at = comma + 2;
+    }
+    out.externs.push_back(std::move(e));
+  }
+  if (out.unity.empty()) {
+    std::fprintf(stderr, "gamecheck: %s: expected \"# unity <version>\" first\n", utf8(file).c_str());
+    return false;
+  }
+  return true;
+}
+
+// Whether the engine declares the icall exactly as its entry says.
+bool declares(const EngineExterns& engine, const EntryDesc& d) {
+  for (const Extern& e : engine.externs) {
+    if (e.name != d.name || e.isStatic != ((d.flags & kStatic) != 0) || e.params.size() != d.params.size()) continue;
+    if (d.type && canonical_type(d.type) != canonical_type(e.returns)) continue;
+    bool same = true;
+    for (size_t p = 0; p < e.params.size() && same; ++p) same = canonical_type(d.params[p]) == canonical_type(e.params[p]);
+    if (same) return true;
+  }
+  return false;
+}
+
+struct ExternCheck {
+  size_t stripped = 0, proven = 0;
+  std::vector<std::string> wrong;  // the EXTERN lines
+};
+
+// Checks each icall whose extern the build stripped against the engine's externs, when there are any.
+ExternCheck check_externs(const Resolution& resolution, const EngineExterns* engine) {
+  ExternCheck out;
+  for (const Result& r : resolution.results) {
+    if (r.desc->kind != Kind::Icall || !checked_at_startup(r) || !r.undeclared) continue;
+    ++out.stripped;
+    if (!engine) continue;
+    if (declares(*engine, *r.desc)) {
+      ++out.proven;
+      continue;
+    }
+    std::string params;
+    for (const char* p : r.desc->params) params += (params.empty() ? "" : ", ") + std::string(p);
+    out.wrong.push_back(std::format("EXTERN {}: Unity {}'s assemblies declare no {} {}{}({})", r.desc->key, engine->unity,
+                                    r.desc->flags & kStatic ? "static" : "instance",
+                                    r.desc->type ? std::string(r.desc->type) + " " : std::string(), r.desc->name, params));
+  }
+  return out;
+}
+
 // Writes `text` to `path`. False, with the reason printed and nothing left behind, when it cannot.
 bool write_text(const std::filesystem::path& path, const std::string& text) {
   std::FILE* out = nullptr;
@@ -403,6 +524,135 @@ bool write_text(const std::filesystem::path& path, const std::string& text) {
   std::filesystem::remove(path, ignored);
   std::fprintf(stderr, "gamecheck: cannot write %s\n", utf8(path).c_str());
   return false;
+}
+
+// The classes of the model, by their parents: what the bases check walks. The dump gives a class's parent only as the
+// short name and arity its base list begins with (C# lists the base class first), and short names are shared, so a
+// parent is read only where exactly one type of the whole game fits; anything else leaves the chain unproved, and the
+// check never picks. `game` holds every assembly of the dump, `model` the ones the map names.
+class Ancestry {
+ public:
+  Ancestry(const GameModel& model, const GameModel& game) : model_(model), game_(game) {
+    for (size_t i = 0; i < game.types.size(); ++i) named_[game.types[i].name].push_back(static_cast<int>(i));
+    for (size_t i = 0; i < model.types.size(); ++i) inModel_.emplace(identity(model, static_cast<int>(i)), static_cast<int>(i));
+  }
+
+  // Whether the chain of parents from the class `t` reaches the class `base`. False, with why, when the chain ends
+  // without it, or when a parent cannot be told.
+  bool derives(int t, int base, std::string& why) const {
+    for (int depth = 0; t != base; ++depth) {
+      // Deeper than any class chain the game has; a model that loops is refused rather than followed for ever.
+      if (depth > kMaxDepth) {
+        why = std::format("the chain from {} is deeper than {} classes", describe(t), kMaxDepth);
+        return false;
+      }
+      int parent = -1;
+      if (why = read_parent(t, parent); !why.empty()) return false;
+      if (parent < 0) {
+        why = std::format("the chain ends at {}", describe(t));
+        return false;
+      }
+      t = parent;
+    }
+    return true;
+  }
+
+ private:
+  static constexpr int kMaxDepth = 64;
+
+  // The class the first name of t's base list stands for, as C# finds a base class, into `parent` (-1 when t derives
+  // from System.Object: the list is empty or begins with an interface). Only a type of that name and arity counts,
+  // and never a struct, an enum, or one of the three types no base list names. A top-level class finds a type of its
+  // own namespace before any a using directive brings in, so the one such type of its own assembly is its parent.
+  // Otherwise exactly one type in every assembly of the game must fit. Why the parent cannot be told, or empty.
+  std::string read_parent(int t, int& parent) const {
+    parent = -1;
+    const ModelType& type = model_.types[t];
+    if (type.bases.empty()) return {};
+    const std::string& name = type.bases.front();
+    const int arity = type.baseArities.size() == type.bases.size() ? type.baseArities.front() : -1;
+    std::vector<int> found;
+    if (const auto named = named_.find(name); named != named_.end())
+      for (const int c : named->second) {
+        const ModelType& x = game_.types[c];
+        if (x.isValueType || never_listed(x)) continue;
+        // The dump knows a top-level type's arity only; a nested one's is not known, so it stays a candidate.
+        if (arity >= 0 && x.declaring < 0 && x.genericParams != arity) continue;
+        found.push_back(c);
+      }
+    if (type.declaring < 0 && arity >= 0) {
+      std::vector<int> own;
+      for (const int c : found) {
+        const ModelType& x = game_.types[c];
+        if (x.declaring < 0 && x.assembly == type.assembly && x.ns == type.ns) own.push_back(c);
+      }
+      if (own.size() == 1) found = std::move(own);
+    }
+    if (found.empty()) return std::format("{} derives from {}, which is no type of the game", describe(t), name);
+    const bool interfaces = std::all_of(found.begin(), found.end(), [&](int c) { return game_.types[c].isInterface; });
+    if (interfaces) return {};
+    if (found.size() > 1)
+      return std::format("{} derives from {}, which {} types of the game share", describe(t), name, found.size());
+    const auto at = inModel_.find(identity(game_, found.front()));
+    if (at == inModel_.end())
+      return std::format("{} derives from {}, which lies in {}, an assembly the map does not name", describe(t), name,
+                         game_.types[found.front()].assembly);
+    parent = at->second;
+    return {};
+  }
+
+  // A type as both models name it: its assembly, namespace, declaring types, name and arity.
+  static std::string identity(const GameModel& m, int t) {
+    const ModelType& type = m.types[t];
+    std::string out = std::format("{}`{}", type.name, type.genericParams);
+    for (int d = type.declaring; d >= 0; d = m.types[d].declaring) out = m.types[d].name + "/" + out;
+    return type.assembly + "|" + type.ns + "|" + out;
+  }
+
+  // System.Object, System.ValueType and System.Enum, which no base list names (sdk/resolver/model.h): Cpp2IL writes
+  // UnityEngine.Object as "object" too, and the name "Object" there means UnityEngine's.
+  static bool never_listed(const ModelType& t) {
+    return t.assembly == "mscorlib" && t.ns == "System" && (t.name == "Object" || t.name == "ValueType" || t.name == "Enum");
+  }
+
+  std::string describe(int t) const {
+    const ModelType& type = model_.types[t];
+    return type.ns.empty() ? type.name : type.ns + "." + type.name;
+  }
+
+  const GameModel& model_;
+  const GameModel& game_;
+  std::unordered_map<std::string, std::vector<int>> named_;  // the game's types, by short name
+  std::unordered_map<std::string, int> inModel_;             // the model's types, by identity
+};
+// What the bases check found: how many entries' bases it checked, and a line for each that does not hold.
+struct BaseCheck {
+  size_t checked = 0;
+  std::vector<std::string> wrong;
+};
+
+// Proves the map's base data (EntryDesc::base), which typed handles convert by (sdk/api/ref.h): each resolved Type
+// entry's class derives from the class its base resolved to, each parent read exactly (Ancestry) against `game`, every
+// assembly of the dump. A base that is not a Type entry of the map is wrong too. An entry or a base that did not resolve
+// is not checked: its own line is the failure when it is required.
+BaseCheck check_bases(const GameModel& model, const GameModel& game, const Resolution& resolution) {
+  BaseCheck out;
+  const Ancestry ancestry(model, game);
+  for (const Result& r : resolution.results) {
+    const EntryDesc* base = r.desc->base;
+    if (!base) continue;
+    const Result* b = resolution.find(base->key);
+    if (r.desc->kind != Kind::Type || base->kind != Kind::Type || !b || b->desc != base) {
+      ++out.checked;
+      out.wrong.push_back(std::format("BASE {}: its base {} is not a type entry of the map", r.desc->key, base->key));
+      continue;
+    }
+    if (r.status != Status::Resolved || b->status != Status::Resolved || r.type < 0 || b->type < 0) continue;
+    ++out.checked;
+    if (std::string why; !ancestry.derives(r.type, b->type, why))
+      out.wrong.push_back(std::format("BASE {} does not derive from {}: {}", r.desc->key, base->key, why));
+  }
+  return out;
 }
 
 // This build's record, from the two libraries as they were checked. 2 when one cannot be hashed or the file written.
@@ -441,7 +691,15 @@ int run(int argc, wchar_t** argv) {
     return 2;
   }
 
-  const std::vector<std::string> assemblies = assemblies_of(pm::map::kAllEntries);
+  EngineExterns engine;
+  if (!args.engineExterns.empty() && !read_engine_externs(args.engineExterns, engine)) return 2;
+
+  // An assembly only optional entries name may be absent from this build: read it only when the dump has it.
+  std::error_code dumpError;
+  const std::vector<std::string> assemblies = present_assemblies(pm::map::kAllEntries, [&](const std::string& a) {
+    const std::filesystem::path folder = args.dump / std::filesystem::path(std::u8string(a.begin(), a.end()));
+    return std::filesystem::is_directory(folder, dumpError);
+  });
   GameModel model;
   std::string error;
   size_t unparsed = 0;
@@ -452,6 +710,26 @@ int run(int argc, wchar_t** argv) {
   // A member the model lacks could make a look-alike seem unique, so a partly read dump is refused.
   if (unparsed != 0) {
     std::fprintf(stderr, "gamecheck: %zu member lines of the dump could not be read\n", unparsed);
+    return 2;
+  }  // Every assembly of the dump, for the bases check: a parent's name is unique only if no assembly of the game shares it,
+  // not merely none the map names. A line it could not read might be a type's, so that dump is refused too.
+  std::vector<std::string> everyAssembly;
+  const bool listed = each_entry(args.dump, [&](const std::filesystem::directory_entry& e) {
+    std::error_code kindError;
+    if (e.is_directory(kindError)) {
+      const std::u8string folder = e.path().filename().u8string();
+      everyAssembly.emplace_back(folder.begin(), folder.end());
+    }
+    return !kindError;
+  });
+  GameModel game;
+  size_t gameUnparsed = 0;
+  if (!listed || !load_dump(args.dump, everyAssembly, game, error, &gameUnparsed)) {
+    std::fprintf(stderr, "gamecheck: %s\n", listed ? error.c_str() : "cannot list the dump's assemblies");
+    return 2;
+  }
+  if (gameUnparsed != 0) {
+    std::fprintf(stderr, "gamecheck: %zu member lines of the dump's other assemblies could not be read\n", gameUnparsed);
     return 2;
   }
   const std::vector<uint8_t> bytes = map_pe_file(args.image);
@@ -498,6 +776,21 @@ int run(int argc, wchar_t** argv) {
               resolution.results.size(), counts[static_cast<int>(Status::Resolved)],
               counts[static_cast<int>(Status::Missing)], counts[static_cast<int>(Status::Ambiguous)],
               counts[static_cast<int>(Status::Blocked)], startupOnly, inScene);
+  // The icalls whose shapes the dump could not prove, against the engine's own externs for this build's Unity version.
+  if (args.engineExterns.empty()) {
+    std::printf("EXTERNS %zu stripped by this build, not proven: give --engine-externs\n",
+                check_externs(resolution, nullptr).stripped);
+  } else if (const std::string built = pm::engine::read(args.gameData).engine; built != engine.unity) {
+    std::printf("EXTERNS refused: the engine's externs are Unity %s's, and this build is Unity %s's\n", engine.unity.c_str(),
+                built.empty() ? "an unread version" : built.c_str());
+    failed = true;
+  } else {
+    const ExternCheck externs = check_externs(resolution, &engine);
+    for (const std::string& line : externs.wrong) std::printf("%s\n", line.c_str());
+    std::printf("EXTERNS %zu stripped by this build, %zu proven from Unity %s's assemblies, %zu wrong\n", externs.stripped,
+                externs.proven, engine.unity.c_str(), externs.wrong.size());
+    failed = failed || !externs.wrong.empty();
+  }
   // Custom content numbers from one past the game's own ghost types and evidence, and names the game's
   // ghosts by their values' names (sdk/runtime/content_ids.h): report what this build holds.
   pm::content::GameEnums enums;
@@ -517,6 +810,11 @@ int run(int argc, wchar_t** argv) {
   }
   if (steeringLacks.empty()) std::printf("HOST steering available\n");
   else std::printf("HOST steering unavailable: %s\n", steeringLacks.c_str());
+  // Typed handles convert to a base type's handle by the map's word: each base must be an ancestor in this build.
+  const BaseCheck bases = check_bases(model, game, resolution);
+  for (const std::string& line : bases.wrong) std::printf("%s\n", line.c_str());
+  std::printf("BASES %zu checked, %zu wrong\n", bases.checked, bases.wrong.size());
+  failed = failed || !bases.wrong.empty();
   if (!args.gameData.empty()) {
     const pm::engine::Versions versions = pm::engine::read(args.gameData);
     if (pm::engine::known(versions)) {

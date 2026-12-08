@@ -81,12 +81,16 @@ struct CodeFacts {
 CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva);
 
 // Decodes a leaf function at `rva` (one the exception table does not list, which calls nothing and
-// leaves the stack as it found it), `code` being the bytes from there on: its instructions up to the
-// ret or the jmp rel32 that ends it, that jump's target being its one call target. Complete only when
-// it reaches that end with every instruction decoded and straight-line: a branch, a call, an indirect
-// call or jump, or a breakpoint before the end leaves it incomplete. Only callTargets, starts, complete and
-// returns are given. It is stricter than read_code on returns, on purpose: only a ret counts, so a leaf that ends in a
-// jump, which it cannot follow, says false, and a caller asking whether code comes back fails closed on it.
+// leaves the stack as it found it), `code` being the bytes from there on: its instructions in order up to
+// the first ret, jmp rel32 (a tail call, its target a call target) or jump through a register or memory
+// that no forward branch passes. A short jump or a conditional branch may go forward within the bytes, as a
+// null check does. Complete only when it reaches that end with every instruction decoded and every branch
+// landing where an instruction begins: a backward branch, a call, an indirect call, or a breakpoint leaves it
+// incomplete. Only callTargets, starts, complete, returns and accesses are given; an access's base holds
+// `this` when it is rcx and nothing before it in that order wrote rcx, and is global when its last write
+// loaded a fixed address with no branch landing in between. It is stricter than read_code on returns,
+// on purpose: only a ret counts, so a leaf that ends in a jump, which it cannot follow, says false, and a
+// caller asking whether code comes back fails closed on it.
 CodeFacts read_leaf(std::span<const uint8_t> code, uint64_t rva);
 
 }  // namespace pm::sdk

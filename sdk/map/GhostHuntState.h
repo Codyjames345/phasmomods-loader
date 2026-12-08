@@ -10,12 +10,15 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "ClosetZone.h"
+#include "GhostAI.h"
 
 namespace pm::map {
 
-// The hunt state's class holds a GhostAI, its NavMeshAgent, the ClosetZone of its closet search, the
-// ghost's type and two lists of players (the seen and the killed); no other class has all of them.
-inline constexpr const char* GhostHuntState_fieldTypes[] = {"@GhostAI", "NavMeshAgent", "ClosetZone", "@GhostType",
+// The hunt state's class holds a GhostAI, its NavMeshAgent, the hiding place of its search (an IPlayerHideout since
+// build 26953584, a ClosetZone before), the ghost's type and two lists of players (the seen and the killed); no other
+// class has all of them.
+inline constexpr const char* GhostHuntState_fieldTypes[] = {"@GhostAI", "NavMeshAgent", "@IPlayerHideout", "@GhostType",
                                                             "List<Player>", "List<Player>"};
 // Two void() methods of the class ask for the players' average insanity (the Moroi's speed): the base
 // refresh and an uncalled decoy of it that stores other constants. Only the refresh is called, by the
@@ -56,9 +59,10 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_baseSpeed{.key = "GhostHuntSt
                                                              .owner = "GhostHuntState",
                                                              .type = "float", .facts = GhostHuntState_baseSpeed_facts};
 
-/// The line-of-sight speed-up the base is multiplied by: UpdateSpeed raises it 0.05 a second while
-/// the ghost sees its target (faster for one type), lowers it while it has none, and keeps it between
-/// 1 and 1.65. Decompiled.
+/// The line-of-sight speed-up the base is multiplied by: UpdateSpeed raises it 0.05 a second while the hunt has a
+/// target (faster for one type), lowers it only once it has neither a target nor a searchTarget, keeps it between 1
+/// and 1.65, and reads it afresh every frame (so a mod's write counts from the next one). A smudged ghost runs at 1
+/// whatever it holds. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostHuntState_sightSpeedUp{
     .key = "GhostHuntState.sightSpeedUp", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "float", .facts = GhostHuntState_sightSpeedUp_facts};
@@ -105,7 +109,7 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_searchTarget{
 
 inline constexpr const char* GhostHuntState_Player[] = {"Player"};
 inline constexpr const char* GhostHuntState_Player_bool[] = {"Player", "bool"};
-inline constexpr const char* GhostHuntState_ClosetZone[] = {"ClosetZone"};
+inline constexpr const char* GhostHuntState_ClosetZone[] = {"@IPlayerHideout"};
 
 // Two bool(Player, bool) methods: the sight test compares the ghost's behaviour type with the Deogen's
 // (its second argument skips the Deogen's own sight), its look-alike with 0x4B.
@@ -121,13 +125,19 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_Sees{
     .owner = "GhostHuntState", .type = "bool", .params = GhostHuntState_Player_bool,
     .facts = GhostHuntState_Sees_facts};
 
-// Of the class's bool(Player) methods only the voice test calls IsTalkingLoudly; its look-alike
-// calls an obfuscated copy of it.
+// Of the class's bool(Player) methods the voice test and one look-alike call IsTalkingLoudly (on 25811160 the
+// look-alike called an obfuscated copy of it); only the voice test compares the ghost type with the Deogen's, the
+// look-alike with numbers no ghost type has (26953584).
 inline constexpr pm::sdk::Fact GhostHuntState_Hears_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "PlayerAudio.IsTalkingLoudly"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "PlayerAudio.IsTalkingLoudly"},
+    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Deogen"}};
 
 /// The hunt's voice test: whether a player it has not killed, within its hearing, is talking loudly
-/// (PlayerAudio.IsTalkingLoudly). Listen sends the hunt to such a player. Decompiled.
+/// (PlayerAudio.IsTalkingLoudly with 0.1, on the player's Player.audio). Its hearing: always true for the
+/// Deogen; otherwise the player's body (Player.body) within 9 m of the ghost's head (GhostAI.head), 2.5 m for
+/// the Yokai and 1000 m for a player Player.wished marks, on the floor of the ghost's room
+/// (LevelController.currentGhostRoom's LevelRoom.floor against the player's room's) unless wished, and the
+/// player's room not RoomKind.outsideMap. Listen sends the hunt to such a player. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostHuntState_Hears{
     .key = "GhostHuntState.Hears", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "bool", .params = GhostHuntState_Player,
@@ -159,14 +169,15 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_Listen{
     .key = "GhostHuntState.Listen", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "bool", .facts = GhostHuntState_Listen_facts};
 
-// Seven void(ClosetZone) methods; six of them differ only in the flags they store on the closets.
-// Listen calls this one and no other.
+// Two void(IPlayerHideout) methods with the same body (build 26953584); Listen calls this one and the other is called
+// only by look-alikes.
 inline constexpr pm::sdk::Fact GhostHuntState_SetCloset_facts[] = {
     {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostHuntState.Listen"}};
 
-/// Sets the closet the hunt's closet search is for (searchCloset; null for none): when it changes, the
-/// old closet's flag (a bool of an object the closet holds) is set and the new one's cleared.
-/// SetTarget, Listen and a dozen other hunt methods call it. Decompiled.
+/// Sets the hiding place the hunt's search is for (searchCloset, a ClosetZone or a HidingSpot; null for none): when it
+/// changes, it calls the old place's SetObstaclesActive(true) and the new one's SetObstaclesActive(false), which switch
+/// the place's DynamicNavMeshObstacle off so the ghost's route may go in. SetTarget, Listen and a dozen other hunt
+/// methods call it. Decompiled on 26953584 (on 25811160 it took a ClosetZone only).
 inline constexpr pm::sdk::EntryDesc GhostHuntState_SetCloset{
     .key = "GhostHuntState.SetCloset", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "void", .params = GhostHuntState_ClosetZone,
@@ -221,9 +232,10 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_StartPick{
     .key = "GhostHuntState.StartPick", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "bool", .facts = GhostHuntState_StartPick_facts};
 
-// Of the class's void() methods only the target pick calls SetTarget.
+// Of the class's void() methods the target pick and, since 26953584, one look-alike call SetTarget; only the target
+// pick is called.
 inline constexpr pm::sdk::Fact GhostHuntState_TargetPick_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.SetTarget"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.SetTarget"}, {.is = pm::sdk::Fact::Is::Called}};
 
 // Mapped for the chase's facts.
 /// The hunt's target pick, which the chase runs while the hunt has no target: Listen first; then the
@@ -233,24 +245,46 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_TargetPick{
     .key = "GhostHuntState.TargetPick", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "void", .facts = GhostHuntState_TargetPick_facts};
 
-// Four void() methods call TargetPick; only the chase is called (by the hunt's Execute), the other three
-// are uncalled look-alikes.
+// Three void() methods call TargetPick (build 26953584): the hunt's step and two uncalled look-alikes, which do not
+// call Started. On 25811160 the chase was a method of its own, the one of four callers that was called.
 inline constexpr pm::sdk::Fact GhostHuntState_Chase_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetPick"}, {.is = pm::sdk::Fact::Is::Called}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetPick"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.Started"}};
 
 // Mapped for KeepNearest's facts.
-/// The hunt's chase, every frame once the hunt has started: unless the hunt's ghostType is the Banshee's
-/// or the Kormos's it first runs KeepNearest; then, with no target, it walks to the closet or player it
-/// searches and takes the kept player as its target when Sees passes for them, or runs TargetPick; with a
-/// target, it follows them and kills them (Kill). Decompiled.
+/// The hunt's step each frame, its override of the state interface's update, which holds the chase: on build 26953584
+/// the chase is part of the step (on 25811160 a method of its own that the step called), so hooking this entry hooks
+/// the whole step. The chase, as read on 25811160, runs once the hunt has started: unless the hunt's ghostType is the
+/// Banshee's or the Kormos's it first runs KeepNearest; then, with no target, it walks to the hiding place or player it
+/// searches and takes the kept player as its target when Sees passes for them, or runs TargetPick; with a target, it
+/// follows them and kills them (Kill). On 26953584 the step calls Started, UpdateSpeed, RefreshBase, TargetPick, Sees,
+/// SetCloset and Kill. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostHuntState_Chase{
     .key = "GhostHuntState.Chase", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "void", .facts = GhostHuntState_Chase_facts};
 
-// Two void() methods ask TargetAllows: this one and a door step; the chase calls only this one.
+// Two void() methods ask TargetAllows, KeepNearest and this one; the chase (the step, on 26953584) calls both, and
+// only this one is called by TargetPick.
+inline constexpr pm::sdk::Fact GhostHuntState_DoorPick_facts[] = {
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetAllows"},
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostHuntState.TargetPick"}};
+
+// Mapped for KeepNearest's facts.
+/// The hunt's door pick, which TargetPick and the step run: while the hunt has no searchTarget it goes through the
+/// doors the ghost's activity (GhostAI.activity) lists as visible, skipping a door with an otherDoor (Door.otherDoor)
+/// or with one of its bools set, and takes the first player within 1.25 of such a door (of its fingerprint when it
+/// has one) who is alive (Player.isDead), not in the killed list, not hiding in one kind of hiding place, and whom
+/// TargetAllows passes. That player becomes searchTarget and lastPlayer, SetCloset gets their hiding place
+/// (Player.closet), and the hunt notes where they stand. Read on 26953584.
+inline constexpr pm::sdk::EntryDesc GhostHuntState_DoorPick{
+    .key = "GhostHuntState.DoorPick", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "GhostHuntState", .type = "void", .facts = GhostHuntState_DoorPick_facts};
+
+// Two void() methods ask TargetAllows: this one and the door pick; the chase (the step, on 26953584) calls both.
 inline constexpr pm::sdk::Fact GhostHuntState_KeepNearest_facts[] = {
     {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetAllows"},
-    {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostHuntState.Chase"}};
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostHuntState.Chase"},
+    {.is = pm::sdk::Fact::Is::IsNot, .method = "GhostHuntState.DoorPick"}};
 
 /// Moves the player the hunt keeps to the nearest it may go for: each player who is alive, not dead, not
 /// in the killed list, not outside the map and whom TargetAllows passes, when nearer to the ghost's head
@@ -308,17 +342,17 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_Started{
     .key = "GhostHuntState.Started", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "bool", .facts = GhostHuntState_Started_facts};
 
-// The state's overrides and its many void() look-alikes: only the exit calls ResetHuntEffects and ends
-// with a jump to SetCloset.
+// The state's overrides and its many void() look-alikes: only the exit calls ResetHuntEffects (on 25811160 it also
+// ended with a jump to SetCloset, which 26953584 inlines).
 inline constexpr pm::sdk::Fact GhostHuntState_Exit_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GameController.ResetHuntEffects"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.SetCloset"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GameController.ResetHuntEffects"}};
 
 // Found only for its facts.
 /// The hunt's end, an override of the state interface: it stops the hunt's animation and speed, and
 /// when the hunt was on ends its effects (GameController.ResetHuntEffects), sends the ghost back to
-/// its room, completes the escape objective when `seen` is not empty, and clears the closet search
-/// (SetCloset(null)). Decompiled.
+/// its room, completes the escape objective when `seen` is not empty, and clears the hiding place search as
+/// SetCloset(null) does (on 26953584 inlined: the place's SetObstaclesActive(true), then searchCloset null).
+/// Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostHuntState_Exit{
     .key = "GhostHuntState.Exit", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "void", .facts = GhostHuntState_Exit_facts};
@@ -337,6 +371,19 @@ inline constexpr pm::sdk::Fact GhostHuntState_lastPlayer_facts[] = {
     {.is = pm::sdk::Fact::Is::Stores, .method = "GhostHuntState.Listen"},
     {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.UpdateSpeed", .negate = true}};
 
+// Of the hunt's four Player fields, the start pick and the keep-nearest both store only the one they keep.
+inline constexpr pm::sdk::Fact GhostHuntState_kept_facts[] = {
+    {.is = pm::sdk::Fact::Is::Stores, .method = "GhostHuntState.KeepNearest"},
+    {.is = pm::sdk::Fact::Is::Stores, .method = "GhostHuntState.StartPick"}};
+
+/// The player the hunt keeps, a Player, or null: StartPick sets it once as the hunt starts (the Banshee's target when
+/// it may, otherwise a player from the network's list), KeepNearest moves it to the nearest player it may go for each
+/// frame (not for the Banshee or the Kormos), and the chase tests it with Sees. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostHuntState_kept{
+    .key = "GhostHuntState.kept", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "GhostHuntState", .type = "Player", .facts = GhostHuntState_kept_facts,
+    .access = pm::sdk::Visibility::Private};
+
 /// The player the hunt last went for, a Player, or null: SetTarget and Listen set it with searchTarget,
 /// and while it is set the hunt's wander stays near where that player was. Its kill clears it.
 /// Decompiled.
@@ -345,12 +392,14 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_lastPlayer{
     .owner = "GhostHuntState", .type = "Player", .facts = GhostHuntState_lastPlayer_facts,
     .access = pm::sdk::Visibility::Private};
 
-// Of the two List<Player> fields the sight test reads both, the exit only the seen list.
+// Of the two List<Player> fields the sight test reads both, the voice test only the killed list (it skips a player the
+// hunt killed) and the exit only the seen list. On 26953584 the exit's read is not provable from its code (the
+// register is not proven to hold the hunt), so the voice test tells them apart.
 inline constexpr pm::sdk::Fact GhostHuntState_seen_facts[] = {
-    {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.Exit"}};
-inline constexpr pm::sdk::Fact GhostHuntState_killed_facts[] = {
     {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.Sees"},
-    {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.Exit", .negate = true}};
+    {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.Hears", .negate = true}};
+inline constexpr pm::sdk::Fact GhostHuntState_killed_facts[] = {
+    {.is = pm::sdk::Fact::Is::Loads, .method = "GhostHuntState.Hears"}};
 
 /// The players the hunt has seen, a List<Player>: the sight test adds each player it passes, once,
 /// and the hunt's end reads it for the escape objective. Decompiled.
@@ -364,12 +413,13 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_killed{
     .key = "GhostHuntState.killed", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "List<Player>", .facts = GhostHuntState_killed_facts};
 
-/// The closet the hunt's closet search is for, a ClosetZone, or null: the class's one field of that
-/// type, which SetCloset sets. The search goes to it, checks it (ClosetZone.CheckCloset) and kills
-/// whoever hides there. Decompiled.
+/// The hiding place the hunt's search is for, a ClosetZone or a HidingSpot (an IPlayerHideout), or null: the class's
+/// one field of that type, which SetCloset sets from the target's Player.closet. For a closet the hunt walks to its nav
+/// spot (ClosetZone.navSpot), checks it (ClosetZone.CheckCloset) and kills whoever hides there; for another place it
+/// walks to where the player stands. Decompiled on 26953584 (on 25811160 a ClosetZone only).
 inline constexpr pm::sdk::EntryDesc GhostHuntState_searchCloset{
     .key = "GhostHuntState.searchCloset", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "GhostHuntState", .type = "ClosetZone"};
+    .owner = "GhostHuntState", .type = "@IPlayerHideout"};
 
 // The gate reads two floats of the hunt and writes one, this.
 inline constexpr pm::sdk::Fact GhostHuntState_startDelay_facts[] = {
@@ -440,7 +490,7 @@ struct GhostHuntState {
   /// The type: klass(), is(obj), type_object(), make() and make_array(n). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::GhostHuntState> type{};
   /// The hunting ghost's GhostAI: ghost.get(hunt). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_ghost, void*> ghost{};
+  static constexpr pm::api::Field<pm::map::GhostHuntState_ghost, pm::api::Ref<pm::map::GhostAI>> ghost{};
   /// The base speed: baseSpeed.get(hunt), baseSpeed.set(hunt, metresPerSecond). Unresolved: 0, writes
   /// nothing.
   static constexpr pm::api::Field<pm::map::GhostHuntState_baseSpeed, float> baseSpeed{};
@@ -448,23 +498,26 @@ struct GhostHuntState {
   /// 0, writes nothing.
   static constexpr pm::api::Field<pm::map::GhostHuntState_sightSpeedUp, float> sightSpeedUp{};
   /// RefreshBase(hunt). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_RefreshBase, void(void*)> RefreshBase{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_RefreshBase, void(pm::api::Ref<pm::map::GhostHuntState>)> RefreshBase{};
   /// UpdateSpeed(hunt). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_UpdateSpeed, void(void*)> UpdateSpeed{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_UpdateSpeed, void(pm::api::Ref<pm::map::GhostHuntState>)> UpdateSpeed{};
   /// The player the hunt follows first, a Player: target.get(hunt), or null. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_target, void*> target{};
+  static constexpr pm::api::Field<pm::map::GhostHuntState_target, pm::api::Object> target{};
   /// The player it falls back on, a Player: searchTarget.get(hunt), or null. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_searchTarget, void*> searchTarget{};
+  static constexpr pm::api::Field<pm::map::GhostHuntState_searchTarget, pm::api::Object> searchTarget{};
   /// The player it last went for, a Player: lastPlayer.get(hunt), or null. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_lastPlayer, void*> lastPlayer{};
+  static constexpr pm::api::Field<pm::map::GhostHuntState_lastPlayer, pm::api::Object> lastPlayer{};
+  /// The player the hunt keeps (StartPick, then KeepNearest): kept.get(state). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::GhostHuntState_kept, pm::api::Object> kept{};
   /// The players it has seen, a List<Player>: seen.get(hunt), read as a pm::api::List. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_seen, void*> seen{};
+  static constexpr pm::api::Field<pm::map::GhostHuntState_seen, pm::api::Object> seen{};
   /// The players it has killed, a List<Player>: killed.get(hunt), read as a pm::api::List. Unresolved:
   /// null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_killed, void*> killed{};
-  /// The closet its closet search is for, a ClosetZone: searchCloset.get(hunt), or null. Unresolved:
+  static constexpr pm::api::Field<pm::map::GhostHuntState_killed, pm::api::Object> killed{};
+  /// The hiding place its search is for, a ClosetZone or a HidingSpot: searchCloset.get(hunt), or null. Unresolved:
   /// null.
-  static constexpr pm::api::Field<pm::map::GhostHuntState_searchCloset, void*> searchCloset{};
+  /// @since SDK 2.8 any hiding place; before, a closet only.
+  static constexpr pm::api::Field<pm::map::GhostHuntState_searchCloset, pm::api::Ref<pm::map::IPlayerHideout>> searchCloset{};
   /// Seconds left of its start delay: startDelay.get(hunt). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::GhostHuntState_startDelay, float> startDelay{};
   /// Its kill reach in metres: killReach.get(hunt), killReach.set(hunt, metres). Unresolved: 0, writes
@@ -479,31 +532,31 @@ struct GhostHuntState {
   static constexpr pm::api::Field<pm::map::GhostHuntState_ghostType, int32_t> ghostType{};
   /// Sees(hunt, player, skipDeogen): the sight test, which records a player it passes in seen. A mod
   /// usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_Sees, bool(void*, void*, bool)> Sees{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_Sees, bool(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Object, bool)> Sees{};
   /// Hears(hunt, player): the voice test. A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_Hears, bool(void*, void*)> Hears{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_Hears, bool(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Object)> Hears{};
   /// SensesGear(hunt, player): the electronics test. A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_SensesGear, bool(void*, void*)> SensesGear{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_SensesGear, bool(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Object)> SensesGear{};
   /// SetTarget(hunt, player): makes the player its target and searches the closet they hide in.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_SetTarget, void(void*, void*)> SetTarget{};
-  /// SetCloset(hunt, closet): the closet its closet search is for, null for none. Unresolved: does
-  /// nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_SetCloset, void(void*, void*)> SetCloset{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_SetTarget, void(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Object)> SetTarget{};
+  /// SetCloset(hunt, place): the hiding place its search is for, null for none. Unresolved: does nothing.
+  /// @since SDK 2.8 any hiding place; before, a closet only.
+  static constexpr pm::api::Method<pm::map::GhostHuntState_SetCloset, void(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Ref<pm::map::IPlayerHideout>)> SetCloset{};
   /// Kill(hunt, player, force, reach, slowReach): the hunt's kill of `player`, true when it killed. A mod
   /// usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_Kill, bool(void*, void*, bool, float, float)> Kill{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_Kill, bool(pm::api::Ref<pm::map::GhostHuntState>, pm::api::Object, bool, float, float)> Kill{};
   /// SightPick(hunt, &player): the player its sight finds, as the target pick asks. A mod usually hooks
   /// it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_SightPick, bool(void*, void**)> SightPick{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_SightPick, bool(pm::api::Ref<pm::map::GhostHuntState>, void**)> SightPick{};
   /// StartPick(hunt): the start pick, which keeps the ghost's Banshee target as the hunt's player. A mod
   /// usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_StartPick, bool(void*)> StartPick{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_StartPick, bool(pm::api::Ref<pm::map::GhostHuntState>)> StartPick{};
   /// KeepNearest(hunt): moves the hunt's kept player to the nearest it may go for. A mod usually hooks
   /// it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_KeepNearest, void(void*)> KeepNearest{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_KeepNearest, void(pm::api::Ref<pm::map::GhostHuntState>)> KeepNearest{};
   /// Exit(hunt): the hunt's end. A mod usually hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::GhostHuntState_Exit, void(void*)> Exit{};
+  static constexpr pm::api::Method<pm::map::GhostHuntState_Exit, void(pm::api::Ref<pm::map::GhostHuntState>)> Exit{};
 };
 
 /// @}

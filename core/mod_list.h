@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -16,12 +17,19 @@
 // (tools/launcher.cpp) and the host (host/mods.cpp); it uses only standard file streams and touches no
 // game, so it can be tested offline. All text is UTF-8 with LF or CRLF line ends.
 //
-//  mods/<folder>/manifest.json        one mod (core/mod_manifest.h)
+//  mods/<folder>/manifest.json        one mod (core/mod_manifest.h); the mods folders read are the one
+//                                     beside the launcher (modlist::Place::InstallFolder) and
+//                                     %LOCALAPPDATA%\PhasmoMods\mods, the player's own for other authors'
+//                                     mods (mod_folders lists both callers' roots the same way)
 //  mods/<folder>/mod.ini              an old-format mod, in a folder with no manifest.json: "id=",
 //                                     "name=", "dll=", "description=" lines, and an optional "requires="
 //                                     naming the one mod it cannot run without
 //  %LOCALAPPDATA%\PhasmoMods\launcher.ini   "enabled=" followed by comma-separated mod ids: the mods
-//                                     that start (the launcher's ticks and the in-game Mods panel)
+//                                     that start (the launcher's ticks and the in-game Mods panel),
+//                                     and an optional "developer=1" line: with it, mods whose manifest
+//                                     says "developerOnly" are offered; without it they are nowhere to
+//                                     be seen, as if not installed (the launcher's own default is off,
+//                                     like SMAPI's DevelopmentMode)
 //  %LOCALAPPDATA%\PhasmoMods\bin\session-<pid>.txt   written by the launcher for the game process it
 //                                     loads the host into: one absolute mod DLL path per line, every
 //                                     installed mod; for each mod it refused a line "?<name><tab><why>"; and
@@ -159,15 +167,72 @@ inline Reading read_folder_manifest(const std::filesystem::path& folder, Manifes
  * manifest.json. A bad manifest.json refuses the mod, whatever else is there. A folder with a DLL and
  * neither file is refused, and one with neither is not a mod. A mod found at `place` that claims the
  * project's author is refused (reserved_author_refusal): the launcher and the host both read every mods
- * folder through here, so it holds whichever folder sorts first, and refuses nothing else.
+ * folder through here, so it holds whichever folder sorts first, and refuses nothing else. With
+ * `developer` false, a mod whose manifest says `developerOnly` reads as no mod at all, not as a refused
+ * one: it is nowhere offered, listed, loaded or synced (launcher.ini developer=1 is what shows it).
  */
-inline Reading read_folder(const std::filesystem::path& folder, Manifest& out, std::string& why, Place place) {
+inline Reading read_folder(const std::filesystem::path& folder, Manifest& out, std::string& why, Place place,
+                           bool developer = false) {
   const Reading reading = detail::read_folder_manifest(folder, out, why);
   if (reading != Reading::Readable) return reading;
+  if (out.developerOnly && !developer) {
+    out = {};
+    return Reading::None;
+  }
   why = reserved_author_refusal(out, place);
   if (why.empty()) return reading;
   out = {};
   return Reading::Refused;
+}
+
+/** One mods root: the folder that holds a mod per sub-folder, and where that root is. */
+struct ModsRoot {
+  std::filesystem::path path;
+  Place place = Place::Elsewhere;
+};
+
+/**
+ * The mod folders under `roots`: every sub-folder of every root that exists, each root's share in name
+ * order and the roots in the order given, each paired with that root's place. A root that is not there
+ * adds nothing, and a root that is another root already listed is read once, under the earlier root's
+ * place. Both the launcher (tools/launcher.cpp discover_mods) and the host (host/mods.cpp find) list
+ * their roots through here, so they read the same folders the same way.
+ */
+inline std::vector<std::pair<std::filesystem::path, Place>> mod_folders(const std::vector<ModsRoot>& roots) {
+  std::vector<std::pair<std::filesystem::path, Place>> folders;
+  std::vector<std::filesystem::path> seen;
+  std::error_code error;
+  for (const ModsRoot& root : roots) {
+    if (!std::filesystem::is_directory(root.path, error)) continue;
+    const std::filesystem::path here = std::filesystem::canonical(root.path, error);
+    if (!error) {
+      bool read = false;
+      for (const std::filesystem::path& earlier : seen) read |= earlier == here;
+      if (read) continue;
+      seen.push_back(here);
+    }
+    std::vector<std::filesystem::path> subfolders;
+    for (const auto& entry : std::filesystem::directory_iterator(root.path, error))
+      if (entry.is_directory(error)) subfolders.push_back(entry.path());
+    std::sort(subfolders.begin(), subfolders.end());
+    for (std::filesystem::path& folder : subfolders) folders.emplace_back(std::move(folder), root.place);
+  }
+  return folders;
+}
+
+/**
+ * For each of the mods given (one id and one folder each, in the same order), the folders of every other
+ * one that repeats its id; empty for a mod whose id is its own. Both the launcher and the host refuse
+ * every copy a repeated id is found in, each naming the folders of all the others, so a player sees both
+ * places to look and there is no winner by folder order (the shape SMAPI's duplicate-mod refusal takes).
+ */
+inline std::vector<std::vector<std::string>> folders_of_repeats(const std::vector<std::string>& ids,
+                                                                const std::vector<std::string>& folders) {
+  std::vector<std::vector<std::string>> repeats(ids.size());
+  for (size_t a = 0; a < ids.size(); ++a)
+    for (size_t b = 0; b < ids.size(); ++b)
+      if (a != b && ids[a] == ids[b]) repeats[a].push_back(folders[b]);
+  return repeats;
 }
 
 /**
@@ -175,14 +240,39 @@ inline Reading read_folder(const std::filesystem::path& folder, Manifest& out, s
  * The launcher read the mod's own folder, and refused a reserved-author claim there, before copying it. The developer
  * tool pminject is the exception: it copies whatever DLL paths it is given, so nothing judged those.
  */
-inline Reading read_copy(const std::filesystem::path& dll, Manifest& out, std::string& why) {
+inline Reading read_copy(const std::filesystem::path& dll, Manifest& out, std::string& why, bool developer = false) {
   std::error_code error;
   const std::filesystem::path json = std::filesystem::path(dll).replace_extension(L".json");
-  if (std::filesystem::exists(json, error)) return detail::read_json(json, out, why);
-  const std::filesystem::path ini = std::filesystem::path(dll).replace_extension(L".ini");
-  if (std::filesystem::exists(ini, error)) return detail::read_ini(ini, out, why);
-  why = i18n::text("manifest.missing");
-  return Reading::Refused;
+  Reading reading = Reading::Refused;
+  if (std::filesystem::exists(json, error)) reading = detail::read_json(json, out, why);
+  else {
+    const std::filesystem::path ini = std::filesystem::path(dll).replace_extension(L".ini");
+    if (std::filesystem::exists(ini, error)) reading = detail::read_ini(ini, out, why);
+    else {
+      why = i18n::text("manifest.missing");
+      return Reading::Refused;
+    }
+  }
+  if (reading == Reading::Readable && out.developerOnly && !developer) {
+    out = {};
+    return Reading::None;
+  }
+  return reading;
+}
+
+/** Whether launcher.ini asks for developer mods: a "developer=" line holding 1 or true (any other value,
+ *  and no line at all, is off). Every player's default is off; the line is edited by hand, never written
+ *  by the launcher, and the launcher keeps it when it saves the mod choice. */
+inline bool parse_developer(std::string_view text) {
+  bool developer = false;
+  each_line(text, [&](std::string_view line) {
+    if (line.substr(0, 10) != "developer=") return;
+    std::string_view value = line.substr(10);
+    while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
+    while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
+    developer = value == "1" || value == "true";
+  });
+  return developer;
 }
 
 /** The ids on the launcher.ini "enabled=" line; `present` is false when there is no such line. */
@@ -207,10 +297,16 @@ inline std::vector<std::string> parse_enabled(std::string_view text, bool& prese
   return ids;
 }
 
-inline std::string write_enabled(const std::vector<std::string>& ids) {
-  std::string out = "# Mods the launcher starts. Written by the launcher.\nenabled=";
+inline constexpr const char* kChoiceHeader = "# Mods the launcher starts. Written by the launcher.";
+
+inline std::string enabled_line(const std::vector<std::string>& ids) {
+  std::string out = "enabled=";
   for (size_t i = 0; i < ids.size(); ++i) out += (i ? "," : "") + ids[i];
   return out + "\n";
+}
+
+inline std::string write_enabled(const std::vector<std::string>& ids) {
+  return std::string(kChoiceHeader) + "\n" + enabled_line(ids);
 }
 
 inline bool enabled(const std::vector<std::string>& ids, std::string_view id) {
@@ -236,12 +332,26 @@ inline std::vector<std::string> chosen(std::string_view launcherIni, const std::
   return present ? migrated_ids(ids) : installed;
 }
 
-/** Save `ids` as the choice in the launcher.ini at `file`, creating its folder. */
+/** Save `ids` as the choice in the launcher.ini at `file`, creating its folder. The enabled= line and
+ *  the launcher's own header comment are replaced; every other line already in the file is kept, so a
+ *  hand-edited developer= line or a player's own comment survives the launcher saving. */
 inline bool save_choice(const std::filesystem::path& file, const std::vector<std::string>& ids) {
   std::error_code error;
   std::filesystem::create_directories(file.parent_path(), error);
+  const std::string existing = text::read_file(file);
+  std::string kept;
+  size_t start = 0;
+  while (start <= existing.size()) {
+    size_t end = existing.find('\n', start);
+    if (end == std::string::npos) end = existing.size();
+    std::string_view line = std::string_view(existing).substr(start, end - start);
+    start = end + 1;
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    if (line.substr(0, 8) == "enabled=" || line == kChoiceHeader) continue;
+    kept += std::string(line) + "\n";
+  }
   std::ofstream out(file, std::ios::binary | std::ios::trunc);
-  out << write_enabled(ids);
+  out << std::string(kChoiceHeader) + "\n" + kept + enabled_line(ids);
   return static_cast<bool>(out);
 }
 

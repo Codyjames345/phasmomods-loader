@@ -37,6 +37,10 @@ struct Result {
   int32_t offset = 0;  // a field's offset
   int64_t value = 0;   // an enum value's number
   uint64_t address = 0;  // an icall's or an inflated method's code in the running game (not an rva)
+  // An icall whose managed extern the build's metadata does not declare at all: the build stripped it, as it strips
+  // the externs its own code never calls, so its params could not be proven here. It is still looked up by its name;
+  // the offline check proves its shape from the engine's own assemblies for the build's Unity version.
+  bool undeclared = false;
   std::string currentName;  // the name in this build
   // An Inflated entry: its type arguments, as indices into GameModel::types (set once the definition and
   // the arguments were found, also while it waits for the running game), and what the runtime made of
@@ -59,6 +63,17 @@ const char* status_word(Status status);
 // The IL2CPP assemblies the entries name, each once and sorted: the only ones a model needs, since more
 // would only add look-alike types. A native site's "UnityPlayer" is none of them.
 std::vector<std::string> assemblies_of(std::span<const EntryDesc* const> entries);
+
+// Of those, the ones only kOptional Type entries name, each once and sorted. A build may lack such an assembly (a
+// Unity module the game stops using is stripped from it): the model then leaves it out and its entries stay
+// unresolved, while a required assembly the build lacks fails the whole model. So one module a mod may do without
+// never takes the map, and every mod with it, away.
+std::vector<std::string> optional_assemblies_of(std::span<const EntryDesc* const> entries);
+
+// assemblies_of(entries), less each optional one (optional_assemblies_of) for which `present` says false: the
+// assemblies to read a model from. The offline check asks the dump whether it has a folder for one.
+std::vector<std::string> present_assemblies(std::span<const EntryDesc* const> entries,
+                                            const std::function<bool(const std::string&)>& present);
 
 class CodeImage;
 
@@ -103,5 +118,10 @@ inline bool checked_in_scene(const Result& r) {
 // without it they are Missing with the detail "no UnityPlayer image" ("no GameAssembly image").
 Resolution resolve(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
                    const IcallLookup& icalls = {}, const CodeImage* unityPlayer = nullptr);
+
+// An icall entry whose declaration resolve() proved (checked_at_startup), resolved in the running game by its name
+// through `icalls`: Resolved with its code, or Missing when the engine registered nothing under the name. Any other
+// result is returned as it is, never looked up. Main thread, once the engine has registered its icalls.
+Result resolve_icall(const Result& checked, const IcallLookup& icalls);
 
 }  // namespace pm::sdk

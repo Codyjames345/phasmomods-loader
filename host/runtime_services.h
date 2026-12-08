@@ -14,6 +14,9 @@ namespace pm::runtime_services {
 void api_set_reference(void* obj, int32_t offset, void* value);
 void* api_string_new(const char* utf8);
 size_t api_string_utf8(const void* str, char* out, size_t size);
+bool api_managed_span(const void* obj, const void** begin, int32_t* length);
+bool api_managed_list(const void* list, const void** data, int32_t* capacity, int32_t* count);
+void* api_unity_object(intptr_t handle);
 size_t api_array_length(const void* arr);
 void* api_array_data(void* arr);
 void* api_array_new(const char* elementTypeKey, size_t length);
@@ -33,6 +36,8 @@ void api_gc_release(uint32_t handle);
 bool api_static_get(const char* key, void* out, size_t size);
 bool api_static_set(const char* key, const void* in, size_t size);
 void api_log_exception(const char* where, const void* exception);
+// The line at its level (log::level_of: a level the contract does not know is info); a null line writes nothing.
+void api_log_level(uint32_t level, const char* line);
 // Not contained: the exception it raises is what unwinds the spawn, up to the mod's catch around its call.
 void api_abandon_ghost_spawn();
 int32_t api_dictionary_int_entries(const void* dict, PmIntEntry* out, int32_t max);

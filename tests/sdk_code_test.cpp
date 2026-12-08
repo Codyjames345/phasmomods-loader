@@ -206,7 +206,8 @@ void rip_and_rsp_are_not_field_accesses() {
   CHECK(f.accesses.size() == 1 && f.accesses[0].disp == 0x18);
 }
 
-// Whether each access's base provably holds `this` (rcx at entry), flow-insensitively.
+// Whether each access's base provably holds `this` (rcx at entry): throughout the function, or on
+// every path that reaches the access.
 std::vector<bool> this_bases(std::initializer_list<uint8_t> b) {
   std::vector<bool> out;
   for (const Access& a : facts(b).accesses) out.push_back(a.thisBase);
@@ -235,14 +236,30 @@ void this_registers() {
     CHECK(other.accesses[1].base == 0 && !other.accesses[1].thisBase);
   }
 
-  // A register written by anything but a copy of this is not this anywhere in the function.
-  // mov rdi, rcx; mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]
-  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10}) ==
-         std::vector<bool>{false, false}));
+  // A register written later by something else still holds this before that write, the load that
+  // overwrites it included (it reads its base first), but not after it.
+  // mov rdi, rcx; mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]; mov byte ptr [rdi+8], 1
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10, 0xC6, 0x47, 0x08, 0x01}) ==
+         std::vector<bool>{true, true, false}));
+  // The paths meet: a copy, then a branch over a call that keeps rdi, then the access, then rdi
+  // overwritten (GrabNetworked's shape on 26953584).
+  // mov rdi, rcx; test edx, edx; jne +5; call; mov byte ptr [rdi+8], 0; mov rdi, [rdi+0x20]; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x85, 0xD2, 0x75, 0x05, 0xE8, 0xF4, 0x0F, 0x00, 0x00, 0xC6, 0x47, 0x08,
+                     0x00, 0x48, 0x8B, 0x7F, 0x20, 0xC3}) == std::vector<bool>{true, true}));
+  // ... but not where one of the paths has overwritten it:
+  // mov rdi, rcx; test edx, edx; jne +4; mov rdi, [rdi+0x20]; mov byte ptr [rdi+8], 0; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x85, 0xD2, 0x75, 0x04, 0x48, 0x8B, 0x7F, 0x20, 0xC6, 0x47, 0x08, 0x00,
+                     0xC3}) == std::vector<bool>{true, false}));
+  // ... nor in a loop whose back edge brings it overwritten:
+  // mov rdi, rcx; L: mov byte ptr [rdi+8], 1; mov rdi, [rdi+0x10]; test rdi, rdi; jne L; ret
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x48, 0x8B, 0x7F, 0x10, 0x48, 0x85, 0xFF, 0x75,
+                     0xF3, 0xC3}) == std::vector<bool>{false, false}));
   // mov rdi, rcx; xor edi, edi; mov byte ptr [rdi+8], 1
   CHECK((this_bases({0x48, 0x8B, 0xF9, 0x31, 0xFF, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
-  // mov byte ptr [rcx+8], 1; call: rcx is volatile across it.
-  CHECK((this_bases({0xC6, 0x41, 0x08, 0x01, 0xE8, 0xFB, 0x0F, 0x00, 0x00}) == std::vector<bool>{false}));
+  // rcx is volatile across a call: this before it, not after.
+  // mov byte ptr [rcx+8], 1; call; mov byte ptr [rcx+8], 1
+  CHECK((this_bases({0xC6, 0x41, 0x08, 0x01, 0xE8, 0xFB, 0x0F, 0x00, 0x00, 0xC6, 0x41, 0x08, 0x01}) ==
+         std::vector<bool>{true, false}));
   // A copy of rcx before anything writes it still holds this after a call:
   // mov rdi, rcx; call; mov byte ptr [rdi+8], 1
   CHECK((this_bases({0x48, 0x8B, 0xF9, 0xE8, 0xF8, 0x0F, 0x00, 0x00, 0xC6, 0x47, 0x08, 0x01}) ==
@@ -257,8 +274,8 @@ void this_registers() {
                      0x01}) == std::vector<bool>{false}));
   // mov edi, ecx: a 32-bit copy drops the upper half.
   CHECK((this_bases({0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
-  // mov rdi, rcx; mov byte ptr [rdi+8], 1; pop rdi with no push of rdi.
-  CHECK((this_bases({0x48, 0x8B, 0xF9, 0xC6, 0x47, 0x08, 0x01, 0x5F}) == std::vector<bool>{false}));
+  // mov rdi, rcx; pop rdi with no push of rdi; mov byte ptr [rdi+8], 1
+  CHECK((this_bases({0x48, 0x8B, 0xF9, 0x5F, 0xC6, 0x47, 0x08, 0x01}) == std::vector<bool>{false}));
   // An argument register never written holds no this: mov byte ptr [rdx+8], 1
   CHECK((this_bases({0xC6, 0x42, 0x08, 0x01}) == std::vector<bool>{false}));
   // Copies among themselves, never from rcx: mov rdi, rsi; mov rsi, rdi; mov byte ptr [rdi+8], 1
@@ -544,6 +561,102 @@ void native_site_malformed_is_missing() {
   for (const Result& r : {native(d, &image), shortPattern}) CHECK(r.rva == 0);
 }
 
+// A call target (kCallTarget): the entry names not the matched site but the function the call pinned inside
+// the pattern jumps to. These bytes are the crowd steering loop's shape: cmp dword [rbx+disp32],0; je;
+// lea r8,[rbx+disp32]; lea rdx,[rbx+disp32]; lea rcx,[rsp+disp8]; call rel32. The displacements and the rel32
+// are wildcards, so a build that moves the fields or the function still matches; what the pattern pins is the
+// call and its register roles (rbx the agent, rdx the position, r8 the target, rcx where the answer goes).
+// The shape is the map's; the field offsets and the distance in it are made up.
+constexpr const char* kCallSitePattern =
+    "83 BB ?? ?? ?? ?? 00 74 34 4C 8D 83 ?? ?? ?? ?? 48 8D 93 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ??";
+const std::vector<uint8_t> kCallSiteBytes = {
+    0x83, 0xBB, 0x3C, 0x02, 0x00, 0x00, 0x00, 0x74, 0x34, 0x4C, 0x8D, 0x83, 0x08, 0x02, 0x00, 0x00, 0x48,
+    0x8D, 0x93, 0x40, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x4C, 0x24, 0x38, 0xE8, 0xDF, 0x01, 0x00, 0x00, 0xC3};
+
+// The entry at the call (its E8 is 28 bytes into the match) is the function the call jumps to: the call ends
+// at 0x2021 and its rel32 of 0x1DF lands on 0x2200. The same pattern without the flag, at the lea's byte 16,
+// is where that loop reads the agent's position from: its own instruction.
+void call_target_resolves_to_the_function() {
+  ImageBuilder b;
+  b.function(0x2000, kCallSiteBytes);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  const Result r = native(target, &image);
+  CHECK(r.status == Status::Resolved && r.rva == 0x2200);
+  const Result lea = native(site(".text", kCallSitePattern, 16), &image);
+  CHECK(lea.status == Status::Resolved && lea.rva == 0x2010);
+  // A call that jumps back: the rel32 is signed, as every call's is. The audited build's steering call
+  // reaches 0xD50 backwards, so the fixture mirrors that distance.
+  ImageBuilder back;
+  std::vector<uint8_t> near = kCallSiteBytes;
+  near[29] = 0xB1;
+  near[30] = 0xF2;
+  near[31] = 0xFF;
+  near[32] = 0xFF;
+  back.function(0x5000, near);
+  const std::vector<uint8_t> backMapped = back.build();
+  const CodeImage backImage(backMapped);
+  EntryDesc backTarget = site(".text", kCallSitePattern, 28);
+  backTarget.flags = kCallTarget;
+  const Result r2 = native(backTarget, &backImage);
+  CHECK(r2.status == Status::Resolved && r2.rva == 0x42D2);  // 0x5021 - 0xD4F
+}
+
+// The pattern's lea names the position as rbx's field; one that reads it through another register is another
+// call site, and nothing matches: this is why the roles are fixed while the displacements wander.
+void call_target_near_miss_is_missing() {
+  ImageBuilder b;
+  std::vector<uint8_t> miss = kCallSiteBytes;
+  miss[18] = 0x81;  // lea rax,[rcx+disp32]: neither rbx nor rdx
+  b.function(0x2000, miss);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  const Result r = native(site(".text", kCallSitePattern, 16), &image);
+  CHECK(r.status == Status::Missing && r.detail == "the pattern is not in .text");
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  CHECK(native(target, &image).status == Status::Missing);
+}
+
+// A call whose rel32 leaves the searched code is refused: an entry may not name code the resolver never read.
+void call_target_outside_the_code_is_missing() {
+  ImageBuilder b;
+  std::vector<uint8_t> far = kCallSiteBytes;
+  far[29] = 0x00;
+  far[30] = 0x00;
+  far[31] = 0x00;
+  far[32] = 0x0F;  // 0x0F000000 ahead: past the end of .text
+  b.function(0x2000, far);
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc target = site(".text", kCallSitePattern, 28);
+  target.flags = kCallTarget;
+  const Result r = native(target, &image);
+  CHECK(r.status == Status::Missing);
+  CHECK(r.detail == "the call at 0x201c targets 0xf002021, outside .text");
+  CHECK(r.rva == 0);
+}
+
+// The rule needs its E8 at patternOffset and the whole call inside the pattern, and belongs to native sites
+// alone: a map header that asks for it elsewhere is malformed, not half-honoured.
+void call_target_malformed_is_missing() {
+  ImageBuilder b;
+  b.function(0x2000, kCallSiteBytes);
+  b.exported = {{"UnityMain", 0x2000}};
+  const std::vector<uint8_t> mapped = b.build();
+  const CodeImage image(mapped);
+  EntryDesc noE8 = site(".text", kCallSitePattern, 0);  // the cmp's 83 is not a call
+  noE8.flags = kCallTarget;
+  CHECK(native(noE8, &image).detail == "the call-target pattern holds no E8 at its offset 0");
+  EntryDesc shortPattern = site("UnityMain", "E8 ?? ?? ??");  // the rel32 lies past the pattern's end
+  shortPattern.flags = kCallTarget;
+  CHECK(native(shortPattern, &image).detail == "the call at the pattern's offset 0 does not fit inside the pattern");
+  EntryDesc wrongKind{.key = "Type.X", .kind = Kind::Type, .flags = kCallTarget, .name = "X"};
+  CHECK(native(wrongKind, &image).detail == "a call target is a native site rule");
+}
+
 // The .text section by name: the bytes the loader maps there and where.
 void section_by_name() {
   ImageBuilder b;
@@ -576,10 +689,75 @@ void returns_tells_a_stub_that_never_does() {
   const std::vector<uint8_t> leafTail{0x48, 0x8B, 0xC1, 0xE9, 0x00, 0x10, 0x00, 0x00};
   CHECK(read_leaf(leafTail, 0x1000).complete);
   CHECK(!read_leaf(leafTail, 0x1000).returns);
+  // A virtual method's dispatch stub ends in a jump through a register, as the full reader's code may: it calls
+  // nothing directly, so it is read in full, and like a tail jump it does not say that the code comes back.
+  // mov rdx, [rcx]; mov rax, [rdx+0x408]; mov rdx, [rdx+0x410]; jmp rax
+  const std::vector<uint8_t> dispatch{0x48, 0x8B, 0x11, 0x48, 0x8B, 0x82, 0x08, 0x04, 0x00, 0x00,
+                                      0x48, 0x8B, 0x92, 0x10, 0x04, 0x00, 0x00, 0xFF, 0xE0};
+  const CodeFacts stub = read_leaf(dispatch, 0x1000);
+  CHECK(stub.complete);
+  CHECK(!stub.returns);
+  CHECK(stub.callTargets.empty());
+  CHECK(stub.accesses.size() == 3);
+  // An indirect call is not the leaf's end: what follows it is not read as straight-line code.
+  const std::vector<uint8_t> indirectCall{0xFF, 0xD0, 0xC3};  // call rax; ret
+  CHECK(!read_leaf(indirectCall, 0x1000).complete);
+}
+
+// A leaf's field accesses, as a constructor that stores its defaults and tail-jumps to its base has them:
+// through rcx they are through `this` until something writes rcx, and a base just loaded from a fixed
+// address is a runtime slot. The offsets are made up, not any game type's.
+void leaf_accesses() {
+  // mov dword [rcx+0x2C], 0x3FCCCCCD; mov rcx, [rcx+0x18]; mov dword [rcx+0x3C], 0x40400000;
+  // mov rax, [rip+0x100]; mov edx, [rax+0x58]; jmp out
+  const std::vector<uint8_t> code{0xC7, 0x81, 0x2C, 0x00, 0x00, 0x00, 0xCD, 0xCC, 0xCC, 0x3F,
+                                  0x48, 0x8B, 0x49, 0x18,
+                                  0xC7, 0x81, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x40,
+                                  0x48, 0x8B, 0x05, 0x00, 0x01, 0x00, 0x00,
+                                  0x8B, 0x90, 0x58, 0x00, 0x00, 0x00,
+                                  0xE9, 0x00, 0x10, 0x00, 0x00};
+  const CodeFacts f = read_leaf(code, 0x1000);
+  CHECK(f.complete);
+  CHECK(f.accesses.size() == 4);
+  if (f.accesses.size() != 4) return;
+  CHECK(f.accesses[0].disp == 0x2C && f.accesses[0].store && f.accesses[0].hasImm &&
+        f.accesses[0].imm == 0x3FCCCCCD && f.accesses[0].thisBase && !f.accesses[0].global);
+  CHECK(f.accesses[1].disp == 0x18 && !f.accesses[1].store && f.accesses[1].thisBase);  // the load writes rcx
+  CHECK(f.accesses[2].disp == 0x3C && f.accesses[2].store && !f.accesses[2].thisBase);
+  CHECK(f.accesses[3].disp == 0x58 && !f.accesses[3].thisBase && f.accesses[3].global);
+  // A leaf that branches back is not read: it gives no complete facts to decide by.
+  const std::vector<uint8_t> back{0xC7, 0x81, 0x2C, 0x00, 0x00, 0x00, 0xCD, 0xCC, 0xCC, 0x3F, 0xEB, 0xF4, 0xC3};
+  CHECK(!read_leaf(back, 0x1000).complete);
+}
+
+// A leaf may branch forward, as a lambda's null check does (p?.player): every instruction up to the last ret that
+// no branch passes is read, so the code after the first ret counts too.
+void leaf_forward_branches() {
+  // test rdx, rdx; je +5; mov rax, [rdx+0x38]; ret; xor eax, eax; ret
+  const std::vector<uint8_t> nullCheck{0x48, 0x85, 0xD2, 0x74, 0x05, 0x48, 0x8B, 0x42, 0x38, 0xC3, 0x33, 0xC0, 0xC3};
+  const CodeFacts f = read_leaf(nullCheck, 0x1000);
+  CHECK(f.complete);
+  CHECK(f.returns);
+  CHECK(f.accesses.size() == 1);
+  // A call past a ret that a branch reaches is the leaf's own: test rcx, rcx; jne +1; ret; jmp out
+  const std::vector<uint8_t> past{0x48, 0x85, 0xC9, 0x75, 0x01, 0xC3, 0xE9, 0x00, 0x10, 0x00, 0x00};
+  const CodeFacts g = read_leaf(past, 0x1000);
+  CHECK(g.complete);
+  CHECK(g.callTargets.size() == 1 && g.callTargets[0] == 0x1000 + 11 + 0x1000);
+  // Without the branch, what follows the ret is another function's and is not read.
+  const std::vector<uint8_t> after{0x48, 0x85, 0xC9, 0xC3, 0xE9, 0x00, 0x10, 0x00, 0x00};
+  CHECK(read_leaf(after, 0x1000).callTargets.empty());
+  // A branch into the middle of an instruction, or out of the bytes read, is not accounted for.
+  const std::vector<uint8_t> middle{0x74, 0x02, 0x48, 0x8B, 0x42, 0x38, 0xC3};  // je into the mov
+  CHECK(!read_leaf(middle, 0x1000).complete);
+  const std::vector<uint8_t> beyond{0x74, 0x10, 0xC3};
+  CHECK(!read_leaf(beyond, 0x1000).complete);
 }
 
 int main() {
   returns_tells_a_stub_that_never_does();
+  leaf_accesses();
+  leaf_forward_branches();
   function_bounds_from_pdata();
   chained_unwind_entry_maps_to_primary();
   map_pe_file_lays_out_by_rva();
@@ -598,6 +776,10 @@ int main() {
   native_site_twice_is_ambiguous();
   native_site_within_an_export();
   native_site_malformed_is_missing();
+  call_target_resolves_to_the_function();
+  call_target_near_miss_is_missing();
+  call_target_outside_the_code_is_missing();
+  call_target_malformed_is_missing();
   section_by_name();
   return g_failures ? 1 : 0;
 }

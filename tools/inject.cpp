@@ -1,6 +1,9 @@
 #include "inject.h"
 #include "text_table.h"
+#include "mod_assets.h"
+#include "pack_files.h"
 #include "mod_list.h"
+#include "session_sweep.h"
 #include "text_files.h"
 #include "win_handle.h"
 #include <tlhelp32.h>
@@ -9,6 +12,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 namespace pm::loader {
@@ -26,10 +30,10 @@ const wchar_t* filename(const wchar_t* path) {
   return separator ? separator + 1 : path;
 }
 
-/** Resolve a real file to its normalized DOS path without loading its contents. */
-bool canonical_path(const wchar_t* path, std::wstring& output) {
+/** Resolve a real file, or with `folder` a real folder, to its normalized DOS path without loading its contents. */
+bool canonical_path(const wchar_t* path, std::wstring& output, bool folder = false) {
   Handle file(CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+                          nullptr, OPEN_EXISTING, folder ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL, nullptr));
   if (file.value == INVALID_HANDLE_VALUE) return false;
   std::vector<wchar_t> buffer(32768);
   DWORD size = GetFinalPathNameByHandleW(file.value, buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
@@ -38,9 +42,16 @@ bool canonical_path(const wchar_t* path, std::wstring& output) {
   return true;
 }
 
-/** Obtain a complete module snapshot or reject an incomplete inventory. */
+/** Obtain a complete module snapshot or reject an incomplete inventory. While the game is still loading modules (a game
+ *  started moments ago) Windows refuses the snapshot with ERROR_BAD_LENGTH, and its documentation for
+ *  CreateToolhelp32Snapshot says to take it again; this does, for up to five seconds. */
 Result list_modules(DWORD pid, std::vector<MODULEENTRY32W>& modules) {
+  const ULONGLONG started = GetTickCount64();
   Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid));
+  while (snapshot.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_BAD_LENGTH && GetTickCount64() - started < 5000) {
+    Sleep(50);
+    snapshot.value = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);  // the old one was no handle
+  }
   if (snapshot.value == INVALID_HANDLE_VALUE) return fail(Outcome::process_error, pm::text::widen(pm::i18n::text("launcher.windows-inspect-s-modules")));
   MODULEENTRY32W entry{sizeof entry};
   if (!Module32FirstW(snapshot.value, &entry)) return fail(Outcome::process_error, pm::text::widen(pm::i18n::text("launcher.windows-read-s-modules")));
@@ -117,6 +128,25 @@ bool fresh_copy(const std::wstring& directory, const wchar_t* source, const std:
   return false;
 }
 
+/** Make an empty file at a name no earlier copy has used, the copy of a content pack's stand-in (core/pack_files.h): its
+ *  manifest, string table and assets are copied beside it as a mod's are beside its DLL's copy. */
+bool fresh_stand_in(const std::wstring& directory, const std::wstring& stem, DWORD pid, std::wstring& copy) {
+  for (unsigned attempt = 0; attempt < 10; ++attempt) {
+    copy = directory + L"\\" + stem + L"-" + std::to_wstring(pid) + L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(attempt) + L".pack";
+    Handle file(CreateFileW(copy.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.value != INVALID_HANDLE_VALUE) return true;
+    if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
+  }
+  return false;
+}
+
+/** A copy's path without its extension (".dll" or ".pack"), which its manifest and string table are named after. */
+std::wstring without_extension(const std::wstring& copy) {
+  const size_t dot = copy.rfind(L'.');
+  const size_t slash = copy.find_last_of(L"\\/");
+  return dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash) ? copy : copy.substr(0, dot);
+}
+
 /** The file stem of a path, for naming its copy. */
 std::wstring stem_of(const std::wstring& path) {
   std::wstring name = filename(path.c_str());
@@ -133,17 +163,67 @@ std::wstring folder_of(const std::wstring& file) {
 /** Copy a component's string table (its i18n\default.json, core/text_table.h) to <copy>.i18n.json, where its copy reads it. A
  *  component without one shows its keys, and logs which. */
 void copy_text(const std::wstring& original, const std::wstring& copy) {
-  const std::wstring stem = copy.substr(0, copy.size() - 4);
+  const std::wstring stem = without_extension(copy);
   CopyFileW((folder_of(original) + L"i18n\\default.json").c_str(), (stem + L".i18n.json").c_str(), FALSE);
 }
 
 /** Copy the manifest beside a mod's DLL to <copy>.json, or an old-format mod's mod.ini to <copy>.ini, where the host reads it. */
 void copy_manifest(const std::wstring& dll, const std::wstring& copy) {
   const std::wstring folder = folder_of(dll);
-  const std::wstring stem = copy.substr(0, copy.size() - 4);
+  const std::wstring stem = without_extension(copy);
   // A mod with neither, or one whose copy fails, is refused by the host, with why.
   if (!CopyFileW((folder + L"manifest.json").c_str(), (stem + L".json").c_str(), FALSE))
     CopyFileW((folder + L"mod.ini").c_str(), (stem + L".ini").c_str(), FALSE);
+}
+
+/** Whether `path` is a link of any kind (a symbolic link or a junction), or cannot be inspected: never followed out of a mod's folder. */
+bool is_link_or_unknown(const std::filesystem::path& path) {
+  const DWORD attributes = GetFileAttributesW(path.c_str());
+  return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+/** Copy every file under `from` to `to`, keeping nested folders. False for a link, an entry that is neither file nor folder, a
+ *  name that would leave `from`, or any file that cannot be copied; what was copied before stays for the caller to remove. */
+bool copy_tree(const std::filesystem::path& from, const std::filesystem::path& to) {
+  namespace fs = std::filesystem;
+  std::error_code error;
+  fs::create_directories(to, error);
+  if (error) return false;
+  for (fs::directory_iterator it(from, error), end; !error && it != end; it.increment(error)) {
+    const fs::path name = it->path().filename();
+    if (name.empty() || name == L"." || name == L".." || name.has_parent_path()) return false;
+    if (is_link_or_unknown(it->path())) return false;
+    const fs::file_status status = it->status(error);
+    if (error) return false;
+    if (fs::is_directory(status)) {
+      if (!copy_tree(it->path(), to / name)) return false;
+    } else if (fs::is_regular_file(status)) {
+      if (!CopyFileW(it->path().c_str(), (to / name).c_str(), TRUE)) return false;
+    } else {
+      return false;
+    }
+  }
+  return !error;
+}
+
+/** Copy the assets folder beside a mod's DLL to the folder named after its copy (core/mod_assets.h), where the mod finds it
+ *  (sdk/api/assets.h). A mod with no assets folder copies nothing and succeeds. False when it has one that cannot be copied whole. */
+bool copy_assets(const std::wstring& dll, const std::wstring& copy) {
+  const std::filesystem::path from = std::filesystem::path(folder_of(dll)) / L"assets";
+  const DWORD attributes = GetFileAttributesW(from.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;  // none; any other reason it cannot be read is a failure
+  }
+  if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+  return copy_tree(from, pm::modassets::beside_copy(copy));
+}
+
+/** Remove a mod's copies made so far (its DLL and any assets folder), when it is left off. */
+void remove_copy(const std::wstring& copy) {
+  std::error_code ignored;
+  std::filesystem::remove_all(pm::modassets::beside_copy(copy), ignored);
+  DeleteFileW(copy.c_str());
 }
 
 /** Write the session file the host reads for this process: one UTF-8 mod path per line, then `extraLines` as they are. */
@@ -172,6 +252,11 @@ std::string refused_line(const std::wstring& mod) {
   return modlist::session_refused_line({text::narrow(mod_folder_of(mod)), pm::i18n::text("launcher.mod-dll-unreadable")});
 }
 
+/** The session file's line for a mod whose assets folder the launcher cannot copy whole. */
+std::string assets_refused_line(const std::wstring& mod) {
+  return modlist::session_refused_line({text::narrow(mod_folder_of(mod)), pm::i18n::text("launcher.mod-assets-unreadable")});
+}
+
 /** Prepare local storage and make exclusive copies of the host and its mods for this process lifetime. */
 Result copy_native(DWORD pid, const wchar_t* host, const std::vector<std::wstring>& mods, const std::vector<std::string>& sessionLines, std::wstring& copy, std::wstring& log) {
   wchar_t base[32768];
@@ -182,12 +267,20 @@ Result copy_native(DWORD pid, const wchar_t* host, const std::vector<std::wstrin
   log = directory + L"\\mods.log";
   directory += L"\\bin";
   if (!ensure_directory(directory)) return fail(Outcome::file_error, pm::text::widen(pm::i18n::text("launcher.launcher-cannot-create-native")));
+  sweep_previous_sessions();  // one session's copies outlive no more than its game (tools/session_sweep.h)
   std::vector<std::wstring> modCopies;
   std::vector<std::string> lines = sessionLines;
   for (const auto& mod : mods) {
     std::wstring modCopy;
-    if (!fresh_copy(directory, mod.c_str(), stem_of(mod), pid, modCopy)) {
+    // A content pack has no DLL: its copy is an empty stand-in that its files sit beside (core/pack_files.h).
+    const bool pack = pm::packfiles::is_stand_in(mod);
+    if (pack ? !fresh_stand_in(directory, stem_of(mod), pid, modCopy) : !fresh_copy(directory, mod.c_str(), stem_of(mod), pid, modCopy)) {
       lines.push_back(refused_line(mod));  // that mod stays off, and the others still start
+      continue;
+    }
+    if (!copy_assets(mod, modCopy)) {
+      remove_copy(modCopy);
+      lines.push_back(assets_refused_line(mod));  // as a failed DLL copy: that mod stays off
       continue;
     }
     copy_manifest(mod, modCopy);
@@ -232,6 +325,10 @@ Result map_native(HANDLE process, LPTHREAD_START_ROUTINE entry, const std::wstri
   return result;
 }
 
+/** The levels a mods.log line may name before its text, each core/log.h's level_word and a space, in Level's order
+ * (inject_test checks them against level_word). A host before log levels wrote none. */
+constexpr const char* kLogLevelWords[] = {"TRACE ", "DEBUG ", "INFO  ", "WARN  ", "ERROR ", "ALERT "};
+
 /** Interpret complete PID-tagged lines, requiring loading before activation. */
 Outcome parse_line(const std::string& line, DWORD pid, bool& loading) {
   std::string prefix = "[pid=" + std::to_string(pid) + " tid=";
@@ -242,6 +339,11 @@ Outcome parse_line(const std::string& line, DWORD pid, bool& loading) {
   if (parsed.ec != std::errc{} || end - parsed.ptr < 2 || parsed.ptr[0] != ']' || parsed.ptr[1] != ' ') return Outcome::ready;
   std::string message(parsed.ptr + 2, end);
   if (!message.empty() && message.back() == '\r') message.pop_back();
+  for (const char* level : kLogLevelWords)
+    if (message.starts_with(level)) {
+      message.erase(0, std::char_traits<char>::length(level));
+      break;
+    }
   if (message == "ModHost loading") loading = true;
   if (!loading) return Outcome::ready;
   if (message == "ModHost active") return Outcome::active;
@@ -339,7 +441,12 @@ Result load(DWORD pid, const wchar_t* hostDllPath, const std::vector<std::wstrin
   std::vector<std::string> lines = sessionLines;
   for (const auto& mod : modDllPaths) {
     std::wstring canonical;
-    if (canonical_path(mod.c_str(), canonical)) mods.push_back(canonical);
+    // A content pack's stand-in names no file (core/pack_files.h): its folder is what must be real.
+    const std::filesystem::path path(mod);
+    if (pm::packfiles::is_stand_in(path)) {
+      if (canonical_path(path.parent_path().c_str(), canonical, true)) mods.push_back(canonical + L"\\" + path.filename().wstring());
+      else lines.push_back(refused_line(mod));
+    } else if (canonical_path(mod.c_str(), canonical)) mods.push_back(canonical);
     else lines.push_back(refused_line(mod));  // that mod stays off, and the others still start
   }
   constexpr DWORD rights = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ | SYNCHRONIZE;

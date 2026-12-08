@@ -6,6 +6,7 @@
 // their types. The menu's taped buttons are Doozy's (sdk/map/Doozy.h). Notes read from decompiled code are from build
 // 25811160.
 
+#include "UnityObject.h"
 #include "UnityRendering.h"
 #include "entry.h"
 #include "game_api.h"
@@ -14,12 +15,12 @@ namespace pm::map {
 
 /// The main menu (Assembly-CSharp, global namespace), a MonoBehaviour on the menu's board. Decompiled.
 inline constexpr pm::sdk::EntryDesc ConnectToServer{.key = "ConnectToServer", .name = "ConnectToServer",
-                                                    .assembly = "Assembly-CSharp", .ns = ""};
+                                                    .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// The main menu in this scene, or null. Static. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc ConnectToServer_get_Instance{
     .key = "ConnectToServer.get_Instance", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kStatic,
-    .owner = "ConnectToServer", .name = "get_Instance"};
+    .owner = "ConnectToServer", .name = "get_Instance", .type = "@ConnectToServer"};
 
 /// The board's decoration, a List<GameObject>: what ConnectToServer.EnableMenuDecor switches. Decompiled.
 inline constexpr pm::sdk::EntryDesc ConnectToServer_menuDecor{
@@ -49,7 +50,7 @@ inline constexpr pm::sdk::EntryDesc MenuObjects_enabled{.key = "MenuObjects.enab
 
 /// The game's error popup (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc ErrorManager{.key = "ErrorManager", .name = "ErrorManager",
-                                                 .assembly = "Assembly-CSharp", .ns = ""};
+                                                 .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// The popup it shows and hides, a GameObject: its one GameObject field. Inferred: from the class dump and the scene.
 inline constexpr pm::sdk::EntryDesc ErrorManager_errorParent{.key = "ErrorManager.errorParent",
@@ -69,7 +70,7 @@ inline constexpr pm::sdk::EntryDesc ErrorManager_NextMessageButton{
 
 /// A board the camera can look at (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc CameraFocusUI{.key = "CameraFocusUI", .name = "CameraFocusUI",
-                                                  .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// Whether the camera is on this board now. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc CameraFocusUI_get_isFocused{.key = "CameraFocusUI.get_isFocused",
@@ -90,11 +91,11 @@ namespace phasmo {
 /// The main menu. `menu` below is the ConnectToServer.
 struct ConnectToServer {
   /// get_Instance(): the main menu in this scene, or null. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::ConnectToServer_get_Instance, void*()> get_Instance{};
+  static constexpr pm::api::Method<pm::map::ConnectToServer_get_Instance, pm::api::Ref<pm::map::ConnectToServer>()> get_Instance{};
   /// The board's decoration, a List<GameObject>: menuDecor.get(menu). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ConnectToServer_menuDecor, void*> menuDecor{};
+  static constexpr pm::api::Field<pm::map::ConnectToServer_menuDecor, pm::api::Object> menuDecor{};
   /// The menu's buttons and their reasons: menuObjects.get(menu). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ConnectToServer_menuObjects, void*> menuObjects{};
+  static constexpr pm::api::Field<pm::map::ConnectToServer_menuObjects, pm::api::Ref<pm::map::MenuObjects>> menuObjects{};
 };
 
 /// The menu's buttons and the reasons they are off. `objects` below is one.
@@ -108,7 +109,7 @@ struct ErrorManager {
   /// The type: type_object() for Object.FindObjectOfType, is(obj). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::ErrorManager> type{};
   /// The popup, a GameObject: errorParent.get(manager). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::ErrorManager_errorParent, void*> errorParent{};
+  static constexpr pm::api::Field<pm::map::ErrorManager_errorParent, pm::api::Ref<pm::map::GameObject>> errorParent{};
 };
 
 /// A board the camera can look at. `board` below is the CameraFocusUI.
@@ -116,7 +117,7 @@ struct CameraFocusUI {
   /// The type: type_object() for GetComponent. Unresolved: null.
   static constexpr pm::api::Type<pm::map::CameraFocusUI> type{};
   /// get_isFocused(board). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::CameraFocusUI_get_isFocused, bool(void*)> get_isFocused{};
+  static constexpr pm::api::Method<pm::map::CameraFocusUI_get_isFocused, bool(pm::api::Ref<pm::map::CameraFocusUI>)> get_isFocused{};
 };
 
 /// @}

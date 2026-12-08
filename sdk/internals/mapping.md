@@ -35,8 +35,8 @@ inline constexpr pm::sdk::EntryDesc GhostAI_UnAppear{.key = "GhostAI.UnAppear", 
 ```
 
 The fields: `key` (what `game_entry` and `pmmod_requires` use), `kind` (`Type`, `Method`, `Field`,
-`EnumValue`, `Code`, `Icall`, `Export`, `Scene`, `Layer`, `AnimatorParam`, `NativeSite`, `ShaderProperty`, `Inflated`), `confidence`, `flags` (`kStatic`, `kOptional`, `kTrack`;
-`kStatic` makes a field a static one; `kTrack` is not read by anything yet), `owner` (the declaring
+`EnumValue`, `Code`, `Icall`, `Export`, `Scene`, `Layer`, `AnimatorParam`, `NativeSite`, `ShaderProperty`, `Inflated`), `confidence`, `flags` (`kStatic`, `kOptional`, `kTrack`,
+`kCallTarget`; `kStatic` makes a field a static one; `kCallTarget` belongs to a native site alone; `kTrack` is not read by anything yet), `owner` (the declaring
 Type entry's key), `name` or `hint` (an icall's or export's name, as the runtime knows it),
 `assembly` and `ns` (for a type; a null `ns` means the global namespace for a top-level type and any
 for a nested one), `type` (a field's type or a method's return type), `params`, `fieldTypes`,
@@ -44,6 +44,29 @@ for a nested one), `type` (a field's type or a method's return type), `params`, 
 Code entry or a native site `pattern`, `within` and `patternOffset`, and for a scene fact `scene`,
 `path` and `component`. A map header ends with its `phasmo::` wrappers; add one for each
 entry a mod may use (an export gets none).
+
+A Type entry of a class also gets `base`: a pointer to the Type entry of its nearest base class the map names (`.base =
+&MonoBehaviourPun` for `GhostAI`), read from the `: Base` of its declaration in the dump and, where that class is not
+mapped, from the next class up. Leave it null when no class it derives from is mapped, and for an interface, a struct or
+an enum. Typed handles convert to a base type's handle by it (`sdk/api/ref.h`), and the resolver never reads it. The
+base must be declared before the entry, so include its header, or move its declaration up in the same header.
+
+Two headers may need each other, and that is not a reason to leave a wrapper untyped: `Footstep.h`,
+`GhostAI.h` and `GhostSenses.h`, `Door.h` and `Props.h`, and `UnityObject.h` and `Transform.h` do. In
+each, both directions of the pair `#include` the other not at the top of the file but after the
+`pm::map` entries close and before the `phasmo` wrappers, so each header's entries are all defined
+before either header's wrappers (where a `pm::api::Ref` to the partner's Type entry lives) are seen,
+in either include order. An entry that needs a partner entry itself (a `.base` or `within` pointer to
+it) gets a forward declaration just above it in its own `pm::map` section (`extern const
+pm::sdk::EntryDesc Component;  // defined in UnityObject.h`); the definition stays `inline constexpr`
+in its own header. `tools/cycles.py` reports such a cycle as allowed and only flags one whose include
+sits at the top of a file; `map_headers_compile_in_any_order` proves both orders compile.
+
+The model is read from every assembly a Type entry names, and a build that lacks a required one
+cannot be resolved at all, for every mod. An assembly that only `kOptional` Type entries name is
+optional: a build without it is read without it, and those entries stay unresolved. Give a type in a
+Unity module the game might stop shipping `kOptional` (Cloth's module is one, `sdk/map/UnityCloth.h`),
+and have the mod that needs it check `available()` at its start and fail with a logged reason.
 
 ## How the resolver finds an entry
 
@@ -79,7 +102,12 @@ check the entry declares.
    look-alike is no candidate (`GhostWanderState` is one class's eight fields, and a state class
    declares those and one more float). Both models list a type's declared fields alike
    (`tests/runtime_model_test.cpp` checks the flag on each). Two exact matches are `Ambiguous`; the flag
-   on any other entry is `Missing`. Adding `kFieldOrder` to an exact list also asks that the fields lie in
+   on any other entry is `Missing`. A field found by shape among several of one type that nothing else tells apart may take `kFirstOfShape` (the one
+   nearest the object's start) or `kLastOfShape` (the furthest), applied after every other check, for fields whose
+   order the game's own code fixes (`GamepadButton.xboxIcons` and `ps5Icons`). A candidate in doubt (unread code, an
+   unsure type) keeps it unresolved. A `within` holder whose type name several model types share (the offline dump
+   names field types only) takes C#'s own reading of a plain name: the one top-level type of the owner's namespace,
+   never a type nested in another class. Adding `kFieldOrder` to an exact list also asks that the fields lie in
    the listed order by offset, which fixes the struct's size (`RewardManager.EventScore`, whose size a
    mod's copy of `RewardManager.EventRow`'s answer depends on); alone, the flag is `Missing`.
    An interface has no fields to go by. A type entry whose `within` names another type entry is the one
@@ -98,7 +126,14 @@ check the entry declares.
      pushed it, or an epilogue's load from the stack (through `rsp`, or through `r11` after
      `lea r11, [rsp+..]`) followed only by other restores, the frame's release and the return or tail
      jump (a `jmp` back to the function's own start is such a tail call: it runs the function
-     afresh). In a static method or a method of another type no
+     afresh). A register also holds `this` at an access when it does on every path from the
+     function's start to that access, following its jumps and branches: rcx at entry, passed on by
+     64-bit register copies, lost at any other write (a call loses the volatile registers), and lost
+     where paths meet unless every one of them still holds it. A switch case starts with none. So a
+     method that copies `this` into `rdi` and later reuses `rdi` for another object still counts its
+     accesses through `rdi` before the reuse (`Equipment.GrabNetworked` on build 26953584). The paths
+     do not include an exception's return into the method after a `catch`, which comes back with the
+     registers as they were where the exception was thrown. In a static method or a method of another type no
      register is known to hold the owner, so a positive fact matches an access at the field's
      offset through any register. Such a cross-owner fact is weak: give the entry a second,
      independent fact as well. Two kinds of access never count, whatever the method: one through a
@@ -107,13 +142,20 @@ check the entry declares.
      object), and one through a register loaded from fields of `this` (straight-line code, up to three
      loads deep) whose last type and the owner are of unrelated families: neither among the other's
      possible ancestors, read from the base lists (each base name standing for every model type of that
-     name) and known only when every base names a model type.
+     name) and known only when every base names a model type. The fact method may also be a leaf the
+     exception table does not list, a constructor that stores its defaults and tail-jumps to its base
+     (`LocalPlayer.ctor`): it is read in order up to the ret or tail jump that no branch passes, with rcx
+     holding `this` until an instruction writes it. It may branch forward (a null check); one that branches
+     back cannot decide.
    - `StoresConst`: it stores the constant `value` there with an immediate `mov`.
    - `Called` names no method: the candidate method is called (or jumped to) directly from another
-     method of its own type. The obfuscator's decoys, near-copies with other constants, are never
-     called, so this keeps the real one (`GhostHuntState.RefreshBase` and `.UpdateSpeed`). The other
-     methods are read in full, a leaf function the exception table does not list as straight-line code
-     up to its `ret` or tail jump; one that cannot be read leaves an uncalled candidate undecided
+     method of its own type or of a type nested in it, such as a coroutine's `MoveNext` or a lambda's
+     closure (`MonkeyPaw.ReviveWish`, which only the wish's coroutine calls). The obfuscator's decoys,
+     near-copies with other constants, are never called, so this keeps the real one
+     (`GhostHuntState.RefreshBase` and `.UpdateSpeed`). The other methods are read in full, a leaf
+     function the exception table does not list as code that runs forward to its `ret`, tail jump or
+     jump through a register (a virtual method's dispatch stub); one that cannot be read leaves an
+     uncalled candidate undecided
      (`Ambiguous`), since it might hide the call. The fact is a bet on how the obfuscator places its
      decoys (uncalled, and in the same type as the real method): a build that called a decoy, or
      called the real method only through a virtual or indirect call, would leave the entry
@@ -133,12 +175,16 @@ check the entry declares.
      migrated, are the net. A negated `Compares` is refused (`Missing`): the reader sees only `cmp`
      with an immediate, not a `test` against 0, a compare of two registers, a `sub` or `dec` before a
      jump, or a jump table, so "does not compare" cannot fail closed.
-   - `IsNot` names a Field entry of the same owner: the candidate is not the field that entry resolved
+   - `IsNot` on a field names a Field entry of the same owner: the candidate is not the field that entry resolved
      to. It narrows a cross-type fact (which matches every field at the offsets its method touches, in
      any object) by fields already told apart, so an entry may name each field it knows the method also
      reads (`GhostAI.interactionBoost`, whose one writer is a coroutine no entry can name). While the
      named entry is unresolved this one is `Blocked`, and a new field the method comes to read leaves it
-     `Ambiguous`, so it fails closed.
+     `Ambiguous`, so it fails closed. On a method it names a Method entry of the same owner, for two
+     look-alikes that the same method calls where only one has a fact of its own: the other is mapped by
+     that fact and the first names it (`GhostHuntState.KeepNearest`, which is not the door step that
+     `GhostHuntState.TargetPick` also calls). This is not a negated `Calls`: it rests on an entry found
+     by a positive fact, never on a call that was not seen.
    - `negate` turns a fact around. A negated **field** fact removes a candidate only for an access
      through `this`; an access through any other register leaves it undecided. Negated `Calls` and
      `CalledBy` facts are not supported yet (the reader does not see indirect or virtual calls), and
@@ -157,14 +203,25 @@ check the entry declares.
    the result, which must still start an instruction of that method, read in full. A pattern is the
    last resort, and its note says why nothing better works.
 
-Two kinds are found by name outside the metadata, with no owner, shape or facts:
+Two kinds have code only the running game makes:
 
 - **An icall** (`Kind::Icall`), a Unity engine function, by its icall name
-  (`"UnityEngine.Animator::SetBoolID"`), through the runtime's `il2cpp_resolve_icall` on the main
+  (`"UnityEngine.Animator::SetBoolID_Injected"`), through the runtime's `il2cpp_resolve_icall` on the main
   thread when the host activates, before any mod starts. The startup worker never asks: the runtime's
-  icall table is not locked, and the engine may still be registering icalls then.
-  Only the running game registers icalls, so the offline check cannot resolve one: it lists it as
-  checked at startup only and never counts it as a failure.
+  icall table is not locked, and the engine may still be registering icalls then. Its `owner` is the class that
+  declares the managed extern and its `params` (and `type`, when given) are that extern's, so they say how each
+  argument the engine takes: Unity 6 takes an object as its native pointer (`"IntPtr"`), a string or value
+  array as `"ref ManagedSpanWrapper"`, and hands an array back through `"out BlittableArrayWrapper"`. A mod
+  still passes the managed arguments; the host publishes a bridge (`host/icall_bridge.h`) that converts them
+  to these shapes, so an engine change is absorbed by the loader. The resolver proves the shape from the
+  extern's declaration in the dump.
+  A build strips the externs its own code never calls, and the classes its code never names (AssetBundle has
+  no owner for that reason); such an icall is `undeclared`, still looked up by its name. Only the running
+  game registers icalls, so the offline check cannot resolve one: it lists it as checked at startup only and
+  never counts it as a failure. Given the extern list of the game build's own Unity version
+  (`tools/engine_externs.ps1`, from the editor's Windows IL2CPP player assemblies; `gamecheck.ps1 -Unity`),
+  it proves each undeclared icall's shape there instead, and a shape the engine does not declare fails the
+  check. Without the list it counts them as unproven.
 - **A method of a generic instance** (`Kind::Inflated`): a method of a generic class made for type
   arguments (`InputControl<Vector2>.ReadValue`), or, flagged `kGenericMethod`, a generic method made for
   them (`Sensor.GetDetectedComponents<PhotonObjectInteract>`). Use it for any member declared on a generic
@@ -205,6 +262,20 @@ that changes them leaves it unresolved. They are the most fragile entries. Only 
 contract's `game_entry` never gives one to a mod, which asks the game API for the effect and requires none of the
 entries behind it. The host lists its own (`pm::map::kSteeringEntries`), logs the unresolved ones at startup, and
 the offline check prints them on its `HOST steering` line.
+
+A native site can carry `kCallTarget` to name not the matched site but the function a `call` inside the pattern
+jumps to. The pattern pins the call's opcode `E8` at `patternOffset` and leaves its `rel32` a wildcard; the
+resolver reads that `rel32` from the matched bytes, sign-extends it, and makes the entry's rva the call's
+address plus five plus the offset (a call may jump back). A target that falls outside the searched code leaves
+the entry `Missing`: the resolver will not name code it never read. This is how the host finds the crowd's
+steer-direction function (`UnityPlayer.SteerDirectionCall`). That function is twenty bytes of vector subtraction
+any engine routine could hold, so a pattern at its head could find a look-alike; its call site inside the
+crowd's steering loop (the function is called from four places), with the operand roles fixed and every
+displacement and the `rel32` wildcarded, is the robust anchor. A second native site over the same pattern, with no flag and `patternOffset` on that site's
+`lea rdx,[rbx+disp32]`, resolves to the instruction where the loop reads the agent's position; the host reads
+the position field's offset from its disp32 at install (`UnityPlayer.SteerPositionField`). So a build that moves
+the CrowdAgent fields still matches, and neither the function's address nor the field's offset is a constant in
+the code.
 
 Four kinds are facts of the game's scene and asset files, not of its code (see
 [scene and asset facts](../systems/scene.md)). The resolver only checks that one is well formed and
@@ -293,7 +364,9 @@ game, from the point of view of a mod author. State the build for facts read fro
 ## Commands
 
 Set `PM_GAME_DIR` (the Phasmophobia folder) and `PM_CPP2IL` (a Cpp2IL executable), or pass `-GameDir`
-and `-Cpp2Il`. The game and Cpp2IL paths never come from the repository.
+and `-Cpp2Il`. Set `PM_UNITY` (or pass `-Unity`) to the `Unity.exe` of the game build's own Unity version, installed
+with Windows build support, to prove the icalls the build strips. The game, Cpp2IL and Unity paths never come from the
+repository.
 
 ```powershell
 .\tools\gamecheck.ps1                    # dump the game, resolve every entry, write re\dump, re\names.tsv
@@ -305,16 +378,31 @@ and `-Cpp2Il`. The game and Cpp2IL paths never come from the repository.
 --output-as diffable-cs` only when their hashes changed, copies `UnityPlayer.dll` when its size or
 time changed, and runs `build\gamecheck.exe --dump <dir> --image <GameAssembly.dll> --unity-player
 <UnityPlayer.dll> --addresses re\map-addresses.tsv --scene-entries re\dump\scene-entries.tsv
-[--mods <dir>]`. It prints one line per entry (`OK`, `MISSING`, `AMBIGUOUS` or `BLOCKED`, the key, the
+--game-data <copied data folder> [--mods <dir>] [--engine-externs re\dump\engine-externs.txt]`. It prints one line per
+entry (`OK`, `MISSING`, `AMBIGUOUS` or `BLOCKED`, the key, the
 value, then twins, aliases and `renamed from`; `STARTUP`, the key and the name for an icall or a generic instance's method,
 checked at startup only; `SCENE`, the key and its path or name for a scene fact, checked in the scene
-files), then a summary. Then it copies the scene and asset files the scene facts need and runs
+files), then a summary. Then `EXTERNS` counts the icalls whose externs the build strips: unproven without
+`--engine-externs`, or proven against it, with an `EXTERN <key>` line for each shape the engine does not declare. After the summary it proves each resolved Type entry's `base`: the class must derive from the
+class the base resolved to, each parent on the way read exactly. It prints `BASE <key> does not derive from <base
+key>: <why>` for one that does not or cannot be proved, and `BASES <n> checked, <m> wrong`; either fails the check. The
+dump names a parent only by the short name and the number of type arguments its base list begins with, and short names
+are shared (Doozy's `UIBehaviour` and Unity's, a nested enum named `Behaviour`, `InputControl` and `InputControl<T>`),
+so the check reads a parent as C# finds it and never picks: only a type of that name and arity counts, never a struct,
+an enum or `System.Object`; a top-level class's parent is the one such type of its own assembly and namespace, which C#
+finds before any `using` (the dump keeps no `using` lines); otherwise exactly one such type must exist in the whole
+game, every assembly of the dump and not only those the map names (gamecheck reads them all for this, and refuses a dump
+it cannot read whole), or the parent is unproved. A class whose chain meets a shared name (Unity UI's classes deriving
+from `UIBehaviour`, which Doozy declares too, and the physics module's from `Component`, which System declares too),
+leaves the model (a base in an assembly the map does not name) or ends at an unmapped generic gets no base. Then it
+copies the scene and asset files the scene facts need and runs
 `tools/assetcheck.py` on them, which prints `OK` or `MISSING` for each (see
 [scene and asset facts](../systems/scene.md)). The first configured run makes a Python venv in
 `re\dump\venv` and installs the pinned UnityPy there, so it needs Python 3 (uv's Python 3.14, the
 `py` launcher or `python`, in that order); an unconfigured run needs no Python. It never runs game code and never writes in the game
-folder. Exit 0 when every required entry it can check resolved and no mod would be switched off, 1
-when one did not or one would, 2 on bad arguments or input it cannot read.
+folder. Exit 0 when every required entry it can check resolved, every base holds and no mod would be switched off, 1
+when one did not or one would, 2 on bad arguments or input it cannot read. The check proves a base is an ancestor, not
+that it is the nearest mapped one: when a class between them is mapped later, give the derived entries that class.
 
 `-Mods <dir>` adds `--mods <dir>`: gamecheck loads each mod DLL under `<dir>`, reads its
 `pmmod_requires` and prints `would switch off <mod id>: <keys>` for each mod the host would not start
@@ -347,7 +435,7 @@ build stays stale after a map change and does no harm; nobody plays that build.
 
 The loader never looks at the anti-cheat to judge an update, and neither the map nor a record covers it.
 
-Reading a function's code needs Ghidra, `GHIDRA_INSTALL_DIR` and a one-time import into `re/ghidra`.
+Reading a function's code needs Ghidra, its `support` folder on PATH and a one-time import into `re/ghidra`.
 `re/README.md` describes the import.
 
 ```powershell
@@ -366,7 +454,8 @@ gitignored. Map entries (names, shapes, facts, hints, notes) are committed.
 
 1. Read the game's code: `node re\decomp.mjs`, and the dump under `re\dump\cs`.
 2. Write the entry and its `///` note in `sdk/map/<Type>.h`, with the first strategy in the list above
-   that resolves it by itself. Add its key to `kAllEntries` in `sdk/map/all.h`, and the `phasmo::` wrapper.
+   that resolves it by itself. Add its key to `kAllEntries` in `sdk/map/all.h`, and the `phasmo::` wrapper. A class
+   gets its `base` (above), and every mapped class that derives from it may now have it as a nearer base.
 3. Run `.\tools\gamecheck.ps1`. The entry must be `OK` with the value you expect. To prove the facts
    matter, drop one and confirm the entry turns `AMBIGUOUS` or `MISSING`.
 4. Put anything you learned that is not in the entry's note into `sdk/systems/<system>.md`.
@@ -376,7 +465,8 @@ The system overviews: [ghost AI](../systems/ghost-ai.md), [ghost types and the M
 [scene and asset facts](../systems/scene.md), [the journal](../systems/journal.md), [the custom
 difficulty](../systems/difficulty.md), [evidence](../systems/evidence.md), [flames](../systems/flames.md),
 [players: death and revival](../systems/players.md),
-[the contract](../systems/contract.md), [Photon and refused RPCs](../systems/photon.md). An
+[the contract](../systems/contract.md), [Photon and refused RPCs](../systems/photon.md), [doors, exits and
+keys](../systems/doors.md). An
 overview cites map keys, never addresses or offsets: the map entries are the only source of a value,
 and `tools/gamecheck.ps1` prints them for the build in hand.
 
@@ -397,7 +487,7 @@ A line that holds a value that is not game data (a colour, a protocol byte, a ma
 map's wrappers, and a file under `host/` that names core's `game::` fails (it has `host/host_game.h`).
 
 The same test keeps native code out of the mods, with no baseline: a file under `mods/` fails when it is
-assembly, has `stub` as a word of its name (`steer_stub`, not `stubborn`), or names a native site's entry
+assembly, has `stub` as a word of its name (`stub.asm`, not `stubborn`), or names a native site's entry
 (`UnityPlayer_...`) or a function that writes or allocates code (`VirtualProtect`, `VirtualAlloc`,
 `WriteProcessMemory`, `FlushInstructionCache` and their `Nt`/`Zw` forms). It is a name rule against accidents. The
 host owns native code and gives a mod no native site's address, and a mod asks the game API for the effect, as

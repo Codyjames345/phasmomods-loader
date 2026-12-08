@@ -50,7 +50,7 @@ bool Carry::take(void* item, phasmo::Vector3 spot, ULONGLONG now) { return take_
 
 bool Carry::take_dragging(void* item, phasmo::Vector3 spot, ULONGLONG now, float speed) {
   if (busy() || !item) return false;
-  void* view = phasmo::PhotonObjectInteract::view.get(item);
+  void* view = phasmo::MonoBehaviourPun::get_photonView(item);
   if (!phasmo::PhotonView::get_IsMine(view)) phasmo::PhotonView::RequestOwnership(view);  // Takeover: granted when it comes back
   item_ = item;
   spot_ = spot;
@@ -133,7 +133,7 @@ Carry::Step Carry::step(ULONGLONG now, Still still) {
     return Step::Dropped;
   }
   if (!owned_) {
-    if (!phasmo::PhotonView::get_IsMine(phasmo::PhotonObjectInteract::view.get(item))) return Step::Waiting;
+    if (!phasmo::PhotonView::get_IsMine(phasmo::MonoBehaviourPun::get_photonView(item))) return Step::Waiting;
     owned_ = true;
     if (speed_ > 0) start_drag(item, now);
   }

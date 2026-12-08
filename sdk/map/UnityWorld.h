@@ -8,16 +8,21 @@
 #include "game_api.h"
 #include "Camera.h"
 #include "Transform.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
 inline constexpr const char* Physics_Raycast_params[] = {"Vector3", "Vector3", "float", "int",
                                                          "@QueryTriggerInteraction"};
+inline constexpr const char* Physics_CheckBox_params[] = {"Vector3", "Vector3", "Quaternion", "int",
+                                                          "@QueryTriggerInteraction"};
 inline constexpr const char* NavMesh_SamplePosition_params[] = {"Vector3", "out NavMeshHit", "float", "int"};
 inline constexpr const char* NavMeshAgent_SetDestination_params[] = {"Vector3"};
 inline constexpr const char* NavMeshAgent_CalculatePath_params[] = {"Vector3", "NavMeshPath"};
 inline constexpr const char* NavMesh_CalculatePath_params[] = {"Vector3", "Vector3", "int", "NavMeshPath"};
 inline constexpr const char* Rigidbody_bool[] = {"bool"};
+inline constexpr const char* Rigidbody_float[] = {"float"};
+inline constexpr const char* Physics_OverlapSphere_params[] = {"Vector3", "float", "int", "@QueryTriggerInteraction"};
 inline constexpr const char* Rigidbody_AddForceAtPosition_params[] = {"Vector3", "Vector3", "ForceMode"};
 inline constexpr const char* Rigidbody_constraints_params[] = {"RigidbodyConstraints"};
 inline constexpr const char* NavMeshPathStatus_values[] = {"PathComplete", "PathPartial", "PathInvalid"};
@@ -27,6 +32,20 @@ inline constexpr const char* QueryTriggerInteraction_values[] = {"UseGlobal", "I
 /// Unity's physics queries (UnityEngine.PhysicsModule). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Physics{.key = "Physics", .name = "Physics", .assembly = "UnityEngine.PhysicsModule",
                                             .ns = "UnityEngine"};
+
+/// Whether any collider on the layers of a mask overlaps a box (its centre, half its size on each axis, and its
+/// rotation), with triggers counted as the last argument says. Static. Inferred: Unity's documented API.
+inline constexpr pm::sdk::EntryDesc Physics_CheckBox{.key = "Physics.CheckBox", .kind = pm::sdk::Kind::Method,
+                                                     .flags = pm::sdk::kStatic, .owner = "Physics", .name = "CheckBox",
+                                                     .type = "bool", .params = Physics_CheckBox_params};
+
+/// Every collider on the layers of a mask that touches or lies inside a sphere (its centre and radius, metres), with
+/// triggers counted as the last argument says: a new Collider[], empty when none. Static. Inferred: Unity's documented
+/// API.
+inline constexpr pm::sdk::EntryDesc Physics_OverlapSphere{.key = "Physics.OverlapSphere", .kind = pm::sdk::Kind::Method,
+                                                          .flags = pm::sdk::kStatic, .owner = "Physics",
+                                                          .name = "OverlapSphere", .type = "Collider[]",
+                                                          .params = Physics_OverlapSphere_params};
 
 /// Whether a ray from an origin along a direction hits a collider within a distance, on the layers of
 /// a mask, with triggers counted as the last argument says. Static. Inferred: Unity's documented API.
@@ -109,7 +128,8 @@ inline constexpr pm::sdk::EntryDesc NavMeshPathStatus_PathComplete{.key = "NavMe
 /// The component that walks an object over the navigation mesh (UnityEngine.AIModule, namespace
 /// UnityEngine.AI); the ghost's GhostAI.agent is one. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent{.key = "NavMeshAgent", .name = "NavMeshAgent",
-                                                 .assembly = "UnityEngine.AIModule", .ns = "UnityEngine.AI"};
+                                                 .assembly = "UnityEngine.AIModule", .ns = "UnityEngine.AI",
+                                                 .base = &Behaviour};
 
 /// Sends the agent towards a point; false when it cannot. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent_SetDestination{.key = "NavMeshAgent.SetDestination",
@@ -145,22 +165,27 @@ inline constexpr pm::sdk::EntryDesc NavMeshAgent_Warp{.key = "NavMeshAgent.Warp"
                                                       .owner = "NavMeshAgent", .name = "Warp",
                                                       .params = NavMeshAgent_SetDestination_params};
 
-// The runtime has no metadata for an icall, so its params are never matched: they fix the arity of
-// its wrapper.
-inline constexpr const char* NavMeshAgent_out_Vector3[] = {"out Vector3"};
+// The NavMeshAgent icalls' params are those of their managed externs: the agent's native pointer first (IntPtr), as
+// Unity 6000.0's own UnityEngine.AIModule declares them (sdk/api/game_api.h, Icall, says how each passes).
+inline constexpr const char* NavMeshAgent_self_out_Vector3[] = {"IntPtr", "out Vector3"};
+inline constexpr const char* NavMeshAgent_self[] = {"IntPtr"};
 
 /// The velocity the agent wants to move at, written to the Vector3 given: the engine function behind
-/// the desiredVelocity getter, whose managed body this build strips. Inferred: Unity's documented API
-/// (Custom Ghosts has called it by this name since 2026-10-20).
+/// the desiredVelocity getter, get_desiredVelocity_Injected(IntPtr _unity_self, out Vector3 ret). Inferred: Unity's
+/// documented API; Unity 6000.0's own UnityEngine.AIModule declares it; on Unity 2022.3 Custom Ghosts called its
+/// earlier shape in the game from 2026-10-20.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_desiredVelocity_Injected{
-    .key = "NavMeshAgent.get_desiredVelocity_Injected", .kind = pm::sdk::Kind::Icall,
-    .name = "UnityEngine.AI.NavMeshAgent::get_desiredVelocity_Injected", .params = NavMeshAgent_out_Vector3};
+    .key = "NavMeshAgent.get_desiredVelocity_Injected", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_desiredVelocity_Injected",
+    .params = NavMeshAgent_self_out_Vector3};
 
 /// How fast the agent turns, degrees a second: the engine function behind the angularSpeed getter,
-/// whose managed body this build strips. Inferred: Unity's documented API.
-inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_angularSpeed{.key = "NavMeshAgent.get_angularSpeed",
-                                                                  .kind = pm::sdk::Kind::Icall,
-                                                                  .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed"};
+/// get_angularSpeed_Injected(IntPtr _unity_self). Inferred: Unity's documented API; Unity 6000.0's own
+/// UnityEngine.AIModule declares it.
+inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_angularSpeed{
+    .key = "NavMeshAgent.get_angularSpeed", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed_Injected", .type = "float",
+    .params = NavMeshAgent_self};
 
 /// Unity's rigid body (UnityEngine.PhysicsModule). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody{.key = "Rigidbody", .name = "Rigidbody",
@@ -177,13 +202,15 @@ inline constexpr pm::sdk::EntryDesc Rigidbody_get_isKinematic{.key = "Rigidbody.
                                                               .kind = pm::sdk::Kind::Method, .owner = "Rigidbody",
                                                               .name = "get_isKinematic"};
 
-/// The body's velocity. Inferred: Unity's documented API.
+/// The body's velocity: Unity 6's get_linearVelocity, which Unity 2022.3 named get_velocity (the key keeps that name).
+/// Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody_get_velocity{.key = "Rigidbody.get_velocity", .kind = pm::sdk::Kind::Method,
-                                                           .owner = "Rigidbody", .name = "get_velocity"};
+                                                           .owner = "Rigidbody", .name = "get_linearVelocity"};
 
-/// Sets the body's velocity. Inferred: Unity's documented API.
+/// Sets the body's velocity: Unity 6's set_linearVelocity, which Unity 2022.3 named set_velocity (the key keeps that
+/// name). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody_set_velocity{.key = "Rigidbody.set_velocity", .kind = pm::sdk::Kind::Method,
-                                                           .owner = "Rigidbody", .name = "set_velocity",
+                                                           .owner = "Rigidbody", .name = "set_linearVelocity",
                                                            .params = NavMeshAgent_SetDestination_params};
 
 /// Sets the body's spin. Inferred: Unity's documented API.
@@ -217,15 +244,43 @@ inline constexpr pm::sdk::EntryDesc Rigidbody_set_constraints{.key = "Rigidbody.
                                                               .name = "set_constraints",
                                                               .params = Rigidbody_constraints_params};
 
+/// Which axes physics may move and turn the body on (Unity's RigidbodyConstraints flags; 126 freezes
+/// every position and rotation): the getter of the property set_constraints writes. A mod records the
+/// value before it changes the body, as Custom Ghosts does before the Asterion breaks a door, and
+/// writes it back to put the body as it was. Inferred: Unity's documented property getter.
+inline constexpr pm::sdk::EntryDesc Rigidbody_get_constraints{.key = "Rigidbody.get_constraints",
+                                                              .kind = pm::sdk::Kind::Method, .owner = "Rigidbody",
+                                                              .name = "get_constraints"};
+
 /// Moves the body there at once. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc Rigidbody_set_position{.key = "Rigidbody.set_position", .kind = pm::sdk::Kind::Method,
                                                            .owner = "Rigidbody", .name = "set_position",
                                                            .params = NavMeshAgent_SetDestination_params};
 
+/// Sets the body's mass, kilograms. Inferred: Unity's documented property setter.
+inline constexpr pm::sdk::EntryDesc Rigidbody_set_mass{.key = "Rigidbody.set_mass", .kind = pm::sdk::Kind::Method,
+                                                       .owner = "Rigidbody", .name = "set_mass",
+                                                       .params = Rigidbody_float};
+
+/// Sets whether gravity pulls the body. Inferred: Unity's documented property setter.
+inline constexpr pm::sdk::EntryDesc Rigidbody_set_useGravity{.key = "Rigidbody.set_useGravity",
+                                                             .kind = pm::sdk::Kind::Method, .owner = "Rigidbody",
+                                                             .name = "set_useGravity", .params = Rigidbody_bool};
+
+/// The body's turn rate, radians a second about each world axis. Inferred: Unity's documented property getter.
+inline constexpr pm::sdk::EntryDesc Rigidbody_get_angularVelocity{.key = "Rigidbody.get_angularVelocity",
+                                                                  .kind = pm::sdk::Kind::Method, .owner = "Rigidbody",
+                                                                  .name = "get_angularVelocity"};
+
 /// Sets the agent's top speed. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent_set_speed{.key = "NavMeshAgent.set_speed", .kind = pm::sdk::Kind::Method,
                                                            .owner = "NavMeshAgent", .name = "set_speed",
                                                            .params = NavMeshAgent_float};
+
+/// Sets how fast the agent may gain speed, in metres a second each second. Inferred: Unity's documented API.
+inline constexpr pm::sdk::EntryDesc NavMeshAgent_set_acceleration{
+    .key = "NavMeshAgent.set_acceleration", .kind = pm::sdk::Kind::Method, .owner = "NavMeshAgent",
+    .name = "set_acceleration", .params = NavMeshAgent_float};
 
 inline constexpr const char* DOTween_IsTweening_params[] = {"object", "bool"};
 
@@ -281,7 +336,13 @@ inline constexpr pm::sdk::EntryDesc RaycastHit{.key = "RaycastHit", .name = "Ray
 /// getter.
 inline constexpr pm::sdk::EntryDesc RaycastHit_get_transform{.key = "RaycastHit.get_transform",
                                                              .kind = pm::sdk::Kind::Method, .owner = "RaycastHit",
-                                                             .name = "get_transform"};
+                                                             .name = "get_transform", .type = "@Transform"};
+
+/// How far along the ray the hit lies, in metres. An instance method of the struct: it takes the struct's address.
+/// Inferred: Unity's documented property getter.
+inline constexpr pm::sdk::EntryDesc RaycastHit_get_distance{.key = "RaycastHit.get_distance",
+                                                            .kind = pm::sdk::Kind::Method, .owner = "RaycastHit",
+                                                            .name = "get_distance"};
 
 inline constexpr const char* Physics_RaycastHit_params[] = {"Ray", "out RaycastHit", "float", "int",
                                                             "QueryTriggerInteraction"};
@@ -318,14 +379,21 @@ struct NavMeshHit {
 struct Physics {
   /// Raycast(&origin, &direction, maxDistance, layerMask, triggers): whether anything is hit, the
   /// vectors passed by address as the x64 convention passes them. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::Physics_Raycast, bool(const Vector3*, const Vector3*, float, int32_t,
-                                                                  int32_t)>
+  static constexpr pm::api::Method<pm::map::Physics_Raycast, bool(const Vector3*, const Vector3*, float, int32_t, int32_t)>
       Raycast{};
   /// RaycastHit(&ray, &hit, maxDistance, layerMask, queryTriggers): whether the ray hit a collider within
   /// maxDistance, filling `hit`. `hit` must be room for the game's RaycastHit: size it from the game
   /// (RaycastHit::type.make_array(1) and pm::api::ValueArray::stride). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::Physics_RaycastHit, bool(const Ray*, void*, float, int32_t, int32_t)>
+  static constexpr pm::api::Method<pm::map::Physics_RaycastHit, bool(const Ray*, pm::api::Object, float, int32_t, int32_t)>
       RaycastHit{};
+  /// CheckBox(&centre, &halfExtents, &rotation, layerMask, triggers): whether any collider on the mask's layers
+  /// overlaps the box, the structs passed by address as the x64 convention passes them. Unresolved: false.
+  static constexpr pm::api::Method<pm::map::Physics_CheckBox, bool(const Vector3*, const Vector3*, const Quaternion*, int32_t, int32_t)>
+      CheckBox{};
+  /// OverlapSphere(&centre, radius, layerMask, triggers): every collider on the mask's layers touching the sphere, a
+  /// new Collider[]. Unresolved: null.
+  static constexpr pm::api::Method<pm::map::Physics_OverlapSphere, pm::api::Object(const Vector3*, float, int32_t, int32_t)>
+      OverlapSphere{};
 };
 
 /// Whether a physics query counts triggers.
@@ -341,7 +409,7 @@ struct NavMesh {
   static constexpr pm::api::Method<pm::map::NavMesh_SamplePosition, bool(const Vector3*, NavMeshHit*, float, int32_t)>
       SamplePosition{};
   /// CalculatePath(&from, &to, areaMask, path): a path from `from` to `to` into `path`. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::NavMesh_CalculatePath, bool(const Vector3*, const Vector3*, int32_t, void*)>
+  static constexpr pm::api::Method<pm::map::NavMesh_CalculatePath, bool(const Vector3*, const Vector3*, int32_t, pm::api::Ref<pm::map::NavMeshPath>)>
       CalculatePath{};
 };
 
@@ -356,11 +424,11 @@ struct NavMeshPath {
   /// The type: make() for a new one, which ctor then sets up. Unresolved: null.
   static constexpr pm::api::Type<pm::map::NavMeshPath> type{};
   /// ctor(path). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::NavMeshPath_ctor, void(void*)> ctor{};
+  static constexpr pm::api::Method<pm::map::NavMeshPath_ctor, void(pm::api::Ref<pm::map::NavMeshPath>)> ctor{};
   /// get_status(path), a NavMeshPathStatus. Unresolved: 0.
-  static constexpr pm::api::Method<pm::map::NavMeshPath_get_status, int32_t(void*)> get_status{};
+  static constexpr pm::api::Method<pm::map::NavMeshPath_get_status, int32_t(pm::api::Ref<pm::map::NavMeshPath>)> get_status{};
   /// get_corners(path), a Vector3[] read as a pm::api::Array<Vector3>. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::NavMeshPath_get_corners, void*(void*)> get_corners{};
+  static constexpr pm::api::Method<pm::map::NavMeshPath_get_corners, pm::api::Object(pm::api::Ref<pm::map::NavMeshPath>)> get_corners{};
 };
 
 /// A NavMeshAgent. `agent` below is one.
@@ -372,32 +440,34 @@ struct NavMeshAgent {
   /// host does the work and needs entries of its own, which a mod never names or requires.
   static constexpr pm::api::AgentSteering steer{};
   /// SetDestination(agent, &target). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_SetDestination, bool(void*, const Vector3*)> SetDestination{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_SetDestination, bool(pm::api::Ref<pm::map::NavMeshAgent>, const Vector3*)> SetDestination{};
   /// CalculatePath(agent, &target, path): the path the agent would walk from where it stands, into `path`, a
   /// NavMeshPath; false when it cannot. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_CalculatePath, bool(void*, const Vector3*, void*)> CalculatePath{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_CalculatePath, bool(pm::api::Ref<pm::map::NavMeshAgent>, const Vector3*, pm::api::Ref<pm::map::NavMeshPath>)> CalculatePath{};
   /// get_velocity(agent). Unresolved: zeros.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_velocity, Vector3(void*)> get_velocity{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_velocity, Vector3(pm::api::Ref<pm::map::NavMeshAgent>)> get_velocity{};
   /// set_angularSpeed(agent, degreesPerSecond). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_set_angularSpeed, void(void*, float)> set_angularSpeed{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_set_angularSpeed, void(pm::api::Ref<pm::map::NavMeshAgent>, float)> set_angularSpeed{};
   /// Warp(agent, &position): false when it cannot. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_Warp, bool(void*, const Vector3*)> Warp{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_Warp, bool(pm::api::Ref<pm::map::NavMeshAgent>, const Vector3*)> Warp{};
   /// set_speed(agent, metresPerSecond). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_set_speed, void(void*, float)> set_speed{};
-  /// get_desiredVelocity_Injected(agent, &out): the velocity it wants into `out`. Unresolved: does
-  /// nothing.
-  static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_desiredVelocity_Injected, void(void*, Vector3*)>
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_set_speed, void(pm::api::Ref<pm::map::NavMeshAgent>, float)> set_speed{};
+  /// set_acceleration(agent, metresPerSecondSquared). Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_set_acceleration, void(pm::api::Ref<pm::map::NavMeshAgent>, float)> set_acceleration{};
+  /// get_desiredVelocity_Injected(agent, &out): the velocity it wants into `out`. Null or destroyed agent, or
+  /// unresolved: leaves `out` as it was.
+  static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_desiredVelocity_Injected, void(pm::api::Object, Vector3*)>
       get_desiredVelocity_Injected{};
-  /// get_angularSpeed(agent). Unresolved: 0.
-  static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_angularSpeed, float(void*)> get_angularSpeed{};
+  /// get_angularSpeed(agent). Null or destroyed agent, or unresolved: 0.
+  static constexpr pm::api::Icall<pm::map::NavMeshAgent_get_angularSpeed, float(pm::api::Object)> get_angularSpeed{};
   /// get_speed(agent): its top speed in metres a second. Unresolved: 0.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_speed, float(void*)> get_speed{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_speed, float(pm::api::Ref<pm::map::NavMeshAgent>)> get_speed{};
   /// get_remainingDistance(agent): how far it still walks, Infinity while unknown. Unresolved: 0.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_remainingDistance, float(void*)> get_remainingDistance{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_remainingDistance, float(pm::api::Ref<pm::map::NavMeshAgent>)> get_remainingDistance{};
   /// get_pathPending(agent): whether its path is still being worked out. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_pathPending, bool(void*)> get_pathPending{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_pathPending, bool(pm::api::Ref<pm::map::NavMeshAgent>)> get_pathPending{};
   /// get_destination(agent): where it walks to. Unresolved: all zero.
-  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_destination, Vector3(void*)> get_destination{};
+  static constexpr pm::api::Method<pm::map::NavMeshAgent_get_destination, Vector3(pm::api::Ref<pm::map::NavMeshAgent>)> get_destination{};
 };
 
 /// Unity's rigid body. `body` below is one.
@@ -405,39 +475,47 @@ struct Rigidbody {
   /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::Rigidbody> type{};
   /// get_worldCenterOfMass(body). Unresolved: zeros.
-  static constexpr pm::api::Method<pm::map::Rigidbody_get_worldCenterOfMass, Vector3(void*)> get_worldCenterOfMass{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_get_worldCenterOfMass, Vector3(pm::api::Ref<pm::map::Rigidbody>)> get_worldCenterOfMass{};
   /// get_isKinematic(body). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::Rigidbody_get_isKinematic, bool(void*)> get_isKinematic{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_get_isKinematic, bool(pm::api::Ref<pm::map::Rigidbody>)> get_isKinematic{};
   /// get_velocity(body). Unresolved: zeros.
-  static constexpr pm::api::Method<pm::map::Rigidbody_get_velocity, Vector3(void*)> get_velocity{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_get_velocity, Vector3(pm::api::Ref<pm::map::Rigidbody>)> get_velocity{};
   /// set_velocity(body, &velocity). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_set_velocity, void(void*, const Vector3*)> set_velocity{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_velocity, void(pm::api::Ref<pm::map::Rigidbody>, const Vector3*)> set_velocity{};
   /// set_angularVelocity(body, &spin). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_set_angularVelocity, void(void*, const Vector3*)>
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_angularVelocity, void(pm::api::Ref<pm::map::Rigidbody>, const Vector3*)>
       set_angularVelocity{};
   /// set_position(body, &position). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_set_position, void(void*, const Vector3*)> set_position{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_position, void(pm::api::Ref<pm::map::Rigidbody>, const Vector3*)> set_position{};
   /// AddForceAtPosition(body, &force, &worldPoint, mode). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_AddForceAtPosition, void(void*, const Vector3*, const Vector3*, int32_t)>
+  static constexpr pm::api::Method<pm::map::Rigidbody_AddForceAtPosition, void(pm::api::Ref<pm::map::Rigidbody>, const Vector3*, const Vector3*, int32_t)>
       AddForceAtPosition{};
   /// GetPointVelocity(body, &worldPoint): that point's velocity, metres a second. Unresolved: zeros.
-  static constexpr pm::api::Method<pm::map::Rigidbody_GetPointVelocity, Vector3(void*, const Vector3*)> GetPointVelocity{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_GetPointVelocity, Vector3(pm::api::Ref<pm::map::Rigidbody>, const Vector3*)> GetPointVelocity{};
   /// ForceMode.VelocityChange, Unity's documented value: a change of velocity, whatever the mass.
   static constexpr int32_t kVelocityChange = 2;
   /// set_isKinematic(body, kinematic). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_set_isKinematic, void(void*, bool)> set_isKinematic{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_isKinematic, void(pm::api::Ref<pm::map::Rigidbody>, bool)> set_isKinematic{};
   /// set_constraints(body, flags): Unity's RigidbodyConstraints flags. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Rigidbody_set_constraints, void(void*, int32_t)> set_constraints{};
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_constraints, void(pm::api::Ref<pm::map::Rigidbody>, int32_t)> set_constraints{};
+  /// get_constraints(body): its Unity RigidbodyConstraints flags. Unresolved: 0 (None).
+  static constexpr pm::api::Method<pm::map::Rigidbody_get_constraints, int32_t(pm::api::Ref<pm::map::Rigidbody>)> get_constraints{};
   /// RigidbodyConstraints.FreezeAll, Unity's documented value: no position or rotation change.
   static constexpr int32_t kFreezeAll = 126;
   /// RigidbodyConstraints.None.
   static constexpr int32_t kFreeNone = 0;
+  /// set_mass(body, kilograms). Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_mass, void(pm::api::Ref<pm::map::Rigidbody>, float)> set_mass{};
+  /// set_useGravity(body, on). Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::Rigidbody_set_useGravity, void(pm::api::Ref<pm::map::Rigidbody>, bool)> set_useGravity{};
+  /// get_angularVelocity(body): radians a second about each world axis. Unresolved: all zero.
+  static constexpr pm::api::Method<pm::map::Rigidbody_get_angularVelocity, Vector3(pm::api::Ref<pm::map::Rigidbody>)> get_angularVelocity{};
 };
 
 /// DOTween's static API.
 struct DOTween {
   /// IsTweening(target, alsoCheckIfIsPlaying). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::DOTween_IsTweening, bool(void*, bool)> IsTweening{};
+  static constexpr pm::api::Method<pm::map::DOTween_IsTweening, bool(pm::api::Object, bool)> IsTweening{};
 };
 
 /// Unity's random numbers.
@@ -451,7 +529,9 @@ struct RaycastHit {
   /// The type: klass(), make_array(n) (an array's stride is the struct's size). Unresolved: null.
   static constexpr pm::api::Type<pm::map::RaycastHit> type{};
   /// get_transform(hit): the Transform of what it hit. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::RaycastHit_get_transform, void*(void*)> get_transform{};
+  static constexpr pm::api::Method<pm::map::RaycastHit_get_transform, pm::api::Ref<pm::map::Transform>(pm::api::Ref<pm::map::RaycastHit>)> get_transform{};
+  /// get_distance(hit): metres along the ray. Unresolved: 0.
+  static constexpr pm::api::Method<pm::map::RaycastHit_get_distance, float(pm::api::Ref<pm::map::RaycastHit>)> get_distance{};
 };
 
 /// @}

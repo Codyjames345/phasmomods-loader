@@ -55,8 +55,34 @@ int master_actor() { return room_gates::master_actor(); }
 void room_actors(std::vector<int>& out) { room_gates::room_actors(out); }
 
 bool alive(void* o) { return o && api::alive(o); }
-void* transform_of(void* c) { return phasmo::Component::get_transform(c); }
-void* object_transform(void* go) { return go ? phasmo::GameObject::get_transform(go) : nullptr; }
+
+namespace {
+/// What the object is, as its own class answers: 1 for a GameObject, 0 for a component or anything else, and
+/// -1 when the class cannot be read. A GameObject is not a Component, so the two accessors below are not
+/// interchangeable: passing one through the other's reads a layout the object does not have, and the game
+/// faults (what the dev menu's first scroll list did on 2026-11-12). No answer is guessed at -1.
+int kind_of(void* object) {
+  if (!object || !phasmo::GameObject::type.klass()) return -1;
+  return phasmo::GameObject::type.is(object) ? 1 : 0;
+}
+}  // namespace
+
+api::Ref<pm::map::Transform> transform_of(void* object) {
+  const int kind = kind_of(object);
+  if (kind < 0) return nullptr;
+  return kind == 1 ? phasmo::GameObject::get_transform(object) : phasmo::Component::get_transform(object);
+}
+api::Ref<pm::map::Transform> object_transform(void* go) { return go ? phasmo::GameObject::get_transform(go) : nullptr; }
+// The layout entries (anchors, pivot, position, size) belong to RectTransform, a Transform subclass the game
+// only gives an object when something asks for it: every UI class in the game's own UnityEngine.UI carries
+// [RequireComponent(typeof(RectTransform))] (Graphic, RawImage's base, RectMask2D, ScrollRect, LayoutElement).
+// So an object made at run time can be a plain Transform, and running the layout entries on one reads a layout
+// it does not have. Asked and answered, never guessed: the type check answers false for a plain Transform and for a
+// class that cannot be read, and both mean the same thing here, that the layout entries are not for this object.
+api::Ref<pm::map::Transform> rect_transform_of(void* object) {
+  const auto t = transform_of(object);
+  return t && phasmo::RectTransform::type.is(t) ? t : nullptr;
+}
 Vector3 position(void* t) { return phasmo::Transform::get_position(t); }
 void set_position(void* t, Vector3 p) {
   const Vector3 v = p;
@@ -69,14 +95,19 @@ void set_rotation(void* t, Quaternion r) {
   phasmo::Transform::set_rotation(t, &q);
 }
 
-void* new_game_object(const char* name) {
-  void* go = phasmo::GameObject::type.make();
+api::Object new_game_object(const char* name) {
+  const auto go = phasmo::GameObject::type.make();
   if (!go) return nullptr;
   phasmo::GameObject::ctor(go, api::make_string(name));
   return go;
 }
-void* add_component(void* go, void* type) { return go && type ? phasmo::GameObject::AddComponent(go, type) : nullptr; }
-void* game_object_of(void* c) { return phasmo::Component::get_gameObject(c); }
+api::Object add_component(void* go, void* type) { return go && type ? phasmo::GameObject::AddComponent(go, type) : nullptr; }
+api::Object game_object_of(void* object) {
+  const int kind = kind_of(object);
+  if (kind < 0) return nullptr;
+  // A GameObject's own GameObject is itself: only a component has one to be asked for.
+  return kind == 1 ? object : phasmo::Component::get_gameObject(object).raw();
+}
 void set_enabled(void* b, bool on) { phasmo::Behaviour::set_enabled(b, on); }
 bool enabled(void* b) { return phasmo::Behaviour::get_enabled(b); }
 void destroy(void* o) {
@@ -85,7 +116,7 @@ void destroy(void* o) {
 void set_active(void* go, bool on) {
   if (alive(go)) phasmo::GameObject::SetActive(go, on);
 }
-void* parent(void* t) { return phasmo::Transform::get_parent(t); }
+api::Ref<pm::map::Transform> parent(void* t) { return phasmo::Transform::get_parent(t); }
 void set_parent(void* t, void* p, bool worldPositionStays) { phasmo::Transform::SetParent(t, p, worldPositionStays); }
 Vector3 local_position(void* t) { return phasmo::Transform::get_localPosition(t); }
 void set_local_position(void* t, Vector3 p) {
@@ -105,12 +136,12 @@ Vector3 local_scale(void* t) { return phasmo::Transform::get_localScale(t); }
 Vector3 lossy_scale(void* t) { return phasmo::Transform::get_lossyScale(t); }
 // Object.Instantiate(original, parent, worldPositionStays) is the engine's clone after its null checks
 // (phasmo::Object::Instantiate), so they are made here: a missing original or parent copies nothing.
-void* instantiate(void* original, void* parent, bool worldPositionStays) {
+api::Object instantiate(void* original, void* parent, bool worldPositionStays) {
   if (!alive(original) || !alive(parent)) return nullptr;
   return phasmo::Object::Instantiate(original, parent, worldPositionStays);
 }
 int child_count(void* t) { return t ? phasmo::Transform::get_childCount(t) : 0; }
-void* child(void* t, int index) { return phasmo::Transform::GetChild(t, index); }
+api::Ref<pm::map::Transform> child(void* t, int index) { return phasmo::Transform::GetChild(t, index); }
 
 namespace {
 bool read_vector2(void* control, float& x, float& y) {
@@ -123,28 +154,28 @@ bool read_vector2(void* control, float& x, float& y) {
 }
 
 void* left_button() {
-  void* mouse = phasmo::Mouse::get_current();
-  return mouse ? phasmo::Mouse::get_leftButton(mouse) : nullptr;
+  const auto mouse = phasmo::Mouse::get_current();
+  return (mouse ? phasmo::Mouse::get_leftButton(mouse) : nullptr).raw();
 }
 }  // namespace
 
 bool mouse_delta(float& dx, float& dy) {
-  void* mouse = phasmo::Mouse::get_current();
-  return read_vector2(mouse ? phasmo::Pointer::get_delta(mouse) : nullptr, dx, dy);
+  const auto mouse = phasmo::Mouse::get_current();
+  return read_vector2((mouse ? phasmo::Pointer::get_delta(mouse) : nullptr).raw(), dx, dy);
 }
 
 bool mouse_position(float& x, float& y) {
-  void* mouse = phasmo::Mouse::get_current();
-  return read_vector2(mouse ? phasmo::Pointer::get_position(mouse) : nullptr, x, y);
+  const auto mouse = phasmo::Mouse::get_current();
+  return read_vector2((mouse ? phasmo::Pointer::get_position(mouse) : nullptr).raw(), x, y);
 }
 
 bool mouse_left_pressed() {
-  void* button = left_button();
+  const auto button = api::Object::unchecked(left_button());  // the file-local finder answers void* until 3c
   return button && phasmo::ButtonControl::get_wasPressedThisFrame(button);
 }
 
 bool mouse_left_held() {
-  void* button = left_button();
+  const auto button = api::Object::unchecked(left_button());  // the file-local finder answers void* until 3c
   return button && phasmo::ButtonControl::get_isPressed(button);
 }
 
@@ -178,45 +209,46 @@ float agent_path_length(void* a) {
 
 // The static instance outlives its level: after leaving a contract it still points at the destroyed
 // controller, so only a live one counts as being in a contract.
-void* level_controller() {
-  void* lc = phasmo::LevelController::instance.get();
+api::Ref<pm::map::LevelController> level_controller() {
+  const auto lc = phasmo::LevelController::instance.get();
   return alive(lc) ? lc : nullptr;
 }
-void* ghost_ai() {
-  void* lc = level_controller();
-  void* g = lc ? phasmo::LevelController::currentGhost.get(lc) : nullptr;
+api::Ref<pm::map::GhostAI> ghost_ai() {
+  const auto lc = level_controller();
+  const auto g = lc ? phasmo::LevelController::currentGhost.get(lc) : nullptr;
   return alive(g) ? g : nullptr;
 }
 int ghost_state(void* g) { return phasmo::GhostAI::state.get(g); }
-void* ghost_agent(void* g) {
-  void* a = phasmo::GhostAI::agent.get(g);
+api::Ref<pm::map::NavMeshAgent> ghost_agent(void* g) {
+  const auto a = phasmo::GhostAI::agent.get(g);
   return alive(a) ? a : nullptr;
 }
 
-void* network() { return phasmo::Network::get_Instance(); }
+api::Ref<pm::map::Network> network() { return phasmo::Network::get_Instance(); }
 
-void* local_player() {
-  void* n = network();
-  void* p = n ? phasmo::Network::localPlayer.get(n) : nullptr;
-  return alive(p) ? p : nullptr;
+api::Object local_player() {
+  const auto n = network();
+  const auto p = n ? phasmo::Network::localPlayer.get(n) : nullptr;
+  return alive(p.raw()) ? p : nullptr;
 }
-void* player_of_actor(int actor) {
-  void* n = network();
+api::Object player_of_actor(int actor) {
+  const auto n = network();
   const api::List spots{n ? phasmo::Network::playerSpots.get(n) : nullptr};
   for (size_t i = 0; i < spots.size(); ++i) {
-    void* spot = spots[i];
-    if (spot && actor_number(phasmo::PlayerSpot::photonPlayer.get(spot)) == actor) return phasmo::PlayerSpot::player.get(spot);
+    const auto spot = api::Object::unchecked(spots[i]);  // a List element read
+    if (spot && actor_number(phasmo::PlayerSpot::photonPlayer.get(spot).raw()) == actor)
+      return phasmo::PlayerSpot::player.get(spot);
   }
   return nullptr;
 }
-void* local_camera() {
-  void* lp = local_player_component();
-  void* cam = lp ? phasmo::LocalPlayer::camera.get(lp) : nullptr;
+api::Ref<pm::map::Camera> local_camera() {
+  const auto lp = local_player_component();
+  const auto cam = lp ? phasmo::LocalPlayer::camera.get(lp) : nullptr;
   return alive(cam) ? cam : nullptr;
 }
 
-void* ghost_state_object(void* g) {
-  void* machine = phasmo::GhostAI::stateMachine.get(g);
+api::Object ghost_state_object(void* g) {
+  const auto machine = phasmo::GhostAI::stateMachine.get(g);
   return machine ? phasmo::GhostStateMachine::current.get(machine) : nullptr;
 }
 bool sensor_detects(void* sensor, void* gameObject) {
@@ -227,24 +259,24 @@ bool sensor_detects(void* sensor, void* gameObject) {
 // GameObject (sight_rule.h).
 bool ghost_sees(void* ghostAi, void* player) {
   if (!alive(ghostAi) || !living(player)) return false;
-  void* sensor = phasmo::GhostAI::vision.get(ghostAi);
+  const auto sensor = phasmo::GhostAI::vision.get(ghostAi);
   const api::RefArray parts{phasmo::Player::losTargets.get(player)};
   if (!parts.raw) return false;
-  std::vector<void*> list(parts.size());
+  std::vector<void*> list(parts.size());  // the parts go to sees_a_part's void* array until 3c
   for (size_t i = 0; i < list.size(); ++i) list[i] = parts[i];
   return sees_a_part(list.data(), list.size(),
-                     [&](void* part) { return alive(part) && sensor_detects(sensor, game_object_of(part)); });
+                     [&](void* part) { return alive(part) && sensor_detects(sensor.raw(), game_object_of(part)); });
 }
 Vector3 agent_destination(void* a) { return phasmo::NavMeshAgent::get_destination(a); }
 
-void* ghost_activity(void* g) {
-  void* a = phasmo::GhostAI::activity.get(g);
+api::Ref<pm::map::GhostActivity> ghost_activity(void* g) {
+  const auto a = phasmo::GhostAI::activity.get(g);
   return alive(a) ? a : nullptr;
 }
 
-void* local_player_component() {
-  void* n = network();
-  void* lp = n ? phasmo::Network::localRig.get(n) : nullptr;
+api::Ref<pm::map::LocalPlayer> local_player_component() {
+  const auto n = network();
+  const auto lp = n ? phasmo::Network::localRig.get(n) : nullptr;
   return alive(lp) ? lp : nullptr;
 }
 
@@ -252,9 +284,9 @@ void start_coroutine(void* behaviour, void* routine) {
   if (alive(behaviour) && routine) phasmo::MonoBehaviour::StartCoroutine(behaviour, routine);
 }
 bool any_players_in_room(void* levelRoom) { return alive(levelRoom) && phasmo::LevelRoom::AnyPlayersInRoom(levelRoom); }
-void* level_values() { return phasmo::LevelValues::get_Instance(); }
-void* setup_phase() {
-  void* s = phasmo::SetupPhaseController::instance.get();
+api::Ref<pm::map::LevelValues> level_values() { return phasmo::LevelValues::get_Instance(); }
+api::Ref<pm::map::SetupPhaseController> setup_phase() {
+  const auto s = phasmo::SetupPhaseController::instance.get();
   return alive(s) ? s : nullptr;
 }
 
@@ -262,8 +294,8 @@ std::vector<Bounds> room_bounds(void* levelRoom) {
   std::vector<Bounds> out;
   const api::List list{levelRoom ? phasmo::LevelRoom::roomColliders.get(levelRoom) : nullptr};
   for (size_t i = 0; i < list.size(); ++i) {
-    void* collider = list[i];
-    if (!alive(collider)) continue;
+    const auto collider = api::Object::unchecked(list[i]);  // a List element read
+    if (!alive(collider.raw())) continue;
     out.push_back(phasmo::Collider::get_bounds(collider));
   }
   return out;
@@ -289,14 +321,14 @@ float distance_to_room(void* levelRoom, Vector3 p) {
 }
 
 api::RefArray level_rooms() {
-  void* level = level_controller();
-  return api::RefArray{level ? phasmo::LevelController::rooms.get(level) : nullptr};
+  const auto level = level_controller();
+  return api::RefArray{level ? phasmo::LevelController::rooms.get(level).raw() : nullptr};
 }
 
-void* room_at(Vector3 p, float margin) {
+api::Object room_at(Vector3 p, float margin) {
   const api::RefArray rooms = level_rooms();
   for (size_t i = 0; i < rooms.size(); ++i)
-    if (void* room = rooms[i]; alive(room) && in_room(room, p, margin)) return room;
+    if (const auto room = api::Object::unchecked(rooms[i]); alive(room.raw()) && in_room(room.raw(), p, margin)) return room;
   return nullptr;
 }
 
@@ -304,33 +336,52 @@ void each_running_camera(CameraScan& scan, uint64_t now, const std::function<boo
   if (now >= scan.nextScan) {
     scan.nextScan = now + kCameraScanMs;
     scan.cameras.clear();
-    const api::RefArray all{phasmo::Object::FindObjectsOfType(phasmo::CCTV::type.type_object())};
+    const api::RefArray all{phasmo::Object::FindObjectsOfType(phasmo::CCTV::type.type_object()).raw()};
     for (size_t i = 0; i < all.size(); ++i)
-      if (void* c = all[i]; alive(c)) scan.cameras.emplace_back(c);
+      if (const auto cam = api::Object::unchecked(all[i]); alive(cam.raw())) scan.cameras.emplace_back(cam);
   }
   for (const api::Held& c : scan.cameras) {
-    void* camera = c.get();
-    if (alive(camera) && phasmo::Equipment::isOn.get(camera) && visit(camera)) return;
+    const api::Object camera = api::Object::unchecked(c.get());
+    if (alive(camera.raw()) && phasmo::Equipment::isOn.get(camera) && visit(camera.raw())) return;
   }
 }
 
-void* raycast(Vector3 origin, Vector3 direction, float maxDistance) {
+api::Ref<pm::map::Transform> raycast(Vector3 origin, Vector3 direction, float maxDistance) {
+  // Physics.DefaultRaycastLayers: Unity's constant -5, every layer but Ignore Raycast.
+  return raycast(origin, direction, maxDistance, -5);
+}
+
+namespace {
+// Casts the ray into `hit` (room for the game's RaycastHit); whether it hit.
+bool cast_into(unsigned char (&hit)[128], Vector3 origin, Vector3 direction, float maxDistance, int32_t layerMask) {
   // The RaycastHit the query fills in, sized from the game: an array's stride is the struct's size.
   // Read once: a size that cannot be read or does not fit is remembered too, so no array is made per call.
   static size_t hitSize = 0;
   static bool sized = false;
-  if (!std::exchange(sized, true)) hitSize = api::ValueArray{phasmo::RaycastHit::type.make_array(1)}.stride();
-  alignas(16) unsigned char hit[128] = {};
+  if (!std::exchange(sized, true)) hitSize = api::ValueArray{phasmo::RaycastHit::type.make_array(1).raw()}.stride();
   if (!hitSize || hitSize > sizeof hit) {
     static bool logged = false;
     if (!std::exchange(logged, true)) PM_LOG("game: a RaycastHit of %zu bytes does not fit; no ray is cast", hitSize);
-    return nullptr;
+    return false;
   }
   const phasmo::Ray ray{origin, direction};
-  // Physics.DefaultRaycastLayers (Unity's constant -5, every layer but Ignore Raycast) and
   // QueryTriggerInteraction.Ignore: room and sensor volumes are triggers and must not stop the ray.
-  if (!phasmo::Physics::RaycastHit(&ray, hit, maxDistance, -5, phasmo::QueryTriggerInteraction::Ignore())) return nullptr;
-  return phasmo::RaycastHit::get_transform(hit);
+  return phasmo::Physics::RaycastHit(&ray, hit, maxDistance, layerMask, phasmo::QueryTriggerInteraction::Ignore());
+}
+}  // namespace
+
+api::Ref<pm::map::Transform> raycast(Vector3 origin, Vector3 direction, float maxDistance, int32_t layerMask) {
+  alignas(16) unsigned char hit[128] = {};  // the RaycastHit struct's storage: not an object
+  return cast_into(hit, origin, direction, maxDistance, layerMask)
+             ? phasmo::RaycastHit::get_transform(static_cast<void*>(hit))
+             : nullptr;
+}
+
+float raycast_distance(Vector3 origin, Vector3 direction, float maxDistance, int32_t layerMask) {
+  alignas(16) unsigned char hit[128] = {};  // the RaycastHit struct's storage: not an object
+  return cast_into(hit, origin, direction, maxDistance, layerMask)
+             ? phasmo::RaycastHit::get_distance(static_cast<void*>(hit))
+             : -1.0f;
 }
 bool is_child_of(void* transform, void* parent) { return phasmo::Transform::IsChildOf(transform, parent); }
 

@@ -166,7 +166,8 @@ together. This changes nothing for the investigators' own rewards.
 * They see from the ghost's head with their own camera, turned with the mouse.
 * Movement uses the game's movement bindings relative to where they look. Native speed, acceleration
   and avoidance are kept by replacing only the steering direction inside Unity's crowd simulation
-  (the host's `steer_agent`, `host/steer_stub.asm`); the destination stays the native state's own. The ghost moves only where a
+  (the host's `steer_agent`, a detour of the crowd's steer-direction function, `host/steering.cpp`); the destination
+  stays the native state's own. The ghost moves only where a
   vanilla ghost moves (`mods/playable_ghost/tether.h`): in a wander (states 1 and 21, a hop of the state's radius,
   usually three metres, or as far as the point it chose, as a Banshee's towards its target) the
   player walks anywhere within that wander's reach until it ends natively; in a hunt the player
@@ -286,9 +287,11 @@ sent to the ghost player five times a second (`mods/playable_ghost/perceive.h`, 
 
 Alerts tell the ghost what was done to it, with a direction and distance when it happened somewhere
 (`alerts.cpp`; nothing used from anywhere, such as the Ouija board, voodoo doll or monkey paw, gives a
-place; an action the game rejects raises nothing): its name spoken, the spirit box or Ouija board answering (with the Ouija's answer),
+place; an action the game rejects raises nothing): the spirit box or Ouija board answering (with the Ouija's answer),
 the music box, the summoning circle, the Tower, Devil, Death and Hermit cards, the voodoo doll, the
 monkey paw, the haunted mirror, a crucifix burned, salt stepped in, and being smudged (no timer).
+The alert for the ghost's name being spoken is gone since build 26953584: the game no longer reacts to the name, and
+its voice commands replaced that reaction.
 Every client hooks the game's handlers; the host relays what only it runs, and the ghost player's
 client shows each once.
 

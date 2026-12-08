@@ -7,6 +7,7 @@
 #include "entry.h"
 #include "game_api.h"
 #include "Transform.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
@@ -14,7 +15,7 @@ namespace pm::map {
 /// name.
 inline constexpr pm::sdk::EntryDesc BasePulsableSensor{.key = "BasePulsableSensor", .name = "BasePulsableSensor",
                                                        .assembly = "Micosmo.SensorToolkit",
-                                                       .ns = "Micosmo.SensorToolkit"};
+                                                       .ns = "Micosmo.SensorToolkit", .base = &MonoBehaviour};
 
 /// Pulses the sensor: it completes any pending pulse and runs the sensor's own test, which for a
 /// RangeSensor rebuilds its detections, then invokes its OnPulsed delegate at once. Pulse is not
@@ -27,10 +28,22 @@ inline constexpr pm::sdk::EntryDesc BasePulsableSensor_Pulse{.key = "BasePulsabl
                                                              .confidence = pm::sdk::Confidence::Decompiled,
                                                              .owner = "BasePulsableSensor", .name = "Pulse"};
 
+/// A sensor (Micosmo.SensorToolkit): BasePulsableSensor with detections, signal processors and a
+/// filter; RangeSensor and LOSSensor derive from it. Inferred: from its name.
+inline constexpr pm::sdk::EntryDesc Sensor{.key = "Sensor", .name = "Sensor", .assembly = "Micosmo.SensorToolkit",
+                                           .ns = "Micosmo.SensorToolkit", .base = &BasePulsableSensor};
+
+/// A sensor that detects within a volume (Micosmo.SensorToolkit): RangeSensor derives from it. Its one
+/// public value field is the detection mode (DetectionMode). Inferred: from its name and the class dump.
+inline constexpr pm::sdk::EntryDesc BaseVolumeSensor{.key = "BaseVolumeSensor", .name = "BaseVolumeSensor",
+                                                     .assembly = "Micosmo.SensorToolkit",
+                                                     .ns = "Micosmo.SensorToolkit", .base = &Sensor};
+
 /// A sensor that detects what lies within a shape around it (Micosmo.SensorToolkit). Inferred: from its
 /// name.
 inline constexpr pm::sdk::EntryDesc RangeSensor{.key = "RangeSensor", .name = "RangeSensor",
-                                                .assembly = "Micosmo.SensorToolkit", .ns = "Micosmo.SensorToolkit"};
+                                                .assembly = "Micosmo.SensorToolkit", .ns = "Micosmo.SensorToolkit",
+                                                .base = &BaseVolumeSensor};
 
 inline constexpr const char* RangeSensor_Vector3[] = {"Vector3"};
 
@@ -43,7 +56,7 @@ inline constexpr pm::sdk::EntryDesc RangeSensor_SetBoxShape{.key = "RangeSensor.
 
 /// The sensor's OnPulsed delegate, an Action, invoked after every pulse: RangeSensor's one Action field
 /// (add_OnPulsed adds to it). GhostActivity.Start adds the ghost's whole interaction to the interaction
-/// sensor's (a handler: the door chance, a light switch, a prop, else ChangeState(favouriteRoom)) and
+/// sensor's (GhostActivity.PulseInteraction: a door, a light switch, a prop, else ChangeState(favouriteRoom)) and
 /// nothing else; OnDestroy removes it. Decompiled.
 inline constexpr pm::sdk::EntryDesc RangeSensor_onPulsed{.key = "RangeSensor.onPulsed", .kind = pm::sdk::Kind::Field,
                                                          .confidence = pm::sdk::Confidence::Decompiled,
@@ -53,11 +66,6 @@ inline constexpr pm::sdk::EntryDesc RangeSensor_onPulsed{.key = "RangeSensor.onP
 // The sensor copies Custom Ghosts makes for the Hydra's heads and the Lithobolia's sight (a sensor of
 // the class, set up as the ghost's own and pulsed by hand). Read from the class dump and decompiles of
 // build 25811160.
-
-/// A sensor (Micosmo.SensorToolkit): BasePulsableSensor with detections, signal processors and a
-/// filter; RangeSensor and LOSSensor derive from it. Inferred: from its name.
-inline constexpr pm::sdk::EntryDesc Sensor{.key = "Sensor", .name = "Sensor", .assembly = "Micosmo.SensorToolkit",
-                                           .ns = "Micosmo.SensorToolkit"};
 
 /// The sensor's signal processors, a List<SignalProcessor> each signal passes through before it
 /// counts. Inferred: from its name.
@@ -76,12 +84,6 @@ inline constexpr pm::sdk::EntryDesc Sensor_GetDetections{.key = "Sensor.GetDetec
 /// The sensor's SignalFilter: Sensor's one field of that type. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc Sensor_filter{.key = "Sensor.filter", .kind = pm::sdk::Kind::Field,
                                                   .owner = "Sensor", .type = "SignalFilter"};
-
-/// A sensor that detects within a volume (Micosmo.SensorToolkit): RangeSensor derives from it. Its one
-/// public value field is the detection mode (DetectionMode). Inferred: from its name and the class dump.
-inline constexpr pm::sdk::EntryDesc BaseVolumeSensor{.key = "BaseVolumeSensor", .name = "BaseVolumeSensor",
-                                                     .assembly = "Micosmo.SensorToolkit",
-                                                     .ns = "Micosmo.SensorToolkit"};
 
 /// The volume's own SignalFilter. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc BaseVolumeSensor_signalFilter{.key = "BaseVolumeSensor.signalFilter",
@@ -164,7 +166,7 @@ inline constexpr pm::sdk::EntryDesc RangeSensor_set_PulseMode{.key = "RangeSenso
 /// copies; its public HashSet is a reference and is left alone (only the editor's OnDrawGizmosSelected
 /// reads it). Inferred: from its name and the dump.
 inline constexpr pm::sdk::EntryDesc LOSSensor{.key = "LOSSensor", .name = "LOSSensor", .assembly = "Micosmo.SensorToolkit",
-                                              .ns = "Micosmo.SensorToolkit"};
+                                              .ns = "Micosmo.SensorToolkit", .base = &Sensor};
 
 /// The constructor: it makes the input observable and the pulse routine and stores the settings'
 /// defaults. Inferred: by name.
@@ -216,7 +218,7 @@ inline constexpr pm::sdk::EntryDesc LOSSensor_window{.key = "LOSSensor.window", 
 inline constexpr pm::sdk::EntryDesc GhostHuntingProcessor{.key = "GhostHuntingProcessor",
                                                           .confidence = pm::sdk::Confidence::Decompiled,
                                                           .name = "GhostHuntingProcessor", .assembly = "Assembly-CSharp",
-                                                          .ns = ""};
+                                                          .ns = "", .base = &MonoBehaviour};
 
 /// Whether the processor passes signals in a hunt or out of one. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc GhostHuntingProcessor_requirement{.key = "GhostHuntingProcessor.requirement",
@@ -235,7 +237,8 @@ inline constexpr pm::sdk::EntryDesc GhostHuntingProcessor_allowRaijuSkip{
 /// then also needs the part within a fixed distance of the sensor it is given, and fails it when a flag reached
 /// through one of the player's fields is set. Decompiled.
 inline constexpr pm::sdk::EntryDesc PlayerProcessor{.key = "PlayerProcessor", .confidence = pm::sdk::Confidence::Decompiled,
-                                                    .name = "PlayerProcessor", .assembly = "Assembly-CSharp", .ns = ""};
+                                                    .name = "PlayerProcessor", .assembly = "Assembly-CSharp", .ns = "",
+                                                    .base = &MonoBehaviour};
 
 inline constexpr const char* Sensor_GameObject[] = {"GameObject"};
 
@@ -272,7 +275,7 @@ namespace phasmo {
 /// A pulsable sensor. `sensor` below is one.
 struct BasePulsableSensor {
   /// Pulse(sensor). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::BasePulsableSensor_Pulse, void(void*)> Pulse{};
+  static constexpr pm::api::Method<pm::map::BasePulsableSensor_Pulse, void(pm::api::Ref<pm::map::BasePulsableSensor>)> Pulse{};
 };
 
 /// A range sensor. `sensor` below is one.
@@ -280,36 +283,36 @@ struct RangeSensor {
   /// The type: is(obj). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::RangeSensor> type{};
   /// SetBoxShape(sensor, &halfExtents). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::RangeSensor_SetBoxShape, void(void*, const Vector3*)> SetBoxShape{};
+  static constexpr pm::api::Method<pm::map::RangeSensor_SetBoxShape, void(pm::api::Ref<pm::map::RangeSensor>, const Vector3*)> SetBoxShape{};
   /// Its OnPulsed delegate: onPulsed.get(sensor), onPulsed.set(sensor, action) (through the GC write
   /// barrier). Unresolved: null, writes nothing.
-  static constexpr pm::api::Field<pm::map::RangeSensor_onPulsed, void*> onPulsed{};
+  static constexpr pm::api::Field<pm::map::RangeSensor_onPulsed, pm::api::Object> onPulsed{};
   /// Its shape, a RangeShape number: shape.get(sensor). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::RangeSensor_shape, int32_t> shape{};
   /// The layers it detects on, a LayerMask's bits: layers.get(sensor). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::RangeSensor_layers, int32_t> layers{};
   /// PulseAll(sensor): RangeSensor's pulse, as the game's virtual call reaches it. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::RangeSensor_PulseAll, void(void*)> PulseAll{};
+  static constexpr pm::api::Method<pm::map::RangeSensor_PulseAll, void(pm::api::Ref<pm::map::RangeSensor>)> PulseAll{};
   /// set_PulseMode(sensor, mode), a PulseMode number. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::RangeSensor_set_PulseMode, void(void*, int32_t)> set_PulseMode{};
+  static constexpr pm::api::Method<pm::map::RangeSensor_set_PulseMode, void(pm::api::Ref<pm::map::RangeSensor>, int32_t)> set_PulseMode{};
 };
 
 /// A sensor. `sensor` below is one.
 struct Sensor {
   /// The components it detects: GetDetectedComponents(sensor, list), the list holding the T the call was made for and
   /// null for a new list. The code every reference type's T shares, for a hook on all of them. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::Sensor_GetDetectedComponents, void*(void*, void*)> GetDetectedComponents{};
+  static constexpr pm::api::Method<pm::map::Sensor_GetDetectedComponents, pm::api::Object(pm::api::Ref<pm::map::Sensor>, pm::api::Object)> GetDetectedComponents{};
   /// The GameObjects it detects now, a List<GameObject>: GetDetections(sensor, list), null for a new
   /// list. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::Sensor_GetDetections, void*(void*, void*)> GetDetections{};
+  static constexpr pm::api::Method<pm::map::Sensor_GetDetections, pm::api::Object(pm::api::Ref<pm::map::Sensor>, pm::api::Object)> GetDetections{};
   /// Its signal processors, a List<SignalProcessor>: signalProcessors.get(sensor), .set(sensor, list)
   /// (through the GC write barrier). Unresolved: null, writes nothing.
-  static constexpr pm::api::Field<pm::map::Sensor_signalProcessors, void*> signalProcessors{};
+  static constexpr pm::api::Field<pm::map::Sensor_signalProcessors, pm::api::Object> signalProcessors{};
   /// Its SignalFilter: filter.get(sensor), filter.set(sensor, f). Unresolved: null, writes nothing.
-  static constexpr pm::api::Field<pm::map::Sensor_filter, void*> filter{};
+  static constexpr pm::api::Field<pm::map::Sensor_filter, pm::api::Object> filter{};
   /// IsDetected(sensor, gameObject): whether it detects the GameObject now. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::Sensor_IsDetected, bool(void*, void*)> IsDetected{};
+  static constexpr pm::api::Method<pm::map::Sensor_IsDetected, bool(pm::api::Ref<pm::map::Sensor>, pm::api::Ref<pm::map::GameObject>)> IsDetected{};
 };
 
 /// A volume sensor. `sensor` below is one.
@@ -317,7 +320,7 @@ struct BaseVolumeSensor {
   /// The type: copy_settings(dst, src) copies its detection mode. Unresolved: false.
   static constexpr pm::api::Type<pm::map::BaseVolumeSensor> type{};
   /// Its own SignalFilter: signalFilter.get(sensor), .set(sensor, f). Unresolved: null, writes nothing.
-  static constexpr pm::api::Field<pm::map::BaseVolumeSensor_signalFilter, void*> signalFilter{};
+  static constexpr pm::api::Field<pm::map::BaseVolumeSensor_signalFilter, pm::api::Object> signalFilter{};
   /// Its detection mode, a DetectionMode number: detectionMode.get(sensor). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::BaseVolumeSensor_detectionMode, int32_t> detectionMode{};
 };
@@ -334,13 +337,13 @@ struct LOSSensor {
   static constexpr pm::api::Type<pm::map::LOSSensor> type{};
   /// PulseAll(sensor): pulses its input sensor, then tests the input's signals. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::LOSSensor_PulseAll, void(void*)> PulseAll{};
+  static constexpr pm::api::Method<pm::map::LOSSensor_PulseAll, void(pm::api::Ref<pm::map::LOSSensor>)> PulseAll{};
   /// get_InputSensor(sensor): the sensor it tests. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::LOSSensor_get_InputSensor, void*(void*)> get_InputSensor{};
+  static constexpr pm::api::Method<pm::map::LOSSensor_get_InputSensor, pm::api::Object(pm::api::Ref<pm::map::LOSSensor>)> get_InputSensor{};
   /// set_InputSensor(sensor, input). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::LOSSensor_set_InputSensor, void(void*, void*)> set_InputSensor{};
+  static constexpr pm::api::Method<pm::map::LOSSensor_set_InputSensor, void(pm::api::Ref<pm::map::LOSSensor>, pm::api::Object)> set_InputSensor{};
   /// set_PulseMode(sensor, mode), a PulseMode number. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::LOSSensor_set_PulseMode, void(void*, int32_t)> set_PulseMode{};
+  static constexpr pm::api::Method<pm::map::LOSSensor_set_PulseMode, void(pm::api::Ref<pm::map::LOSSensor>, int32_t)> set_PulseMode{};
   /// The window of its moving-average visibility: window.get(sensor). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::LOSSensor_window, int32_t> window{};
 };

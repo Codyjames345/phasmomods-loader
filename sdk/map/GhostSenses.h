@@ -7,13 +7,19 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "Photon.h"
+#include "UnityObject.h"
 
 namespace pm::map {
 
-/// The ghost's hearing (Assembly-CSharp, global namespace), a MonoBehaviour on the ghost. Inferred: from
-/// the class dump.
-inline constexpr pm::sdk::EntryDesc GhostHearing{.key = "GhostHearing", .name = "GhostHearing",
-                                                 .assembly = "Assembly-CSharp", .ns = ""};
+/// The ghost's hearing of footsteps (Assembly-CSharp, global namespace), a MonoBehaviour on the ghost
+/// (GhostAI.hearing): a LOSSensor that detects players' footstep noises, each within its own distance for a
+/// crouch, a walk and a sprint. Its pulsing runs only while the ghost hunts and is not smudged (it stops once
+/// GhostAI.isHunting is clear), and only the Kormos's hunt starts it, so no other ghost hears footsteps.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostHearing{.key = "GhostHearing", .confidence = pm::sdk::Confidence::Decompiled,
+                                                 .name = "GhostHearing", .assembly = "Assembly-CSharp", .ns = "",
+                                                 .base = &MonoBehaviour};
 
 inline constexpr const char* HeardNoise_fieldTypes[] = {"PlayerNoise", "float"};
 
@@ -34,9 +40,11 @@ inline constexpr pm::sdk::EntryDesc HeardNoise_noise{.key = "HeardNoise.noise", 
                                                      .owner = "HeardNoise",
                                                      .type = "PlayerNoise"};
 
+extern const pm::sdk::EntryDesc Noise;  // defined in Footstep.h
+
 /// A player's footstep noise (Assembly-CSharp, global namespace), a Noise. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc PlayerNoise{.key = "PlayerNoise", .name = "PlayerNoise",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &Noise};
 
 inline constexpr const char* NoiseKind_values[] = {"WalkFootstep", "SprintFootstep", "CrouchFootstep"};
 
@@ -64,16 +72,20 @@ inline constexpr pm::sdk::EntryDesc PlayerNoise_player{.key = "PlayerNoise.playe
 /// A part of a player the ghost's sight can see (Assembly-CSharp, global namespace). Inferred: from the
 /// class dump.
 inline constexpr pm::sdk::EntryDesc PlayerLOSTarget{.key = "PlayerLOSTarget", .name = "PlayerLOSTarget",
-                                                    .assembly = "Assembly-CSharp", .ns = ""};
+                                                    .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 /// Its player: PlayerLOSTarget's one Player field. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc PlayerLOSTarget_player{.key = "PlayerLOSTarget.player",
                                                            .kind = pm::sdk::Kind::Field, .owner = "PlayerLOSTarget",
                                                            .type = "Player"};
 
-/// A player's stamina and movement, sent to every client (Assembly-CSharp, global namespace). Inferred:
-/// from the class dump.
-inline constexpr pm::sdk::EntryDesc NetworkedStamina{.key = "NetworkedStamina", .name = "NetworkedStamina",
-                                                     .assembly = "Assembly-CSharp", .ns = ""};
+/// A player's stamina and movement, sent to every client (Assembly-CSharp, global namespace): the player's own
+/// client writes whether it walks and whether it sprints (PCStamina's update on PC, on a change) and sends both
+/// in the view's serialization; every other client stores them and sets `moving` while either is set. Whether
+/// the player may sprint (PlayerStamina.canSprint) is not sent. Decompiled.
+inline constexpr pm::sdk::EntryDesc NetworkedStamina{.key = "NetworkedStamina",
+                                                     .confidence = pm::sdk::Confidence::Decompiled,
+                                                     .name = "NetworkedStamina", .assembly = "Assembly-CSharp",
+                                                     .ns = "", .base = &MonoBehaviourPun};
 
 // The class's two sync methods, NetworkSyncSprint and NetworkSyncWalk, store their argument in the sprint
 // and walk bools and set moving while either is set, clearing it when neither is; but they are leaves the
@@ -88,7 +100,18 @@ inline constexpr pm::sdk::EntryDesc NetworkedStamina_moving{
     .key = "NetworkedStamina.moving", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "NetworkedStamina", .type = "bool", .facts = NetworkedStamina_moving_facts};
 
+/// Plays the player's out-of-breath sound on this client only, as the RPC that sends it to every client does
+/// on each: the PC stamina calls it when its player runs out of stamina outside a room (in a room it sends
+/// the RPC), and so do a Monkey Paw wish, Player.FinishPlayerRevive and the VR stamina. It sends nothing.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc NetworkedStamina_ForceOutOfBreatheLocal{
+    .key = "NetworkedStamina.ForceOutOfBreatheLocal", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "NetworkedStamina", .name = "ForceOutOfBreatheLocal"};
+
 }  // namespace pm::map
+
+// After the entries: Footstep.h reaches this header too, through GhostAI.h (a cycle the map's layout allows; sdk/internals/mapping.md)
+#include "Footstep.h"
 
 /// @file
 /// @brief The game API for what a ghost senses (sdk/api/game_api.h).
@@ -104,13 +127,13 @@ namespace phasmo {
 struct GhostHearing {
   /// What it hears now, a List<HeardNoise>: read it with pm::api::List{heard.get(hearing)}.values(), each
   /// element's noise through HeardNoise::noise. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::GhostHearing_heard, void*> heard{};
+  static constexpr pm::api::Field<pm::map::GhostHearing_heard, pm::api::Object> heard{};
 };
 
 /// A noise the ghost hears, read in place in a List's array (pm::api::ValueArray::at).
 struct HeardNoise {
   /// The PlayerNoise: noise.get(element). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::HeardNoise_noise, void*> noise{};
+  static constexpr pm::api::Field<pm::map::HeardNoise_noise, pm::api::Ref<pm::map::PlayerNoise>> noise{};
 };
 
 /// A player's footstep noise.
@@ -118,7 +141,7 @@ struct PlayerNoise {
   /// Its kind, a NoiseKind number: kind.get(noise). Unresolved: 0 (a walk).
   static constexpr pm::api::Field<pm::map::PlayerNoise_kind, int32_t> kind{};
   /// The player making it: player.get(noise). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PlayerNoise_player, void*> player{};
+  static constexpr pm::api::Field<pm::map::PlayerNoise_player, pm::api::Object> player{};
 };
 
 /// The kinds of footstep.
@@ -131,8 +154,10 @@ inline constexpr pm::api::EnumValue<pm::map::NoiseKind_CrouchFootstep> CrouchFoo
 
 /// A part of a player the ghost's sight can see.
 struct PlayerLOSTarget {
+  /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::PlayerLOSTarget> type{};
   /// Its player: player.get(target). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PlayerLOSTarget_player, void*> player{};
+  static constexpr pm::api::Field<pm::map::PlayerLOSTarget_player, pm::api::Object> player{};
 };
 
 /// A player's stamina and movement.

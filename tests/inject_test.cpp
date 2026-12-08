@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "../core/log.h"
+#include "../core/pack_files.h"
+
 namespace {
 int failures = 0;
 #define CHECK(value) do { if (!(value)) { std::printf("FAIL line %d: %s\n", __LINE__, #value); ++failures; } } while (0)
@@ -16,6 +19,7 @@ bool exitTarget = false, mapDll = true, wrongTarget = false, wrongArchitecture =
 bool denyOpen = false, truncateLog = false, snapshotFails = false, exitAfterThread = false;
 DWORD threadWait = WAIT_OBJECT_0, processCount = 1;
 int frees = 0, closes = 0, allocations = 0, threadStarts = 0, moduleIndex = 0;
+int badLengthSnapshots = 0;  // module snapshots that fail with ERROR_BAD_LENGTH, as Windows does while the target loads modules
 ULONGLONG elapsed = 0;
 std::wstring fakeLogPath, copiedPath;
 std::string emitted, delayed;
@@ -45,8 +49,13 @@ BOOL WINAPI architecture(HANDLE, USHORT* machine, USHORT* native) {
   *native = IMAGE_FILE_MACHINE_AMD64; return TRUE;
 }
 /** Expose only synthetic process and module inventories. */
-HANDLE WINAPI create_snapshot(DWORD, DWORD) {
+HANDLE WINAPI create_snapshot(DWORD flags, DWORD) {
   if (snapshotFails) { SetLastError(ERROR_ACCESS_DENIED); return INVALID_HANDLE_VALUE; }
+  if ((flags & TH32CS_SNAPMODULE) && badLengthSnapshots > 0) {
+    --badLengthSnapshots;
+    SetLastError(ERROR_BAD_LENGTH);
+    return INVALID_HANDLE_VALUE;
+  }
   moduleIndex = 0; return fakeSnapshot;
 }
 /** Return a configured number of candidate games. */
@@ -141,20 +150,75 @@ ULONGLONG WINAPI ticks() { return elapsed; }
 #define Sleep sleep_for
 #define GetTickCount64 ticks
 #include "../tools/inject.cpp"
+#include "../tools/session_sweep.cpp"  // its process views come from the same fakes
 #undef CloseHandle
 #undef GetTickCount64
 
 namespace {
-/** Build a process-specific native line using the production log format. */
-std::string event(const char* message, DWORD pid = 42) {
+/** Build a process-specific native line using the production log format, which names the line's level (core/log.h). */
+std::string event(const char* message, DWORD pid = 42, const char* level = "INFO ") {
+  return "12:00:00.000 [pid=" + std::to_string(pid) + " tid=7] " + level + " " + message + "\n";
+}
+/** The same line as a host before log levels wrote it, with no level. */
+std::string unlevelled_event(const char* message, DWORD pid = 42) {
   return "12:00:00.000 [pid=" + std::to_string(pid) + " tid=7] " + message + "\n";
+}
+/** The launcher strips exactly the words the log writes: each of core/log.h's levels, in order, and a space. */
+void the_launcher_knows_every_level_word() {
+  using pm::log::Level;
+  const Level levels[] = {Level::Trace, Level::Debug, Level::Info, Level::Warn, Level::Error, Level::Alert};
+  CHECK(std::size(pm::loader::kLogLevelWords) == std::size(levels));
+  for (size_t i = 0; i < std::size(levels) && i < std::size(pm::loader::kLogLevelWords); ++i)
+    CHECK(std::string(pm::loader::kLogLevelWords[i]) == std::string(pm::log::level_word(levels[i])) + " ");
+}
+/** The per-process asset folders (*.assets) the launcher has made in bin. */
+std::vector<std::wstring> assets_copies(const std::wstring& directory) {
+  std::vector<std::wstring> found;
+  WIN32_FIND_DATAW entry{};
+  HANDLE search = FindFirstFileW((directory + L"\\bin\\*.assets").c_str(), &entry);
+  if (search == INVALID_HANDLE_VALUE) return found;
+  do { found.push_back(directory + L"\\bin\\" + entry.cFileName); } while (FindNextFileW(search, &entry));
+  FindClose(search);
+  return found;
+}
+/** Write a small file. */
+void write_text(const std::wstring& path, const char* text) {
+  FILE* f = nullptr;
+  CHECK(_wfopen_s(&f, path.c_str(), L"wb") == 0);
+  if (f) { fputs(text, f); fclose(f); }
+}
+/** A file's whole content, empty when it cannot be read. */
+std::string read_text(const std::wstring& path) {
+  FILE* f = nullptr;
+  std::string content;
+  if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return content;
+  char buffer[1024]; size_t n;
+  while ((n = fread(buffer, 1, sizeof buffer, f)) > 0) content.append(buffer, n);
+  fclose(f);
+  return content;
+}
+/** The entries under bin matching `pattern`, as full paths. */
+std::vector<std::wstring> bin_copies(const std::wstring& directory, const std::wstring& pattern) {
+  std::vector<std::wstring> found;
+  WIN32_FIND_DATAW entry{};
+  HANDLE search = FindFirstFileW((directory + L"\\bin\\" + pattern).c_str(), &entry);
+  if (search == INVALID_HANDLE_VALUE) return found;
+  do { found.push_back(directory + L"\\bin\\" + entry.cFileName); } while (FindNextFileW(search, &entry));
+  FindClose(search);
+  return found;
+}
+/** A file's size in bytes, or -1 when there is no such file. */
+long long file_size(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return -1;
+  return (static_cast<long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 }
 /** Reset every external failure mode and supply a relocated system module. */
 void reset() {
   allocationFails = writeFails = shortWrite = threadFails = exitTarget = wrongMappedPath = false;
   wrongTarget = wrongArchitecture = denyOpen = truncateLog = snapshotFails = exitAfterThread = false;
   mapDll = true; threadWait = WAIT_OBJECT_0; processCount = 1;
-  frees = closes = allocations = threadStarts = 0; elapsed += 100000;
+  frees = closes = allocations = threadStarts = 0; elapsed += 100000; badLengthSnapshots = 0;
   emitted = event("ModHost loading") + event("ModHost active"); delayed.clear();
   fakeModules.clear();
   HMODULE owner = nullptr;
@@ -175,6 +239,7 @@ int main() {
     std::string why;
     if (!pm::i18n::table().load(std::filesystem::path(PM_TEXT_DIR) / "i18n" / "default.json", why)) std::printf("FAIL the loader's text: %s\n", why.c_str());
   }
+  the_launcher_knows_every_level_word();
   wchar_t temporary[MAX_PATH], root[MAX_PATH];
   CHECK(GetTempPathW(MAX_PATH, temporary)); CHECK(GetTempFileNameW(temporary, L"pgi", 0, root));
   CHECK(DeleteFileW(root)); CHECK(CreateDirectoryW(root, nullptr));
@@ -189,7 +254,8 @@ int main() {
   CHECK(file != INVALID_HANDLE_VALUE); CHECK(CloseHandle(file));
   using pm::loader::Outcome;
   auto run = [&] { return pm::loader::load(42, source.c_str()); };
-  reset(); CHECK(run().outcome == Outcome::active); CHECK(frees == 1 && threadStarts == 1 && closes == 4);
+  // One more snapshot handle than before the sweep: the sweep takes the process list on every load (tools/session_sweep.h).
+  reset(); CHECK(run().outcome == Outcome::active); CHECK(frees == 1 && threadStarts == 1 && closes == 5);
   CHECK(wcsstr(copiedPath.c_str(), L"\\bin\\host-42-") != nullptr);
   // The selected mods are copied and listed, in order, in the session file the host reads.
   {
@@ -227,14 +293,143 @@ int main() {
     CHECK(std::strstr(text, "\\bin\\Example-42-") != nullptr);
     CHECK(std::strstr(text, "\\bin\\Missing-42-") == nullptr);
   }
+  // A mod with no assets folder copies as before: no assets folder appears beside its copy.
+  CHECK(assets_copies(directory).empty());
+  // A mod's assets folder is copied beside its DLL copy as <copy>.assets, every file, nested folders kept.
+  {
+    const std::wstring assets = std::wstring(root) + L"\\assets";
+    CHECK(CreateDirectoryW(assets.c_str(), nullptr));
+    CHECK(CreateDirectoryW((assets + L"\\squatter").c_str(), nullptr));
+    CHECK(CreateDirectoryW((assets + L"\\squatter\\voice").c_str(), nullptr));
+    write_text(assets + L"\\top.txt", "top");
+    write_text(assets + L"\\squatter\\voice\\line.wav", "wave");
+    write_text(assets + L"\\squatter\\.gitkeep", "");
+    reset(); CHECK(pm::loader::load(42, source.c_str(), {mod}).outcome == Outcome::active);
+    const auto copies = assets_copies(directory);
+    CHECK(copies.size() == 1);
+    if (!copies.empty()) {
+      CHECK(read_text(copies[0] + L"\\top.txt") == "top");
+      CHECK(read_text(copies[0] + L"\\squatter\\voice\\line.wav") == "wave");
+      CHECK(GetFileAttributesW((copies[0] + L"\\squatter\\.gitkeep").c_str()) != INVALID_FILE_ATTRIBUTES);
+      // It is named after the DLL copy, as the manifest and the string table are, and the session lists that copy.
+      const std::wstring name = copies[0].substr(copies[0].rfind(L'\\') + 1);
+      const std::string stem = pm::text::narrow(name.substr(0, name.size() - 7));
+      CHECK(read_text(directory + L"\\bin\\session-42.txt").find(stem + ".dll\n") != std::string::npos);
+    }
+    // A file that cannot be copied leaves that mod off with a reason, as a failed DLL copy does; the others still start.
+    const std::wstring held = assets + L"\\squatter\\voice\\line.wav";
+    const size_t before = assets_copies(directory).size();
+    HANDLE lock = CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    reset(); CHECK(pm::loader::load(42, source.c_str(), {mod}).outcome == Outcome::active);
+    CloseHandle(lock);
+    const std::string refused = read_text(directory + L"\\bin\\session-42.txt");
+    CHECK(refused.find("\\bin\\Example-42-") == std::string::npos);  // not listed to run
+    CHECK(refused.find(pm::i18n::text("launcher.mod-assets-unreadable")) != std::string::npos);
+    CHECK(assets_copies(directory).size() == before);  // the failed copy leaves nothing behind
+    // A junction inside the folder is never followed out of it: the mod is off.
+    const std::wstring outside = std::wstring(root) + L"\\outside";
+    CHECK(CreateDirectoryW(outside.c_str(), nullptr));
+    write_text(outside + L"\\secret.txt", "secret");
+    const std::wstring shell = L"cmd /c mklink /J \"" + assets + L"\\link\" \"" + outside + L"\" >nul";
+    if (_wsystem(shell.c_str()) == 0) {
+      reset(); CHECK(pm::loader::load(42, source.c_str(), {mod}).outcome == Outcome::active);
+      const std::string linked = read_text(directory + L"\\bin\\session-42.txt");
+      CHECK(linked.find("\\bin\\Example-42-") == std::string::npos);
+      CHECK(linked.find(pm::i18n::text("launcher.mod-assets-unreadable")) != std::string::npos);
+      for (const auto& copy : assets_copies(directory)) CHECK(GetFileAttributesW((copy + L"\\link\\secret.txt").c_str()) == INVALID_FILE_ATTRIBUTES);
+      RemoveDirectoryW((assets + L"\\link").c_str());  // removes the junction, not its target
+    } else {
+      std::printf("FAIL: the junction could not be made, so the escape check did not run\n");
+      ++failures;
+    }
+    CHECK(GetFileAttributesW((outside + L"\\secret.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+  }
+  // A content pack's stand-in path (core/pack_files.h) names no file to copy: it copies as an empty ".pack"
+  // named like a DLL copy, its manifest beside it as <copy minus extension>.json, its string table as
+  // <...>.i18n.json, its assets folder as <...>.assets, and the session lists that ".pack" copy.
+  {
+    const std::wstring packFolder = std::wstring(root) + L"\\EmotePack";
+    CHECK(CreateDirectoryW(packFolder.c_str(), nullptr));
+    CHECK(CreateDirectoryW((packFolder + L"\\i18n").c_str(), nullptr));
+    CHECK(CreateDirectoryW((packFolder + L"\\assets").c_str(), nullptr));
+    write_text(packFolder + L"\\manifest.json",
+      R"({"id":"someone.emote-pack","name":"Emote Pack","author":"Someone","version":"1.0.0","description":"D","contentPackFor":{"id":"me.example"}})");
+    write_text(packFolder + L"\\i18n\\default.json", R"({"emote.one":"One"})");
+    write_text(packFolder + L"\\assets\\one.txt", "one");
+    const std::wstring standIn = pm::packfiles::stand_in(std::filesystem::path(packFolder)).wstring();
+    CHECK(pm::packfiles::is_stand_in(standIn));
+    reset();
+    CHECK(pm::loader::load(42, source.c_str(), {standIn}).outcome == Outcome::active);
+    const std::vector<std::wstring> packs = bin_copies(directory, L"EmotePack-42-*.pack");
+    CHECK(packs.size() == 1);
+    if (!packs.empty()) {
+      const std::wstring& packCopy = packs[0];
+      CHECK(file_size(packCopy) == 0);  // the stand-in copies as an empty file, not as a DLL
+      const std::wstring stem = packCopy.substr(0, packCopy.size() - 5);  // without ".pack"
+      CHECK(read_text(stem + L".json").find("contentPackFor") != std::string::npos);
+      CHECK(read_text(stem + L".i18n.json") == R"({"emote.one":"One"})");
+      CHECK(read_text(stem + L".assets\\one.txt") == "one");
+      // The session lists the ".pack" copy itself, and no DLL copy was made for the pack.
+      CHECK(read_text(directory + L"\\bin\\session-42.txt").find(pm::text::narrow(packCopy)) != std::string::npos);
+    }
+    CHECK(bin_copies(directory, L"EmotePack-42-*.dll").empty());
+    CHECK(GetFileAttributesW(standIn.c_str()) == INVALID_FILE_ATTRIBUTES);  // the launcher creates nothing in the pack's folder
+  }
+  // What an earlier game left in bin goes at the next load: every copy name carries the game's process id (the DLL, the
+  // manifest and string-table sidecars, the .assets folder, the session file), and a name whose game has closed belongs
+  // to nobody. A game from an earlier launch that is still running keeps everything it has loaded.
+  {
+    const std::wstring bin = directory + L"\\bin";
+    write_text(bin + L"\\host-111-2-0.dll", "stale");
+    write_text(bin + L"\\Example-111-2-0.json", "{}");
+    write_text(bin + L"\\Example-111-2-0.i18n.json", "{}");
+    write_text(bin + L"\\session-111.txt", "stale");
+    CHECK(CreateDirectoryW((bin + L"\\Example-111-2-0.assets").c_str(), nullptr));
+    write_text(bin + L"\\Example-111-2-0.assets\\gone.txt", "gone");
+    write_text(bin + L"\\keepme.txt", "keep");       // a name the launcher never made is nobody's business
+    write_text(bin + L"\\host-43-4-0.dll", "game");  // the second running game the fake snapshot reports
+    reset(); processCount = 2;
+    CHECK(pm::loader::load(42, source.c_str()).outcome == Outcome::active);
+    processCount = 1;
+    for (const wchar_t* gone : {L"host-111-2-0.dll", L"Example-111-2-0.json", L"Example-111-2-0.i18n.json",
+                                L"session-111.txt", L"Example-111-2-0.assets"})
+      CHECK(GetFileAttributesW((bin + L"\\" + gone).c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((bin + L"\\keepme.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((bin + L"\\host-43-4-0.dll").c_str()) != INVALID_FILE_ATTRIBUTES);
+  }
+  // A copy another process holds stays until a later load can remove it: the sweep never fails a load.
+  {
+    const std::wstring bin = directory + L"\\bin";
+    write_text(bin + L"\\Example-555-1-0.dll", "held");
+    HANDLE held = CreateFileW((bin + L"\\Example-555-1-0.dll").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    reset(); CHECK(run().outcome == Outcome::active);
+    CHECK(GetFileAttributesW((bin + L"\\Example-555-1-0.dll").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CloseHandle(held);
+    reset(); CHECK(run().outcome == Outcome::active);
+    CHECK(GetFileAttributesW((bin + L"\\Example-555-1-0.dll").c_str()) == INVALID_FILE_ATTRIBUTES);
+  }
+  // The shared native log cannot grow without end: past the cap the load moves it aside as mods.log.old, and the
+  // activation handshake reads the fresh file. A log under the cap is left alone.
+  reset();
+  write_log(std::string(static_cast<size_t>(pm::loader::kNativeLogCapBytes) + 1, 'x'));
+  CHECK(run().outcome == Outcome::active);
+  CHECK(read_text(directory + L"\\mods.log.old").size() == static_cast<size_t>(pm::loader::kNativeLogCapBytes) + 1);
+  const std::string freshLog = read_text(fakeLogPath);
+  CHECK(freshLog.find('x') == std::string::npos);
+  CHECK(freshLog.find("ModHost active") != std::string::npos);
+  reset(); CHECK(run().outcome == Outcome::active);
+  CHECK(read_text(directory + L"\\mods.log.old").size() == static_cast<size_t>(pm::loader::kNativeLogCapBytes) + 1);
   reset(); CHECK(pm::loader::load(42, nullptr).outcome == Outcome::file_error);
   CHECK(threadStarts == 0);
   reset(); allocationFails = true; CHECK(run().outcome == Outcome::allocation_failed); CHECK(frees == 0);
   reset(); writeFails = true; CHECK(run().outcome == Outcome::write_failed); CHECK(frees == 1 && threadStarts == 0);
   reset(); shortWrite = true; CHECK(run().outcome == Outcome::write_failed); CHECK(frees == 1 && threadStarts == 0);
   reset(); threadFails = true; CHECK(run().outcome == Outcome::thread_failed); CHECK(frees == 1);
-  reset(); threadWait = WAIT_TIMEOUT; CHECK(run().outcome == Outcome::indeterminate); CHECK(frees == 0 && closes == 3);
-  reset(); threadWait = WAIT_FAILED; CHECK(run().outcome == Outcome::indeterminate); CHECK(frees == 0 && closes == 3);
+  reset(); threadWait = WAIT_TIMEOUT; CHECK(run().outcome == Outcome::indeterminate); CHECK(frees == 0 && closes == 4);
+  reset(); threadWait = WAIT_FAILED; CHECK(run().outcome == Outcome::indeterminate); CHECK(frees == 0 && closes == 4);
   reset(); exitTarget = true; CHECK(run().outcome == Outcome::game_exited); CHECK(threadStarts == 0);
   reset(); exitAfterThread = true; CHECK(run().outcome == Outcome::game_exited); CHECK(frees == 0);
   reset(); exitAfterThread = true; threadWait = WAIT_TIMEOUT; CHECK(run().outcome == Outcome::game_exited); CHECK(frees == 0);
@@ -247,6 +442,8 @@ int main() {
   reset(); emitted = event("ModHost loading") + event("ModHost inactive: test"); CHECK(run().outcome == Outcome::inactive);
   reset(); emitted = event("ModHost loading") + event("ModHost stopped; native module retained until process exit"); CHECK(run().outcome == Outcome::inactive);
   reset(); emitted = event("ModHost active"); CHECK(run().outcome == Outcome::activation_timeout);
+  reset(); emitted = unlevelled_event("ModHost loading") + unlevelled_event("ModHost active"); CHECK(run().outcome == Outcome::active);
+  reset(); emitted = event("ModHost loading") + event("ModHost inactive: test", 42, "ERROR"); CHECK(run().outcome == Outcome::inactive);
   reset(); emitted = event("ModHost loading", 99) + event("ModHost active", 99); CHECK(run().outcome == Outcome::activation_timeout);
   reset(); write_log(event("ModHost loading") + event("ModHost active")); emitted.clear(); CHECK(run().outcome == Outcome::activation_timeout);
   reset(); emitted.pop_back(); CHECK(run().outcome == Outcome::activation_timeout);
@@ -254,6 +451,15 @@ int main() {
   reset(); write_log(std::string(4096, 'x')); truncateLog = true; CHECK(run().outcome == Outcome::log_error);
   reset(); write_log("stale partial line"); CHECK(run().outcome == Outcome::activation_timeout);
   reset(); write_log(std::string(32, 'x')); truncateLog = true; CHECK(run().outcome == Outcome::log_error);
+  // A module snapshot taken while the game is still loading modules fails with ERROR_BAD_LENGTH, and Windows' documentation
+  // for CreateToolhelp32Snapshot says to take it again. A game just started is such a target: the load goes ahead.
+  reset(); badLengthSnapshots = 3; CHECK(run().outcome == Outcome::active); CHECK(threadStarts == 1);
+  // It is taken again for a while, not for ever: a snapshot that never comes is the error it always was.
+  reset(); badLengthSnapshots = 1 << 30; {
+    const auto result = run();
+    CHECK(result.outcome == Outcome::process_error && result.error == ERROR_BAD_LENGTH);
+    CHECK(threadStarts == 0);
+  }
   reset(); DWORD pid = 0; CHECK(pm::loader::find_game(pid).outcome == Outcome::ready && pid == 42);
   processCount = 0; CHECK(pm::loader::find_game(pid).outcome == Outcome::no_process && pid == 0);
   processCount = 2; CHECK(pm::loader::find_game(pid).outcome == Outcome::ambiguous_process && pid == 0);

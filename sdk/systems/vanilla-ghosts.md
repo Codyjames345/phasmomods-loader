@@ -29,8 +29,10 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 ## Poltergeist (3)
 
-- Its prop chance rolls against 20 in 100 where most types roll against 100, and it throws the prop where other types
-  interact with it (`GhostActivity.InteractWithARandomProp`).
+- Before its door roll, the ghost's interaction after a pulse rolls 20 in 100 for the Poltergeist alone to throw a prop
+  its sensor detects (`GhostActivity.PulseInteraction`). Past its prop chance's roll it throws the prop on a second draw
+  above 49 in 100 and otherwise interacts with one, where other types always interact
+  (`GhostActivity.InteractWithARandomProp`). On build 25811160 its prop chance rolled against 20 and always threw.
 - In a hunt it throws every time the throw timer runs out. Other types skip half their throws on a coin
   (`GhostHuntState.throwTimer`).
 
@@ -47,8 +49,8 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 ## Mare (6)
 
-- It never flickers lights: the light chance's second draw picks `GhostState.light` or `GhostState.flicker`, and never
-  the flicker for a Mare (`GhostActivity.lightChance`).
+- It never flickers lights: the light interaction's draw picks `GhostState.light` or `GhostState.flicker`, and never
+  the flicker for a Mare (`GhostActivity.TryInteractWithLightSwitch`).
 - The light switch's switch-off coroutine rolls the Mare's switch-off (`Random.RandomRangeInt`).
 - Its wander picker has a branch of its own that reads whether the room's lights are on (`GhostWanderState.PickDestination`;
   [Ghost AI internals](../internals/ghost-ai.md), "The wander and the favourite room").
@@ -57,6 +59,7 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 - When either appears, a coin may change the form asked for (`GhostAI.Appear`).
 - Their events remap events 1, 3 and 4 (`GhostState.randomEvent`).
+- The Shade never blows a flame out on its own while a player is in the ghost's room (`FireSource.RollGhostBlowOut`).
 
 ## Demon (9)
 
@@ -91,9 +94,10 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
   count and hunts, with no sanity check and no random draw (`GhostIdleState.Execute`). That hunt needs
   `LevelValues.eventsBlocked`, `GhostAI.postHuntCooldown` and `GhostAI.huntsHeldOff` clear. A count that reaches 3
   while the ghost hunts or its hunts are held off goes back to 0. [Ghost AI](ghost-ai.md), "How a hunt starts".
-- Dead players change its flames: each widens a roll in the flame's update on the master and shortens the flame's random
-  wait (`GameController.AmountOfDeadPlayers`; [Players](players.md), "Rules that act on a dead player"). Which way that
-  roll turns the flame was not traced.
+- Dead players make it blow flames out sooner and more often: each takes 20 seconds off the top of the flame's random
+  wait (`FireSource.ResetBlowOutWait`) and widens the roll that decides whether the ghost blows it out when the wait ends
+  (`FireSource.RollGhostBlowOut`), so the roll passes more often (`GameController.AmountOfDeadPlayers`;
+  [Players](players.md), "Rules that act on a dead player"; [Flames](flames.md)).
 
 ## The Twins (17)
 
@@ -117,6 +121,8 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 - It copies other types: at each of the game's switches, `GhostController.AttemptGhostTypeStateChange` runs
   `GhostController.MimicCopy`, which writes another type to the ghost's behaviour type on that client
   ([Ghost types and the Mimic](ghost-types.md), and the guide [The Mimic and your ghost](../guides/mimic-and-your-ghost.md)).
+- The game's own pick is a plain random element of the whole `GhostController.mimicCopies` list: nothing skips or
+  re-rolls, so it can copy the type it is copying now (`GhostController.MimicCopy`).
 
 ## Moroi (21)
 
@@ -129,11 +135,13 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 - A player must stay within its slow kill reach for twice as long, two seconds instead of one (`GhostHuntState.slowKillReach`).
 - Its hunt base speed comes from a field of its GhostAI (`GhostHuntState.RefreshBase`).
 - The hunt's voice and electronics tests compare with it too (`GhostHuntState.Hears`, `GhostHuntState.SensesGear`).
+- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`).
 - Forced last evidence.
 
 ## Thaye (23)
 
-- It ages: its age step runs 0 to 10, and the insanity at which it may hunt falls from 75 by 6 a step
+- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`).
+- It ages: its age step runs 0 to 10, and the sanity below which it may hunt falls from 75 by 6 a step
   (`GhostController.thaye`, `GhostController.thayeStep`, `GhostController.thayeThreshold`).
 - The idle hunt check scales its chance by a further factor and tests the threshold (`GhostIdleState.HuntInsanity`,
   `GhostIdleState.Execute`).
@@ -143,6 +151,8 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 ## Gallu (25)
 
 - Its rage is Normal, Enraged or Exhausted (`GhostController.galluState`). What moves it is not mapped.
+- Salt does nothing to it while it is Enraged: the master sends no step, and the step's RPC ignores an Enraged rage
+  (`SaltSpot.SyncSalt`).
 
 ## Dayan (26)
 
@@ -164,6 +174,6 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 ## Deildegast (30)
 
-- Its light chance rolls against 10 in 100 where other types roll against 25 (`GhostActivity.lightChance`), and its prop
-  chance against 85 where most roll against 100 (`GhostActivity.InteractWithARandomProp`).
+- Its door and light rolls are against 10 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`),
+  and its prop chance against 85 where others roll against 100 (`GhostActivity.InteractWithARandomProp`).
 - Its speed falls with the number of props it has moved (`GhostAI.movedProps`; **inferred**).

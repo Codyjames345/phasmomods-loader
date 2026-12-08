@@ -4,7 +4,11 @@
   "title": "PhasmoMods mod manifest",
   "description": "A mod's manifest.json, beside its DLL. The loader reads it with core/mod_manifest.h; sdk/README.md says what each field means. An unknown field is logged and ignored. The loader counts limits in UTF-8 bytes and an editor counts maxLength in characters, so text beyond ASCII can pass here and be refused at load: each field's description gives the limit in bytes.",
   "type": "object",
-  "required": ["id", "name", "author", "version", "description", "dll"],
+  "required": ["id", "name", "author", "version", "description"],
+  "oneOf": [
+    { "required": ["dll"] },
+    { "required": ["contentPackFor"], "properties": { "dependencies": { "maxItems": 0 } } }
+  ],
   "additionalProperties": true,
   "properties": {
     "$schema": {
@@ -50,6 +54,25 @@
       "pattern": "^(?![cC][oO][nN]\\.|[pP][rR][nN]\\.|[aA][uU][xX]\\.|[nN][uU][lL]\\.|[cC][oO][mM][1-9]\\.|[lL][pP][tT][1-9]\\.)[^\\u0000-\\u001f/\\\\:<>\"|?*]+\\.[dD][lL][lL]$",
       "maxLength": 80
     },
+    "contentPackFor": {
+      "type": "object",
+      "description": "The mod this content pack is data for, as SMAPI's ContentPackFor: the pack has no dll and no dependencies of its own, and that mod is a required dependency.",
+      "required": ["id"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The other mod's id.",
+          "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)?$",
+          "maxLength": 64
+        },
+        "minimumVersion": {
+          "type": "string",
+          "description": "The oldest version of it that will do, MAJOR.MINOR.PATCH. Without this, any version.",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        }
+      }
+    },
     "website": {
       "type": "string",
       "description": "An http or https address of at most 256 bytes, or empty.",
@@ -59,6 +82,11 @@
     "recordsVoice": {
       "type": "boolean",
       "description": "true when the mod keeps other players' speech in memory during a contract. The consent notice says so, naming the mod. The player agrees before the DLL loads, so a DLL that sets PM_MOD_RECORDS_VOICE under a manifest that does not say this stays off.",
+      "default": false
+    },
+    "developerOnly": {
+      "type": "boolean",
+      "description": "true when the mod is a tool for mod authors. With the developer setting off, the launcher.ini default for everyone, the mod is not offered, listed, loaded or synced anywhere, exactly as if it were not installed; a developer sets developer=1 in launcher.ini to see it.",
       "default": false
     },
     "dependencies": {

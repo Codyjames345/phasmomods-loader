@@ -26,6 +26,7 @@
 #include "fake_game.h"
 #include "game_api.h"
 #include "held.h"
+#include "icall_bridge.h"
 #include "log.h"
 #include "runtime.h"
 #include "utf16.h"
@@ -110,16 +111,66 @@ constexpr api::AnimatorParam<kTestParam> testParam{};
 void* g_sawAnimator = nullptr;
 int32_t g_sawId = 0;
 bool g_sawValue = false;
-void fake_set_bool_id(void* animator, int32_t id, bool value) {  // an icall takes no MethodInfo
+int g_setBoolCalls = 0;
+// Unity 6's Animator.SetBoolID_Injected: the animator's native pointer first. An icall takes no MethodInfo.
+void fake_set_bool_id(void* animator, int32_t id, bool value) {
+  ++g_setBoolCalls;
   g_sawAnimator = animator;
   g_sawId = id;
   g_sawValue = value;
 }
 
-// A managed object as far as the fields below reach: GhostAI.state at 0x40, GhostAI.agent at 0x48.
+pm::icall::ManagedSpanWrapper g_sawSpan{};
+// Unity 6's Shader.PropertyToID_Injected: the name as a span over its UTF-16 characters, by address.
+int32_t fake_property_to_id(pm::icall::ManagedSpanWrapper* name) {
+  g_sawSpan = *name;
+  return 77;
+}
+
+// Icalls of the other Unity 6 shapes, the test's own (optional, so the other tests bind without them): an array as a
+// span (Cloth.set_coefficients_Injected's shape), a List<T> as a BlittableListWrapper
+// (Cloth.SetSelfAndInterCollisionIndices_Injected's) and an engine object returned as an IntPtr GC handle
+// (AssetBundle.LoadFromFile_Internal_Injected's).
+inline constexpr const char* kSpanParams[] = {"IntPtr", "ref ManagedSpanWrapper"};
+inline constexpr pm::sdk::EntryDesc kTestSetValues{.key = "Test.SetValues", .kind = pm::sdk::Kind::Icall,
+                                                   .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+                                                   .name = "UnityEngine.Test::SetValues_Injected",
+                                                   .params = kSpanParams};
+constexpr api::Icall<kTestSetValues, void(api::Object, api::Object)> testSetValues{};
+inline constexpr const char* kListParams[] = {"IntPtr", "ref BlittableListWrapper"};
+inline constexpr pm::sdk::EntryDesc kTestSetList{.key = "Test.SetList", .kind = pm::sdk::Kind::Icall,
+                                                 .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+                                                 .name = "UnityEngine.Test::SetList_Injected", .params = kListParams};
+constexpr api::Icall<kTestSetList, void(api::Object, api::Object)> testSetList{};
+inline constexpr const char* kLoadParams[] = {"ref ManagedSpanWrapper"};
+inline constexpr pm::sdk::EntryDesc kTestLoad{.key = "Test.Load", .kind = pm::sdk::Kind::Icall,
+                                              .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+                                              .name = "UnityEngine.Test::Load_Injected", .type = "IntPtr",
+                                              .params = kLoadParams};
+constexpr api::Icall<kTestLoad, api::Object(api::Object)> testLoad{};
+
+pm::icall::ManagedSpanWrapper g_sawValues{};
+void fake_set_values(void*, pm::icall::ManagedSpanWrapper* values) { g_sawValues = *values; }
+pm::icall::BlittableListWrapper g_sawList{};
+int g_setListCalls = 0;
+void fake_set_list(void*, pm::icall::BlittableListWrapper* list) {
+  ++g_setListCalls;
+  g_sawList = *list;
+}
+intptr_t g_loadResult = 0;
+intptr_t fake_load(pm::icall::ManagedSpanWrapper*) { return g_loadResult; }
+
+// Unity 6's BindingsAllocator.FreeNativeOwnedMemory: frees what an engine function allocated for an array it handed
+// back.
+std::vector<void*> g_freed;
+void fake_free_native_owned(void* memory) { g_freed.push_back(memory); }
+
+// A managed object as far as the fields below reach: Object.m_CachedPtr at 0x10, GhostAI.state at 0x40,
+// GhostAI.agent at 0x48.
 struct FakeObject {
   alignas(8) uint8_t bytes[0x60] = {};
 };
+constexpr int32_t kCachedPtrOffset = 0x10;
 
 // Every entry this binary calls, except those `except` names, so bind can succeed.
 void fake_everything_but(const char* except) {
@@ -135,6 +186,9 @@ void fake_everything_but(const char* except) {
   g_levelInstance = nullptr;
   fake::static_field(map::LevelController_instance, &g_levelInstance, sizeof g_levelInstance, true);
   fake::icall(map::Animator_SetBoolID, reinterpret_cast<void*>(&fake_set_bool_id));
+  fake::icall(map::Shader_PropertyToID, reinterpret_cast<void*>(&fake_property_to_id));
+  fake::icall(map::BindingsAllocator_FreeNativeOwnedMemory, reinterpret_cast<void*>(&fake_free_native_owned));
+  if (std::string(except) != map::UnityObject_m_CachedPtr.key) fake::field(map::UnityObject_m_CachedPtr, kCachedPtrOffset);
   if (std::string(except) != map::Scene_JournalBookContent.key) fake::scene_fact(map::Scene_JournalBookContent);
   std::vector<std::string> layers(32);
   layers[0] = "Default";
@@ -201,9 +255,9 @@ void steering_needs_no_entry_of_the_mod() {
   phasmo::NavMeshAgent::steer(&agent, 1.0f, 0.0f);
   CHECK(fake::steer_asks().size() == 1);
   unsigned char code = 0;
-  fake::native_site(map::UnityPlayer_SteerSite, &code);
-  CHECK(fake::host()->game_entry(map::UnityPlayer_SteerSite.key) == nullptr);
-  CHECK(fake::host_entry(map::UnityPlayer_SteerSite.key) != nullptr);
+  fake::native_site(map::UnityPlayer_SteerDirectionCall, &code);
+  CHECK(fake::host()->game_entry(map::UnityPlayer_SteerDirectionCall.key) == nullptr);
+  CHECK(fake::host_entry(map::UnityPlayer_SteerDirectionCall.key) != nullptr);
 }
 
 // Before bind there is no host to ask.
@@ -221,7 +275,7 @@ void call_reaches_fake() {
   fake_everything_but("");
   CHECK(bound());
   int ghost = 0;
-  phasmo::GhostAI::UnAppear(&ghost);
+  phasmo::GhostAI::UnAppear(static_cast<void*>(&ghost));
   CHECK(g_sawGhost == &ghost);
   CHECK(g_sawMethod == nullptr);  // the fake's method info
   CHECK(phasmo::GhostAI::UnAppear.available());
@@ -242,7 +296,7 @@ void reference_set_uses_barrier() {
   CHECK(bound());
   FakeObject obj;
   int agent = 0;
-  phasmo::GhostAI::agent.set(&obj, &agent);
+  phasmo::GhostAI::agent.set(&obj, pm::api::Ref<pm::map::NavMeshAgent>::unchecked(&agent));
   CHECK(fake::barrier_writes() == 1);
   CHECK(phasmo::GhostAI::agent.get(&obj) == &agent);
 }
@@ -260,12 +314,15 @@ std::vector<std::string> required_keys() {
 }
 
 // Exactly the required entries this binary's code uses: GhostAI.LookAtPlayer, declared in GhostAI.h
-// and never called here, is not among them, nor the optional entries the tests call.
+// and never called here, is not among them, nor the optional entries the tests call. Object.m_CachedPtr is not
+// among them either: the host's bridge reads it for an icall, not the mod.
 void only_called_entries_are_required() {
-  CHECK((required_keys() == std::vector<std::string>{"Animator.SetBoolID", "Camera", "GhostAI", "GhostAI.UnAppear",
+  // BindingsAllocator.FreeNativeOwnedMemory: take_array, which a test here calls, frees through it.
+  CHECK((required_keys() == std::vector<std::string>{"Animator.SetBoolID", "BindingsAllocator.FreeNativeOwnedMemory",
+                                                     "Camera", "GhostAI", "GhostAI.UnAppear",
                                                      "GhostAI.agent", "GhostAI.state", "GhostState.hunting",
                                                      "Layer.PlayerView", "LevelController.instance",
-                                                     "Scene.JournalBookContent"}));
+                                                     "Scene.JournalBookContent", "Shader.PropertyToID"}));
   const char* const* first = nullptr;
   const char* const* again = nullptr;
   CHECK(api::used_required(&first) == api::used_required(&again) && first == again);  // kept, not rebuilt
@@ -332,7 +389,7 @@ void unresolved_required_call_does_nothing() {
   g_lines.clear();
   g_sawGhost = nullptr;
   int ghost = 0;
-  phasmo::GhostAI::UnAppear(&ghost);
+  phasmo::GhostAI::UnAppear(static_cast<void*>(&ghost));
   CHECK(g_sawGhost == nullptr);
   CHECK(count_logged("GhostAI.UnAppear is not available in this game build") == 1);
 }
@@ -560,14 +617,14 @@ void virtual_call_reaches_override() {
   void* derived[1] = {kDerivedClass};
   void* base[1] = {kGhostClass};
   g_sawGhost = g_overrideGhost = nullptr;
-  phasmo::GhostAI::UnAppear.virtual_call(derived);
+  phasmo::GhostAI::UnAppear.virtual_call(static_cast<void*>(derived));
   CHECK(g_overrideGhost == derived && g_sawGhost == nullptr);
   CHECK(g_overrideMethod != nullptr);  // the override's own method info
   g_overrideGhost = nullptr;
-  phasmo::GhostAI::UnAppear.virtual_call(base);  // no override: the declared body
+  phasmo::GhostAI::UnAppear.virtual_call(static_cast<void*>(base));  // no override: the declared body
   CHECK(g_sawGhost == base && g_overrideGhost == nullptr);
   g_sawGhost = nullptr;
-  phasmo::GhostAI::UnAppear(derived);  // a plain call is never virtual
+  phasmo::GhostAI::UnAppear(static_cast<void*>(derived));  // a plain call is never virtual
   CHECK(g_sawGhost == derived && g_overrideGhost == nullptr);
 }
 
@@ -642,7 +699,7 @@ void static_field_get_set() {
   CHECK(bound());
   int level = 0;
   CHECK(phasmo::LevelController::instance.get() == nullptr);
-  phasmo::LevelController::instance.set(&level);
+  phasmo::LevelController::instance.set(static_cast<void*>(&level));
   CHECK(g_levelInstance == &level);                         // in the class's static storage
   CHECK(fake::barrier_writes() == 1);                       // a reference goes through the write barrier
   CHECK(phasmo::LevelController::instance.get() == &level);
@@ -682,13 +739,152 @@ void static_field_unresolved_returns_default() {
   CHECK(g_lines.size() == 1);
 }
 
-void icall_reaches_fake() {
+// Unity 6's icalls take the engine object's native pointer where the managed extern declares IntPtr (the
+// metadata's "SetBoolID_Injected(IntPtr _unity_self, ...)"): the mod passes the Animator itself, and the host's bridge
+// (host/icall_bridge.h, which the fake publishes as the host does) passes its Object.m_CachedPtr, as the engine's own
+// MarshalledUnityObject.MarshalNotNull does.
+void icall_passes_the_native_pointer() {
   fake_everything_but("");
   CHECK(bound());
-  int animator = 0;
+  FakeObject animator;
+  void* native = reinterpret_cast<void*>(0x1234500);
+  std::memcpy(animator.bytes + kCachedPtrOffset, &native, sizeof native);
   CHECK(phasmo::Animator::SetBoolID.available());
+  g_setBoolCalls = 0;
   phasmo::Animator::SetBoolID(&animator, 42, true);
-  CHECK(g_sawAnimator == &animator && g_sawId == 42 && g_sawValue);
+  CHECK(g_setBoolCalls == 1 && g_sawAnimator == native && g_sawId == 42 && g_sawValue);
+}
+
+// The engine object behind a managed one is gone (destroyed: its cached pointer is 0), or there is no object:
+// the engine's own wrapper would throw, so the call is not made and the wrapper answers R{}.
+void icall_without_a_native_object_is_not_called() {
+  fake_everything_but("");
+  CHECK(bound());
+  FakeObject destroyed;  // m_CachedPtr 0
+  g_setBoolCalls = 0;
+  phasmo::Animator::SetBoolID(&destroyed, 42, true);
+  phasmo::Animator::SetBoolID(nullptr, 42, true);
+  CHECK(g_setBoolCalls == 0);
+}
+
+// Without Object.m_CachedPtr in this build no native pointer can be read, so nothing that needs one is called. The
+// field is the host's to read, so a mod calling an icall never requires it.
+void icall_without_the_cached_pointer_entry_is_not_called() {
+  fake_everything_but(map::UnityObject_m_CachedPtr.key);
+  std::string missing;
+  api::bind(fake::host(), missing);
+  CHECK(missing.find("Object.m_CachedPtr") == std::string::npos);
+  FakeObject animator;
+  void* native = reinterpret_cast<void*>(0x1234500);
+  std::memcpy(animator.bytes + kCachedPtrOffset, &native, sizeof native);
+  g_setBoolCalls = 0;
+  phasmo::Animator::SetBoolID(&animator, 42, true);
+  CHECK(g_setBoolCalls == 0);
+}
+
+// A string goes to an icall whose extern declares "ref ManagedSpanWrapper" as the engine's own wrapper builds it
+// (Shader.PropertyToID, decompiled): the span's begin is the string's UTF-16 characters and its length their count,
+// and a null string is the empty span {null, 0}.
+void icall_passes_a_string_as_a_span() {
+  fake_everything_but("");
+  CHECK(bound());
+  void* name = fake::host()->string_new("_Color");
+  CHECK(phasmo::Shader::PropertyToID(api::Object::unchecked(name)) == 77);
+  CHECK(g_sawSpan.length == 6);
+  CHECK(g_sawSpan.begin && std::u16string_view(static_cast<const char16_t*>(g_sawSpan.begin), 6) == u"_Color");
+  CHECK(phasmo::Shader::PropertyToID(api::Object{}) == 77);
+  CHECK(g_sawSpan.begin == nullptr && g_sawSpan.length == 0);
+}
+
+// An array goes to a "ref ManagedSpanWrapper" param as the engine's own Material.SetFloatArray passes one
+// (decompiled): the first element and the array's Length.
+void icall_passes_an_array_as_a_span() {
+  fake_everything_but("");
+  fake::icall_code(kTestSetValues, pm::icall::bridge<kTestSetValues>(reinterpret_cast<void*>(&fake_set_values)));
+  CHECK(bound());
+  FakeObject cloth;
+  void* native = reinterpret_cast<void*>(0x1234500);
+  std::memcpy(cloth.bytes + kCachedPtrOffset, &native, sizeof native);
+  void* values = fake::host()->array_new("Camera", 3);
+  testSetValues(&cloth, api::Object::unchecked(values));
+  CHECK(g_sawValues.length == 3 && g_sawValues.begin == fake::host()->array_data(values));
+}
+
+// A List<T> goes to a "ref BlittableListWrapper" param as the engine's own ParticleSystem.SetCustomParticleData
+// passes one (decompiled): the backing array's first element and Length, flags 0, and the list's Count. A null list is
+// the empty wrapper; an object that is no list is not passed, and nothing is called.
+void icall_passes_a_list_as_a_list_wrapper() {
+  fake_everything_but("");
+  fake::icall_code(kTestSetList, pm::icall::bridge<kTestSetList>(reinterpret_cast<void*>(&fake_set_list)));
+  CHECK(bound());
+  FakeObject cloth;
+  void* native = reinterpret_cast<void*>(0x1234500);
+  std::memcpy(cloth.bytes + kCachedPtrOffset, &native, sizeof native);
+  void* list = fake::value_list({4, 5, 6});
+  g_setListCalls = 0;
+  testSetList(&cloth, api::Object::unchecked(list));
+  CHECK(g_setListCalls == 1);
+  CHECK(g_sawList.arrayWrapper.data == fake::host()->array_data(fake::host()->list_items(list)));
+  CHECK(g_sawList.arrayWrapper.size == 3 && g_sawList.arrayWrapper.updateFlags == 0 && g_sawList.listSize == 3);
+  testSetList(&cloth, api::Object{});
+  CHECK(g_setListCalls == 2 && !g_sawList.arrayWrapper.data && g_sawList.listSize == 0);
+  void* notAList = fake::host()->string_new("x");
+  testSetList(&cloth, api::Object::unchecked(notAList));
+  CHECK(g_setListCalls == 2);
+}
+
+// An icall whose entry's type is IntPtr returns an engine object as Unity 6 does, a GC handle: the wrapper answers the
+// managed object behind it, whichever kind of handle the engine gave, and null for 0.
+void icall_returns_the_object_behind_a_handle() {
+  fake_everything_but("");
+  fake::icall_code(kTestLoad, pm::icall::bridge<kTestLoad>(reinterpret_cast<void*>(&fake_load)));
+  CHECK(bound());
+  FakeObject bundle;
+  void* path = fake::host()->string_new("a.bundle");
+  g_loadResult = fake::engine_handle(&bundle);
+  CHECK(testLoad(api::Object::unchecked(path)).raw() == &bundle);
+  g_loadResult = fake::engine_handle(&bundle, true);
+  CHECK(testLoad(api::Object::unchecked(path)).raw() == &bundle);
+  g_loadResult = 0;
+  CHECK(!testLoad(api::Object::unchecked(path)).raw());
+}
+
+// An array an engine function hands back in an out BlittableArrayWrapper (Cloth.get_vertices_Injected's shape) is
+// read as the engine's own BlittableArrayWrapper.Unmarshal reads it (6000.0.71f1's player assembly): flags 1 and 2
+// are the elements at `data`; flags 3 is memory the engine owns, whose first field points to the elements, freed
+// after the copy by BindingsAllocator.FreeNativeOwnedMemory; flags 0 (nothing written), 4 (empty) and 5 (null) give
+// no elements. The wrapper is emptied, so a second take frees nothing twice.
+void take_array_reads_every_kind_of_wrapper() {
+  struct V3 {
+    float x, y, z;
+  };
+  fake_everything_but("");
+  CHECK(bound());
+  g_freed.clear();
+  V3 elements[2] = {{1, 2, 3}, {4, 5, 6}};
+
+  api::BlittableArrayWrapper given{elements, 2, 1};
+  std::vector<V3> got = api::take_array<V3>(given);
+  CHECK(got.size() == 2 && got[0].x == 1 && got[1].z == 6);
+  CHECK(given.data == nullptr && given.size == 0 && given.updateFlags == 0);
+  given = {elements, 1, 2};
+  CHECK(api::take_array<V3>(given).size() == 1);
+  CHECK(g_freed.empty());
+
+  struct NativeOwned {
+    void* data;
+  } owned{elements};
+  given = {&owned, 2, 3};
+  got = api::take_array<V3>(given);
+  CHECK(got.size() == 2 && got[1].y == 5);
+  CHECK(g_freed.size() == 1 && g_freed[0] == &owned);
+  CHECK(api::take_array<V3>(given).empty() && g_freed.size() == 1);
+
+  for (int32_t flags : {0, 4, 5}) {
+    given = {elements, 2, flags};
+    CHECK(api::take_array<V3>(given).empty());
+  }
+  CHECK(g_freed.size() == 1);
 }
 
 
@@ -828,7 +1024,14 @@ int main() {
   held_uses_contract_handles();
   static_field_get_set();
   static_field_unresolved_returns_default();
-  icall_reaches_fake();
+  icall_passes_the_native_pointer();
+  icall_without_a_native_object_is_not_called();
+  icall_without_the_cached_pointer_entry_is_not_called();
+  icall_passes_a_string_as_a_span();
+  icall_passes_an_array_as_a_span();
+  icall_passes_a_list_as_a_list_wrapper();
+  icall_returns_the_object_behind_a_handle();
+  take_array_reads_every_kind_of_wrapper();
   missing_scene_path_is_null_and_logged_once();
   scene_path_found_and_kept_per_scene();
   misses_say_what_failed();

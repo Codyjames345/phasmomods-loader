@@ -5,7 +5,9 @@
 // keeps its real name. Notes read from decompiled code are from build 25811160.
 
 #include "entry.h"
+#include "Equipment.h"
 #include "game_api.h"
+#include "UnityObject.h"
 #include "UnityRendering.h"
 
 namespace pm::map {
@@ -13,7 +15,8 @@ namespace pm::map {
 /// A candle or lantern (Assembly-CSharp, global namespace), an Equipment: Firelight from the store,
 /// whose Equipment.storeItem gives its tier, and the level's own candles, which have none. Decompiled.
 inline constexpr pm::sdk::EntryDesc Candle{.key = "Candle", .confidence = pm::sdk::Confidence::Decompiled,
-                                           .name = "Candle", .assembly = "Assembly-CSharp", .ns = ""};
+                                           .name = "Candle", .assembly = "Assembly-CSharp", .ns = "",
+                                           .base = &Equipment};
 
 /// The candle's flames, a CandleObject[]: Candle.UseNetworked lights or puts out each one's
 /// FireSource and sets its wax, and its Update melts the wax. Decompiled.
@@ -53,7 +56,8 @@ inline constexpr pm::sdk::EntryDesc CandleObject_fireSource{
 /// A candelabra of the level (Assembly-CSharp, global namespace), a MonoBehaviour holding candles.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc Candlebra{.key = "Candlebra", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "Candlebra", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "Candlebra", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &MonoBehaviour};
 
 /// Its candles, a Candle[]: its Start listens to each one's lighting and putting out and sets its
 /// own light by how many burn. Decompiled.
@@ -83,7 +87,7 @@ struct Candle {
   static constexpr pm::api::Type<pm::map::Candle> type{};
   /// Its flames, a CandleObject[]: candleObjects.get(candle), read as a pm::api::RefArray. Unresolved:
   /// null.
-  static constexpr pm::api::Field<pm::map::Candle_candleObjects, void*> candleObjects{};
+  static constexpr pm::api::Field<pm::map::Candle_candleObjects, pm::api::Object> candleObjects{};
   /// The wax's glow while lit: candleEmissionColor.get(candle). Unresolved: all zero.
   static constexpr pm::api::Field<pm::map::Candle_candleEmissionColor, Color> candleEmissionColor{};
   /// Seconds left to burn: candleDuration.get(candle), .set(candle, s). Unresolved: 0.
@@ -93,9 +97,9 @@ struct Candle {
 /// One flame of a candle. `object` below is the CandleObject.
 struct CandleObject {
   /// Its wax, a MeshRenderer[]: candleRend.get(object), read as a pm::api::RefArray. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::CandleObject_candleRend, void*> candleRend{};
+  static constexpr pm::api::Field<pm::map::CandleObject_candleRend, pm::api::Object> candleRend{};
   /// Its FireSource: fireSource.get(object). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::CandleObject_fireSource, void*> fireSource{};
+  static constexpr pm::api::Field<pm::map::CandleObject_fireSource, pm::api::Object> fireSource{};
 };
 
 /// A candelabra. `candelabra` below is the Candlebra.
@@ -103,9 +107,9 @@ struct Candlebra {
   /// The Candlebra type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::Candlebra> type{};
   /// Its candles, a Candle[]: allCandles.get(candelabra), read as a pm::api::RefArray. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Candlebra_allCandles, void*> allCandles{};
+  static constexpr pm::api::Field<pm::map::Candlebra_allCandles, pm::api::Object> allCandles{};
   /// Its Light: lightSource.get(candelabra). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Candlebra_lightSource, void*> lightSource{};
+  static constexpr pm::api::Field<pm::map::Candlebra_lightSource, pm::api::Object> lightSource{};
 };
 
 /// @}

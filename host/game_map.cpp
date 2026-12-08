@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "code_memory.h"
 #include "game_enums.h"
 #include "game_api.h"
+#include "icall_bridge.h"
 #include "il2cpp.h"
 #include "code.h"
 #include "image.h"
@@ -93,7 +95,9 @@ void publish_one(size_t i) {
     // keeps a call through the entry from ever reaching it.
     case sdk::Kind::Code:
     case sdk::Kind::Export: e.code = r.rva ? reinterpret_cast<void*>(base + r.rva) : nullptr; break;
-    case sdk::Kind::Icall: e.code = reinterpret_cast<void*>(r.address); break;
+    // What a mod calls: the engine's function, or its bridge where the running engine takes other arguments than the
+    // managed extern (host/icall_bridge.h).
+    case sdk::Kind::Icall: e.code = icall::code_for(*r.desc, reinterpret_cast<void*>(r.address)); break;
     case sdk::Kind::Inflated:  // the instance the runtime made: its class, MethodInfo and code
       e.klass = r.inflatedClass;
       e.method = r.inflatedMethod;
@@ -196,7 +200,8 @@ std::string build_and_resolve(void* gameAssembly, void* unityPlayer, void* stopE
   const char* stopped = nullptr;
   const std::function<bool()> proceed = [&] { return !(stopped = stop_reason(stopEvent, deadline)); };
   const auto base = reinterpret_cast<uintptr_t>(gameAssembly);
-  if (!sdk::load_runtime(api, base, sdk::assemblies_of(map::kAllEntries), g_model, proceed))
+  if (!sdk::load_runtime(api, base, sdk::assemblies_of(map::kAllEntries), g_model, proceed,
+                         sdk::optional_assemblies_of(map::kAllEntries)))
     return stopped ? stopped : "the runtime's metadata could not be read";
   if (const char* why = stop_reason(stopEvent, deadline)) return why;
   // The loaded module's own memory, only read.
@@ -246,25 +251,39 @@ bool resolve(void* gameAssembly, void* unityPlayer, void* stopEvent, unsigned lo
   return failure.empty();
 }
 
+void* native_object(const void* obj) {
+  const PmGameEntry* e = entry(map::UnityObject_m_CachedPtr.key);
+  if (!obj || !e) return nullptr;
+  void* native = nullptr;
+  std::memcpy(&native, static_cast<const char*>(obj) + e->offset, sizeof native);
+  return native;
+}
+
 void resolve_icalls() {
   try {
+    // Only icalls whose declaration the map's resolution proved wait here (sdk::checked_at_startup): what is left is
+    // the engine's code under the name.
     std::vector<size_t> pending;
-    std::vector<const sdk::EntryDesc*> entries;
     for (size_t i = 0; i < g_resolution.results.size(); ++i)
-      if (sdk::checked_at_startup(g_resolution.results[i]) && g_resolution.results[i].desc->kind == sdk::Kind::Icall) {
+      if (sdk::checked_at_startup(g_resolution.results[i]) && g_resolution.results[i].desc->kind == sdk::Kind::Icall)
         pending.push_back(i);
-        entries.push_back(g_resolution.results[i].desc);
-      }
     if (pending.empty() || g_published.size() != g_resolution.results.size()) return;
     const sdk::IcallLookup lookup = [](const char* name) -> const void* {
       return g_resolveIcall ? g_resolveIcall(name) : nullptr;
     };
-    sdk::Resolution icalls = sdk::resolve(entries, sdk::GameModel{}, nullptr, lookup);
+    const bool cachedPtr = entry(map::UnityObject_m_CachedPtr.key) != nullptr;
     size_t resolved = 0;
-    for (size_t k = 0; k < pending.size(); ++k) {
-      sdk::Result& r = g_resolution.results[pending[k]];
-      r = std::move(icalls.results[k]);
-      publish_one(pending[k]);
+    for (const size_t i : pending) {
+      sdk::Result& r = g_resolution.results[i];
+      r = sdk::resolve_icall(r, lookup);
+      // A bridge that passes a Unity object reads its Object.m_CachedPtr: without that field, the call could never
+      // be made, so the entry is missing rather than published to do nothing.
+      if (r.status == sdk::Status::Resolved && !cachedPtr && icall::needs_bridge(*r.desc) &&
+          icall::takes_native_object(*r.desc)) {
+        r.status = sdk::Status::Missing;
+        r.detail = "Object.m_CachedPtr unresolved";
+      }
+      publish_one(i);
       if (r.status == sdk::Status::Resolved) ++resolved;
       else PM_LOG("game map: %s %s (%s)", sdk::status_word(r.status), r.desc->key, r.detail.c_str());
     }
@@ -485,6 +504,15 @@ namespace pm::gamemap {
 const PmGameEntry* mod_entry(const char* key) {
   const PmGameEntry* e = entry(key);
   return e && e->kind != PM_ENTRY_EXPORT && e->kind != PM_ENTRY_NATIVE_SITE ? e : nullptr;
+}
+
+void* instance_class(const char* key) {
+  const PmGameEntry* e = entry(key);
+  if (!e) return nullptr;
+  if (e->kind == PM_ENTRY_TYPE) return e->klass;
+  const auto it = g_index.find(key);
+  return e->kind == PM_ENTRY_METHOD && g_resolution.results[it->second].desc->kind == sdk::Kind::Inflated ? e->klass
+                                                                                                             : nullptr;
 }
 
 }  // namespace pm::gamemap

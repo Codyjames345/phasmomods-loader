@@ -1,5 +1,7 @@
 // Offline tests for which mods the host finds (host/mods.cpp find), that it loads no DLL until a mod starts, which versions
-// of the host contract it accepts, and which mods it starts. Run: build\mods_test.exe
+// of the host contract it accepts, which mods it starts, and which content packs each framework sees (packs_for,
+// pack_failed). Run: build\mods_test.exe
+#include <algorithm>
 #include <windows.h>
 
 #include <filesystem>
@@ -12,6 +14,7 @@
 #include "log.h"
 #include "mod_session.h"
 #include "mods.h"
+#include "pack_files.h"
 #include "quiet_load.h"
 
 #include "check.h"
@@ -42,10 +45,11 @@ bool logged(const std::string& text) {
 
 // Same major and a minor no newer than the host's: accepted. Anything else: refused.
 void api_versions() {
-  constexpr uint32_t host = (2u << 16) | 3u;
-  CHECK(pm_api_compatible(host, (2u << 16) | 3u));
+  constexpr uint32_t host = (2u << 16) | 4u;
+  CHECK(pm_api_compatible(host, (2u << 16) | 4u));
+  CHECK(pm_api_compatible(host, (2u << 16) | 3u));  // a mod built for 2.3 still loads
   CHECK(pm_api_compatible(host, (2u << 16) | 0u));
-  CHECK(!pm_api_compatible(host, (2u << 16) | 4u));
+  CHECK(!pm_api_compatible(host, (2u << 16) | 5u));
   CHECK(!pm_api_compatible(host, (1u << 16) | 0u));
   CHECK(!pm_api_compatible(host, (3u << 16) | 0u));
   CHECK(!pm_api_compatible(host, 1u));  // version 1 had no major number
@@ -63,12 +67,13 @@ pm::modlist::Manifest fake_manifest(const std::string& id = "fake-mod") {
 }
 pm::mods::Installed fake_install(const char* dll, const std::string& id = "fake-mod") { return {{{dll, fake_manifest(id)}}, {}}; }
 
-// The game entries a fake host has resolved: only those named in g_resolved.
-std::vector<std::string> g_resolved;
+// The game entries a fake host has resolved: only those named in g_resolved, each a method unless g_icalls names it.
+std::vector<std::string> g_resolved, g_icalls;
 const PmGameEntry kEntry{PM_ENTRY_METHOD};
+const PmGameEntry kIcallEntry{PM_ENTRY_ICALL};
 const PmGameEntry* game_entry(const char* key) {
   for (const std::string& k : g_resolved)
-    if (k == key) return &kEntry;
+    if (k == key) return std::find(g_icalls.begin(), g_icalls.end(), k) != g_icalls.end() ? &kIcallEntry : &kEntry;
   return nullptr;
 }
 
@@ -89,12 +94,12 @@ void mod_with_unresolved_requirement_stays_off(const fs::path& data) {
         pm::mods::installed()[0].entries == (std::vector<std::string>{"Camera", "GhostAI.UnAppear"}));
   CHECK(pm::mods::started_ids().empty());
   CHECK(logged("mods: fake-mod stays off: it needs game entries this game build lacks (GhostAI.UnAppear)"));
-  CHECK(pm::mods::off_reason("fake-mod") == "This game build lacks GhostAI.UnAppear");
+  CHECK(pm::mods::off_reason("fake-mod") == "Needs GhostAI.UnAppear, which this game version lacks");
   g_resolved = {};
   g_lines.clear();
   pm::mods::start(&api, {"fake-mod"});
   CHECK(logged("mods: fake-mod stays off: it needs game entries this game build lacks (Camera, GhostAI.UnAppear)"));
-  CHECK(pm::mods::off_reason("fake-mod") == "This game build lacks Camera and 1 more");
+  CHECK(pm::mods::off_reason("fake-mod") == "Needs Camera and 1 more, which this game version lacks");
 
   // Every entry resolved, but one is a method whose calls the host could not track: the mod stays off.
   g_resolved = {"Camera", "GhostAI.UnAppear"};
@@ -124,7 +129,7 @@ size_t g_mark = 0;
 int g_content = 0;
 std::vector<std::string> g_order;
 bool g_runningWhileWithdrawing = false, g_stoppedBeforeCleanup = false;
-void begin_mod() {
+void begin_mod(const std::string& = {}) {
   CHECK(pm::hooks::create(reinterpret_cast<void*>(&target_answer), reinterpret_cast<void*>(&detour_target),
                           reinterpret_cast<void**>(&g_target_original), "target"));
   CHECK(pm::hooks::enable_all());
@@ -176,10 +181,172 @@ void suspend_and_resume_in_a_room(const fs::path& data) {
   CHECK(target_answer(1) == 2);
 }
 
+// The host refused content the mod registered during its start (a ghost while custom content is off, say): the host keeps
+// the mod off itself, whatever its pmmod_start answered, so no mod has to check what its registrations returned. Its
+// hooks and content from that start come out, and the log says why.
+std::string g_refusal;
+bool g_endedStarted = true;
+// The fake mod's entry in the host contract's mod_entry, found by its id among every installed mod (the list ends at the
+// first index the host refuses); flags 0xFFFFFFFF when it is not listed.
+uint32_t fake_entry_flags() {
+  for (int32_t i = 0; i < 64; ++i) {
+    PmModEntry e{};
+    e.size = sizeof e;
+    if (!pm::mods::entry(i, &e)) break;
+    if (e.id && std::string(e.id) == "fake-mod") return e.flags;
+  }
+  return 0xFFFFFFFFu;
+}
+std::string fake_entry_reason() {
+  for (int32_t i = 0; i < 64; ++i) {
+    PmModEntry e{};
+    e.size = sizeof e;
+    if (!pm::mods::entry(i, &e)) break;
+    if (e.id && std::string(e.id) == "fake-mod") return e.offReason ? e.offReason : "";
+  }
+  return "<not listed>";
+}
+
+void refused_content_keeps_the_mod_off(const fs::path& data) {
+  pm::log::set_sink(&capture, "");
+  g_mark = pm::hooks::mark();
+  pm::mods::set_installed(data, fake_install(PM_FAKE_MOD));
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  g_resolved = {"Camera", "GhostAI.UnAppear"};
+  pm::mods::Group group;
+  group.begin = &begin_mod;
+  group.refusal = [] { return g_refusal; };
+  group.end = [](bool started) {
+    g_endedStarted = started;
+    if (!started) g_content = 0;
+  };
+  g_refusal = "the ghost \"a.b\" is refused: custom content is off: its hooks on the game could not be made";
+  g_content = 0;
+  g_lines.clear();
+  pm::mods::start(&api, {"fake-mod"}, group);
+  CHECK(pm::mods::started_ids().empty() && !pm::mods::started("fake-mod"));
+  // The manifest's name, the Mods panel's, whether or not the mod runs (the host contract's mod_name).
+  CHECK(pm::mods::name_of("fake-mod") && std::string(pm::mods::name_of("fake-mod")) == "Fake Mod");
+  CHECK(!pm::mods::name_of("not-installed") && !pm::mods::name_of(nullptr));
+  CHECK(!g_endedStarted && g_content == 0 && target_answer(1) == 2);
+  CHECK(logged("mods: fake-mod stays off: the host refused its content (the ghost \"a.b\" is refused: custom content is off"));
+  CHECK(pm::mods::off_reason("fake-mod") == "It did not start. mods.log says why");
+  // The host contract's mod_entry lists it, off, with the same reason the Mods panel shows.
+  CHECK(fake_entry_flags() == 0 && fake_entry_reason() == "It did not start. mods.log says why");
+  {
+    PmModEntry tooSmall{};
+    tooSmall.size = sizeof(uint32_t);  // no room even for the id
+    CHECK(!pm::mods::entry(0, &tooSmall) && !pm::mods::entry(0, nullptr) && !pm::mods::entry(-1, &tooSmall));
+  }
+
+  g_refusal.clear();  // nothing refused: it starts
+  pm::mods::start(&api, {"fake-mod"}, group);
+  CHECK(pm::mods::started("fake-mod") && g_endedStarted && target_answer(1) == 102);
+  CHECK((fake_entry_flags() & PM_MOD_ENTRY_STARTED) != 0 && fake_entry_reason().empty());
+  pm::mods::stop_all();
+  pm::hooks::rollback_to(g_mark);
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Any failure of the host's during a mod's start keeps it off, whatever its pmmod_start answered: a hook that could not be
+// made, and a host call that failed (here mod_started, standing in for one), each logged with why.
+bool g_failCall = false;
+bool failing_mod_started(const char*) {
+  if (g_failCall) pm::mods::start_error("the service a.b is already registered");
+  return false;
+}
+void host_failures_in_a_start_keep_the_mod_off(const fs::path& data) {
+  pm::log::set_sink(&capture, "");
+  g_mark = pm::hooks::mark();
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  api.mod_started = &failing_mod_started;
+  g_resolved = {"Camera", "GhostAI.UnAppear"};
+
+  // A hook made in the start (the group's begin stands in for the mod) has no target.
+  pm::mods::set_installed(data, fake_install(PM_FAKE_MOD));
+  pm::mods::Group group;
+  group.begin = [](const std::string& id) {
+    CHECK(id == "fake-mod");
+    CHECK(!pm::hooks::create(nullptr, reinterpret_cast<void*>(&detour_target), nullptr, "lost"));
+  };
+  g_lines.clear();
+  pm::mods::start(&api, {"fake-mod"}, group);
+  CHECK(!pm::mods::started("fake-mod"));
+  CHECK(logged("mods: fake-mod stays off: a hook could not be made (lost has no target)"));
+  CHECK(pm::mods::off_reason("fake-mod") == "It did not start. mods.log says why");
+  pm::mods::start(&api, {"fake-mod"});  // a start with no failure, after one: it starts
+  CHECK(pm::mods::started("fake-mod"));
+  pm::mods::stop_all();
+
+  // A host call that failed during the start, of a mod that asks the host whether another mod runs.
+  pm::mods::set_installed(data, {{{PM_FAKE_MOD_OPTIONAL, fake_manifest("fake-optional")}}, {}});
+  g_failCall = true;
+  g_lines.clear();
+  pm::mods::start(&api, {"fake-optional"});
+  CHECK(!pm::mods::started("fake-optional"));
+  CHECK(logged("mods: fake-optional stays off: a call to the host failed (the service a.b is already registered)"));
+  g_failCall = false;
+  pm::mods::start_error("outside a start");  // counts for nothing
+  pm::mods::start(&api, {"fake-optional"});
+  CHECK(pm::mods::started("fake-optional"));
+  pm::mods::stop_all();
+  pm::hooks::rollback_to(g_mark);
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Content the host drops once every mod has started keeps its owner off: the mods start again without it, and again while
+// that drops more (a ghost whose evidence came from the mod just left off), until nothing is dropped.
+void dropped_content_keeps_its_owner_off(const fs::path& data) {
+  pm::log::set_sink(&capture, "");
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  api.mod_started = &pm::mods::started;  // fake-optional asks it as it starts
+  g_resolved = {"Camera", "GhostAI.UnAppear"};
+  pm::mods::set_installed(data, {{{PM_FAKE_MOD_OPTIONAL, fake_manifest("fake-optional")}, {PM_FAKE_MOD, fake_manifest()}}, {}});
+  const std::vector<std::string> both{"fake-mod", "fake-optional"};
+  pm::mods::start(&api, both);
+  CHECK(pm::mods::started("fake-mod") && pm::mods::started("fake-optional"));
+  int round = 0;
+  std::vector<std::vector<std::string>> restarted;
+  g_lines.clear();
+  pm::mods::settle(
+      both,
+      [&]() -> std::vector<pm::mods::Dropped> {
+        ++round;
+        if (round == 1)  // one owned by nobody, one by a mod not running: neither is anyone's to keep off
+          return {{"fake-mod", "the ghost \"fake-mod.a\" is dropped: no mod that started registered its evidence \"x.e\""},
+                  {"", "rules on \"x.g\" are dropped: no mod that started registered that ghost"},
+                  {"nobody", "the ghost \"nobody.n\" is dropped"}};
+        if (round == 2) return {{"fake-optional", "the ghost \"fake-optional.b\" is dropped: its evidence went with fake-mod"}};
+        return {};
+      },
+      [&](const std::vector<std::string>& ids) {
+        restarted.push_back(ids);
+        pm::mods::restart(&api, ids, {}, {});
+      });
+  CHECK(round == 3 && restarted.size() == 2);
+  CHECK(restarted.size() == 2 && restarted[0] == std::vector<std::string>{"fake-optional"} && restarted[1].empty());
+  CHECK(!pm::mods::started("fake-mod") && !pm::mods::started("fake-optional"));
+  CHECK(logged("mods: fake-mod stays off: the host dropped its content (the ghost \"fake-mod.a\" is dropped"));
+  CHECK(logged("mods: fake-optional stays off: the host dropped its content (the ghost \"fake-optional.b\""));
+  CHECK(!logged("mods: nobody stays off"));
+  CHECK(pm::mods::off_reason("fake-mod") == "It did not start. mods.log says why" &&
+        pm::mods::off_reason("fake-optional") == "It did not start. mods.log says why");
+  pm::mods::start(&api, both);  // a later start tries them again
+  CHECK(pm::mods::started("fake-mod") && pm::mods::off_reason("fake-mod").empty());
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
 // A mod built against an older minor version of contract 2 (`minor`, from `dll`) loads and starts in
-// the 2.2 host: the contract only grew at the end.
+// the 2.8 host: the contract only grew at the end.
 void older_minor_still_loads(const fs::path& data, const char* dll, uint32_t minor) {
-  CHECK(PMMOD_API_VERSION == ((2u << 16) | 2u));
+  CHECK(PMMOD_API_VERSION == ((2u << 16) | 8u));
   pm::log::set_sink(&capture, "");
   g_lines.clear();
   pm::mods::set_installed(data, fake_install(dll));
@@ -199,6 +366,38 @@ void mod_built_for_2_0_still_loads(const fs::path& data) { older_minor_still_loa
 
 // Contract 2.2 added the content functions at the end; a 2.1 mod never reaches them.
 void mod_built_for_2_1_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_1, 1); }
+
+// Contract 2.3 added PM_GHOST_NO_MIMIC_COPY; a 2.2 mod (the released contract) still loads.
+void mod_built_for_2_2_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_2, 2); }
+
+// Contract 2.7 added log_level at the end of PmHostApi; a 2.6 mod never reaches it.
+void mod_built_for_2_6_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_6, 6); }
+
+// Contract 2.8 added nothing to PmHostApi; a 2.7 mod loads as before.
+void mod_built_for_2_7_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_7, 7); }
+
+// An engine function (icall) takes its managed extern's arguments in every contract: the host bridges each to what the
+// running engine's bindings declare (host/icall_bridge.h), so a mod built before Unity 6 gets the same icall entries
+// as one built for it, and starts.
+void mod_built_before_unity6_gets_icalls(const fs::path& data) {
+  pm::log::set_sink(&capture, "");
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  g_resolved = {"Camera", "GhostAI.UnAppear"};
+  g_icalls = {"GhostAI.UnAppear"};  // the fake mod's requirement, answered as an icall here
+
+  for (const char* built : {PM_FAKE_MOD_2_7, PM_FAKE_MOD}) {
+    g_lines.clear();
+    pm::mods::set_installed(data, fake_install(built));
+    pm::mods::start(&api, {"fake-mod"});
+    CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-mod"});
+    CHECK(!logged("icall"));
+    pm::mods::stop_all();
+  }
+  g_icalls.clear();
+  pm::log::set_sink(nullptr, nullptr);
+}
 
 // A mod exporting the new names loads and logs nothing about them.
 void loads_mod_with_new_exports(const fs::path& data) {
@@ -260,7 +459,8 @@ void manifest_id_must_match_dll(const fs::path& data) {
 }
 
 // A DLL that is not a mod, and one that is not there, stay off with a reason and stop nothing. Refused at load, a mod that
-// requires it reads as needing a mod that did not start, not as one that is not installed, and is never loaded itself.
+// requires it reads as needing a mod that did not start, not as one that is not installed; channels are settled across
+// every planned mod first, so its own DLL maps, but it never starts.
 // A refusal lasts: the next start does not try that DLL again, and its row says why even with the mod unticked.
 void a_dll_that_cannot_run_is_refused_with_a_reason(const fs::path& data, const fs::path& root) {
   const fs::path notADll = root / "copies" / "NotADll.dll";
@@ -292,7 +492,7 @@ void a_dll_that_cannot_run_is_refused_with_a_reason(const fs::path& data, const 
   CHECK(logged("mods: not-a-dll stays off: its DLL could not be loaded (Windows error 193)"));
   CHECK(pm::mods::off_reason("not-there") == "DLL could not be loaded");
   CHECK(pm::mods::off_reason("fake-optional") == "Depends on Bad Mod, which contains an error. Please check mods.log.");
-  CHECK(GetModuleHandleW(neverLoaded.c_str()) == nullptr);
+  CHECK(GetModuleHandleW(neverLoaded.c_str()) != nullptr);  // the channel pass loaded it; it never started
   pm::mods::stop_all();
   // The file is now a good DLL, and the refusal still stands until the game restarts: loaded or not, it is not tried again.
   CHECK(fs::copy_file(PM_FAKE_MOD_PLAIN, notADll, fs::copy_options::overwrite_existing, error));
@@ -306,7 +506,219 @@ void a_dll_that_cannot_run_is_refused_with_a_reason(const fs::path& data, const 
   pm::log::set_sink(nullptr, nullptr);
 }
 
-// One id found twice is one mod: the second stays off, named, before any DLL could say so.
+// A content pack (core/pack_files.h) reaches the host as a ".pack" copy with its manifest, string table and
+// assets beside it, which is what its build is read from. The manifest parses as a pack: contentPackFor, no DLL.
+pm::modlist::Manifest pack_manifest(const std::string& id, const std::string& framework) {
+  pm::modlist::Manifest m;
+  m.id = id;
+  m.name = "Fake Pack";
+  m.author = "Someone";
+  m.version = "1.0.0";
+  m.description = "D";
+  m.contentPackFor = framework;  // is_pack(), and the framework as a required dependency, as the parser leaves them
+  m.dependencies = {{framework, "", true}};
+  return m;
+}
+fs::path fake_pack(const fs::path& root, const std::wstring& stem) {
+  const fs::path pack = root / "packs" / (stem + L".pack");
+  write(pack, "");
+  write(pack.parent_path() / (stem + L".json"),
+        R"({"id":"someone.pack","name":"Fake Pack","author":"Someone","version":"1.0.0","description":"D","contentPackFor":{"id":"fake-mod"}})");
+  write(pack.parent_path() / (stem + L".i18n.json"), R"({"clip.one":"One"})");
+  write(pack.parent_path() / (stem + L".assets") / "clip.txt", "one");
+  return pack;
+}
+pm::mods::Installed pack_and_framework(const fs::path& pack) {
+  pm::mods::Installed both = fake_install(PM_FAKE_MOD);
+  both.found.push_back({pack, pack_manifest("someone.pack", "fake-mod")});
+  return both;
+}
+void pack_host_api(PmHostApi& api) {
+  api = PmHostApi{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  api.mod_started = [](const char*) { return false; };  // the optional fake mod asks it at its start and stop
+  g_resolved = {"Camera", "GhostAI.UnAppear"};
+}
+
+// A content pack never loads code: the host starts it after its framework, in the dependency order the
+// manifest gives, counts its build from the pack files beside its ".pack", and gives it no start, tick or
+// stop function.
+void a_pack_starts_after_its_framework_without_code(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path pack = fake_pack(root, L"Pack-42-7-0");
+  pm::mods::set_installed(data, pack_and_framework(pack));
+  PmHostApi api{};
+  pack_host_api(api);
+  pm::mods::start(&api, {"someone.pack", "fake-mod"});  // the dependency plan decides the order, not the choice
+  CHECK(pm::mods::started_ids() == (std::vector<std::string>{"fake-mod", "someone.pack"}));
+  for (const pm::mods::Mod& m : pm::mods::installed()) {
+    if (m.manifest.id == "fake-mod") CHECK(m.start != nullptr);  // the framework does have code
+    if (m.manifest.id == "someone.pack") {
+      CHECK(m.start == nullptr && m.tick == nullptr && m.stop == nullptr);  // the pack has none to call
+      CHECK(m.build == pm::packfiles::build_of(pack));
+    }
+  }
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A started pack is part of the lobby's presence like any other mod: its id and its build, so a joiner
+// without that exact build is matched out of the room (host/join_guard.h).
+void a_started_pack_is_in_the_presence(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path pack = fake_pack(root, L"InPresence-42-7-0");
+  pm::mods::set_installed(data, pack_and_framework(pack));
+  PmHostApi api{};
+  pack_host_api(api);
+  pm::mods::start(&api, {"fake-mod", "someone.pack"});
+  CHECK(pm::mods::started("someone.pack"));
+  const std::string build = pm::packfiles::build_of(pack);
+  CHECK(!build.empty());
+  bool listed = false;
+  for (const pm::presence::Mod& m : pm::mods::started_builds())
+    if (m.id == "someone.pack") listed = m.build == build;
+  CHECK(listed);
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Stopping and ticking with a started pack call no code of its own: it has no stop or tick function, and
+// nothing crashes; afterwards it is simply not running.
+void stopping_a_pack_calls_no_code(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path pack = fake_pack(root, L"Stopped-42-7-0");
+  pm::mods::set_installed(data, pack_and_framework(pack));
+  PmHostApi api{};
+  pack_host_api(api);
+  pm::mods::start(&api, {"fake-mod", "someone.pack"});
+  CHECK(pm::mods::started("someone.pack"));
+  pm::mods::tick_all();  // the host's tick skips the pack: there is nothing to tick
+  pm::mods::stop_all();  // it stops without calling a stop function
+  CHECK(!pm::mods::started("fake-mod") && !pm::mods::started("someone.pack"));
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// What pm::mods::packs_for lists: the installed packs of a framework that this start runs, in id order,
+// none of another framework's. The fake mod's pmmod_start cannot run this file's code, so read it once the
+// start is through; host/mods.h says the framework's own pmmod_start sees this same list, before its packs
+// have started, which the test below exercises for real from inside a start.
+void a_framework_sees_its_packs_in_its_start(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path bee = fake_pack(root, L"Bee-42-7-0");
+  const fs::path ay = fake_pack(root, L"Ay-42-7-0");
+  const fs::path theirs = fake_pack(root, L"Theirs-42-7-0");
+  pm::mods::Installed all = fake_install(PM_FAKE_MOD);
+  all.found.push_back({PM_FAKE_MOD_OPTIONAL, fake_manifest("fake-optional")});
+  all.found.push_back({bee, pack_manifest("b.pack", "fake-mod")});
+  all.found.push_back({ay, pack_manifest("a.pack", "fake-mod")});
+  all.found.push_back({theirs, pack_manifest("someone.other", "fake-optional")});
+  pm::mods::set_installed(data, all);
+  PmHostApi api{};
+  pack_host_api(api);
+  pm::mods::start(&api, {"fake-mod", "fake-optional", "b.pack", "a.pack", "someone.other"});
+  const auto ids = [](std::vector<const pm::mods::Mod*> listed) {
+    std::vector<std::string> out;
+    for (const pm::mods::Mod* m : listed) out.push_back(m->manifest.id);
+    return out;
+  };
+  CHECK(pm::mods::started("b.pack") && pm::mods::started("a.pack") && pm::mods::started("someone.other"));
+  CHECK(ids(pm::mods::packs_for("fake-mod")) == (std::vector<std::string>{"a.pack", "b.pack"}));  // id order
+  CHECK(ids(pm::mods::packs_for("fake-optional")) == (std::vector<std::string>{"someone.other"}));
+  CHECK(pm::mods::packs_for("nobody").empty());
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A framework reporting a pack it cannot use during its own pmmod_start (host/mods.h pack_failed): the
+// pack does not start in this start, its row says exactly why, it is not in the lobby's list, and later
+// packs_for no longer lists it; the other mods start as they would. PM_FAKE_MOD_OPTIONAL calls the host's
+// mod_started inside its pmmod_start, so the test's own call of pack_failed runs there: the window a real
+// framework's content_pack_failed call runs in, with the pack not started yet.
+bool g_inFrameworkStart = false;
+std::vector<std::string> g_packsInStart;  // what packs_for gave during the framework's pmmod_start
+bool g_packFailed = false;
+bool pack_failed_in_a_start(const char*) {
+  if (!g_inFrameworkStart) return false;
+  for (const pm::mods::Mod* m : pm::mods::packs_for("fake-optional")) g_packsInStart.push_back(m->manifest.id);
+  g_packFailed = pm::mods::pack_failed("someone.pack", "Its catalogue has no clips");
+  return false;
+}
+void a_failed_pack_stays_off_with_its_reason(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path pack = fake_pack(root, L"Broken-42-7-0");
+  pm::mods::Installed all = fake_install(PM_FAKE_MOD_OPTIONAL, "fake-optional");
+  all.found.push_back({pack, pack_manifest("someone.pack", "fake-optional")});
+  pm::mods::set_installed(data, all);
+  PmHostApi api{};
+  pack_host_api(api);
+  api.mod_started = &pack_failed_in_a_start;
+  g_inFrameworkStart = false;
+  g_packsInStart.clear();
+  g_packFailed = false;
+  pm::mods::Group group;
+  group.begin = [](const std::string& id) { g_inFrameworkStart = id == "fake-optional"; };
+  group.end = [](bool) { g_inFrameworkStart = false; };
+  pm::mods::start(&api, {"fake-optional", "someone.pack"}, group);
+  CHECK(pm::mods::started("fake-optional"));
+  CHECK(g_packsInStart == std::vector<std::string>{"someone.pack"});  // its own start saw the pack, not yet started
+  CHECK(g_packFailed);                                                // pack_failed is allowed there
+  CHECK(!pm::mods::started("someone.pack"));
+  CHECK(pm::mods::off_reason("someone.pack") == "Its catalogue has no clips");
+  bool listed = false;
+  for (const pm::presence::Mod& m : pm::mods::started_builds())
+    if (m.id == "someone.pack") listed = true;
+  CHECK(!listed);
+  bool stillListed = false;
+  for (const pm::mods::Mod* m : pm::mods::packs_for("fake-optional"))
+    if (m->manifest.id == "someone.pack") stillListed = true;
+  CHECK(!stillListed);  // a pack reported failed is out of the list
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// pack_failed outside its framework's pmmod_start: logged, false, and it changes nothing: the pack starts
+// and is in the lobby's list as any pack does.
+void pack_failed_outside_a_start_is_ignored(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path pack = fake_pack(root, L"Ignored-42-7-0");
+  pm::mods::set_installed(data, pack_and_framework(pack));
+  PmHostApi api{};
+  pack_host_api(api);
+  g_lines.clear();
+  CHECK(!pm::mods::pack_failed("someone.pack", "Too late for this"));  // no mod is starting at all
+  pm::mods::start(&api, {"fake-mod", "someone.pack"});
+  CHECK(pm::mods::started("someone.pack") && pm::mods::off_reason("someone.pack").empty());
+  bool listed = false;
+  for (const pm::presence::Mod& m : pm::mods::started_builds())
+    if (m.id == "someone.pack") listed = m.build == pm::packfiles::build_of(pack);
+  CHECK(listed);
+  CHECK(!pm::mods::pack_failed("someone.pack", "Too late for this"));  // after the start: the same
+  CHECK(pm::mods::started("someone.pack"));
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A ".pack" path is a content pack or nothing: a manifest that is not a pack's, pointing at a stand-in,
+// never has that file loaded as a DLL, whatever bytes it holds. Its row says it was refused, and its code
+// stays unmapped.
+void a_stand_in_without_a_pack_manifest_never_loads(const fs::path& data, const fs::path& root) {
+  pm::log::set_sink(&capture, "");
+  const fs::path standIn = root / "packs" / L"NotAPack-42-7-0.pack";
+  std::error_code error;
+  CHECK(fs::copy_file(PM_FAKE_MOD, standIn, fs::copy_options::overwrite_existing, error));  // a real mod DLL behind a pack name
+  pm::mods::set_installed(data, {{{standIn, fake_manifest()}}, {}});  // fake_manifest: a normal mod's manifest
+  PmHostApi api{};
+  pack_host_api(api);
+  pm::mods::start(&api, {"fake-mod"});
+  CHECK(!pm::mods::started("fake-mod"));  // a ".pack" path is never loaded as a DLL
+  CHECK(GetModuleHandleW(standIn.c_str()) == nullptr);
+  CHECK(!pm::mods::off_reason("fake-mod").empty());  // its row says why
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// One id found twice is a conflict, not a winner: every copy stays off, and each row names the folder of the other.
 void a_repeated_id_is_refused_from_the_manifests(const fs::path& data) {
   pm::log::set_sink(&capture, "");
   pm::mods::Installed twice = fake_install(PM_FAKE_MOD);
@@ -314,9 +726,15 @@ void a_repeated_id_is_refused_from_the_manifests(const fs::path& data) {
   again.name = "Fake Again";
   twice.found.push_back({PM_FAKE_MOD_2_0, again});
   pm::mods::set_installed(data, twice);
-  CHECK(pm::mods::installed().size() == 1 && pm::mods::installed()[0].manifest.name == "Fake Mod");
-  CHECK(pm::mods::refused().size() == 1 && pm::mods::refused()[0].name == "Fake Again" &&
-        pm::mods::refused()[0].why == "Repeats the id of another mod.");
+  CHECK(pm::mods::installed().empty());
+  const std::string firstWhy = pm::i18n::text("mods.id-repeated", {
+      {"folder", pm::text::narrow(fs::path(PM_FAKE_MOD_2_0).parent_path().wstring())}});
+  const std::string secondWhy = pm::i18n::text("mods.id-repeated", {
+      {"folder", pm::text::narrow(fs::path(PM_FAKE_MOD).parent_path().wstring())}});
+  CHECK(pm::mods::refused().size() == 2 && pm::mods::refused()[0].name == "Fake Mod" &&
+        pm::mods::refused()[0].why == firstWhy);
+  CHECK(pm::mods::refused().size() == 2 && pm::mods::refused()[1].name == "Fake Again" &&
+        pm::mods::refused()[1].why == secondWhy);
   pm::log::set_sink(nullptr, nullptr);
 }
 
@@ -329,6 +747,14 @@ fs::path fresh_copy(const fs::path& root, const char* from, const std::wstring& 
   return copy;
 }
 bool mapped(const fs::path& dll) { return GetModuleHandleW(dll.c_str()) != nullptr; }
+
+// How many times the fake mod DLL at `dll` ran pmmod_start (-1 if that copy is not mapped at all).
+int start_count(const fs::path& dll) {
+  const HMODULE module = GetModuleHandleW(dll.c_str());
+  if (!module) return -1;
+  const auto count = reinterpret_cast<int (*)()>(GetProcAddress(module, "fake_mod_start_count"));
+  return count ? count() : -2;
+}
 
 pm::modlist::Manifest named_manifest(const std::string& id, const std::string& name) {
   pm::modlist::Manifest m = fake_manifest(id);
@@ -455,12 +881,12 @@ void unresolved_mod_stays_off_and_is_named(const fs::path& data, const fs::path&
   g_resolved = {"Camera"};
   pm::mods::start(&api, {"fake-mod", "fake-optional", "fake-plain"});
   CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"});
-  CHECK(pm::mods::off_reason("fake-mod") == "This game build lacks GhostAI.UnAppear");
+  CHECK(pm::mods::off_reason("fake-mod") == "Needs GhostAI.UnAppear, which this game version lacks");
   CHECK(logged("mods: fake-mod stays off: it needs game entries this game build lacks (GhostAI.UnAppear)"));
   CHECK(pm::mods::off_reason("fake-optional") == "Depends on Spectral Flame, which contains an error. Please check mods.log.");
-  CHECK(logged("mods: fake-optional stays off: it needs Spectral Flame, which stays off: This game build lacks GhostAI.UnAppear"));
+  CHECK(logged("mods: fake-optional stays off: it needs Spectral Flame, which stays off: Needs GhostAI.UnAppear, which this game version lacks"));
   CHECK(pm::mods::off_reason("fake-plain").empty());
-  CHECK(!mapped(dependent));  // it never reached its DLL
+  CHECK(mapped(dependent));  // channels are settled for every planned mod first, so its DLL mapped; it never started
   pm::mods::stop_all();
   pm::log::set_sink(nullptr, nullptr);
 }
@@ -507,7 +933,7 @@ void dll_recording_voice_against_its_manifest_stays_off(const fs::path& data, co
   CHECK(pm::mods::off_reason("fake-voice") == "Undeclared voice recording, please check with the author.");
   CHECK(logged("mods: fake-voice stays off: its DLL records voice, which its manifest does not say"));
   CHECK(pm::mods::off_reason("fake-optional") == "Depends on Voice, which contains an error. Please check mods.log.");
-  CHECK(!mapped(dependent));
+  CHECK(mapped(dependent));  // the channel pass loads every planned mod's DLL; this one never started
   CHECK(pm::mods::started_builds().empty());
 
   pm::modlist::Manifest says = named_manifest("fake-voice", "Voice");
@@ -537,24 +963,240 @@ void a_mod_for_another_contract_gets_its_reason_once_loaded(const fs::path& data
   pm::log::set_sink(nullptr, nullptr);
 }
 
-// Two mods with one channel: the first to start has it, and the other says so. Each order of the choice decides which.
-void a_repeated_channel_is_judged_in_start_order(const fs::path& data, const fs::path& root) {
-  const fs::path plain = fresh_copy(root, PM_FAKE_MOD_PLAIN, L"ChannelPlain");
-  const fs::path same = fresh_copy(root, PM_FAKE_MOD_SAME_CHANNEL, L"ChannelSame");
+// hashed_channel is 32-bit FNV-1a over the id's bytes (offset basis 2166136261, prime 16777619),
+// then 64 + hash % 192. Two ids are pinned to values worked byte by byte by hand, because every
+// client of every loader version must derive the same channel from the same id: if the function ever
+// changed, a mod's messages would land on different channels on two clients. Each number is the
+// running uint32 after its byte's h = (h ^ byte) * 16777619, from h = 2166136261.
+// "alpha.one" (bytes 61 6C 70 68 61 2E 6F 6E 65): 3826002220, 1059385280, 388321808, 3888173800,
+//   1569418667, 3346884703, 980091792, 4101458138, 2529658029; 2529658029 % 192 = 45; 64 + 45 = 109.
+// "beta.two" (bytes 62 65 74 61 2E 74 77 6F): 3876335077, 942383232, 1622040604, 2944525511,
+//   846944971, 925883053, 3126166830, 2510341459; 2510341459 % 192 = 19; 64 + 19 = 83.
+// An empty id hashes to the offset basis itself: 2166136261 % 192 = 133; 64 + 133 = 197.
+void hashed_channel_is_stable() {
+  CHECK(pm::modid::hashed_channel("alpha.one") == 109);
+  CHECK(pm::modid::hashed_channel("beta.two") == 83);
+  CHECK(pm::modid::hashed_channel("") == 197);
+  for (const char* id : {"fake-mod", "fake-optional", "me.first", "someone.pack", "phasmomods.ghost-tells"})
+    CHECK(pm::modid::hashed_channel(id) >= 64 && pm::modid::hashed_channel(id) <= 255);
+  CHECK(pm::modid::hashed_channel("me.a") != pm::modid::hashed_channel("me.b"));
+}
+
+// A mod that declares channel 0 is given one from its id: the value is exactly hashed_channel(id),
+// the host logs which one it gave, and it is the channel the host keeps for the mod (Mod::channel),
+// which is what the mod's own sends and receiver go on (core/mod_glue.cpp).
+void channel_zero_gets_a_hashed_channel(const fs::path& data, const fs::path& root) {
+  const fs::path zero = fresh_copy(root, PM_FAKE_MOD_ZERO, L"ZeroChannel");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{zero, fake_manifest("fake-zero")}}, {}});
   PmHostApi api{};
   api.version = PMMOD_API_VERSION;
   api.game_entry = &game_entry;
+  pm::mods::start(&api, {"fake-zero"});
+  const uint8_t want = pm::modid::hashed_channel("fake-zero");
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-zero"});
+  CHECK(pm::mods::installed()[0].channel == want);
+  CHECK(logged("mods: fake-zero gets channel " + std::to_string(want) + " from its id"));
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Channels 1 to 63 are the loader's own mods' (core/mod_ids.h names_project_author, the same reserved-
+// author test core/mod_list.h uses): a mod with another author that names one is refused, and a mod
+// with the project's own author, as a bundled one has, names a fixed channel and starts.
+void reserved_channels_are_for_bundled_mods_only(const fs::path& data, const fs::path& root) {
+  const fs::path low = fresh_copy(root, PM_FAKE_MOD_LOW, L"LowThirdParty");
+  const fs::path own = fresh_copy(root, PM_FAKE_MOD_BUNDLED_LOW, L"LowOwn");
   pm::log::set_sink(&capture, "");
-  for (const bool plainFirst : {true, false}) {
-    g_lines.clear();
-    pm::mods::set_installed(data, {{{plain, fake_manifest("fake-plain")}, {same, fake_manifest("fake-same")}}, {}});
-    const std::string first = plainFirst ? "fake-plain" : "fake-same", second = plainFirst ? "fake-same" : "fake-plain";
-    pm::mods::start(&api, {first, second});
-    CHECK(pm::mods::started_ids() == std::vector<std::string>{first});
-    CHECK(pm::mods::off_reason(second) == "Repeats the network channel of a mod already loaded");
-    CHECK(logged("mods: " + second + " stays off: it repeats channel 203 of a mod already loaded"));
-    pm::mods::stop_all();
-  }
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{low, named_manifest("fake-low", "Low")}}, {}});
+  pm::mods::start(&api, {"fake-low"});
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(pm::mods::off_reason("fake-low") == pm::i18n::text("mods.channel-bundled"));
+  CHECK(logged("mods: fake-low stays off: it names channel 5, which only the loader's own mods may name"));
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{own, named_manifest("phasmomods.low-one", "Own Low")}}, {}});
+  pm::mods::start(&api, {"phasmomods.low-one"});
+  CHECK(pm::mods::started("phasmomods.low-one"));
+  CHECK(pm::mods::installed()[0].channel == 5);
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A mod that names a channel in the range the loader hands out from the id is refused too: a third-
+// party mod declares 0 and takes the channel its id gives, and the loader's own keep 1 to 63.
+void a_declared_high_channel_is_refused(const fs::path& data, const fs::path& root) {
+  const fs::path high = fresh_copy(root, PM_FAKE_MOD_HIGH, L"HighChannel");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{high, named_manifest("fake-high", "High")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::mods::start(&api, {"fake-high"});
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(pm::mods::off_reason("fake-high") == pm::i18n::text("mods.channel-given"));
+  CHECK(logged("mods: fake-high stays off: it names channel 200, which the loader gives out from the mod's id"));
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Two mods that land on one channel are both refused, each refusal naming the other, and this pair
+// collides through the hash itself: "cn.aaaa" and "cn.aaem" are ids found by a throwaway search whose
+// hashed_channel values are equal, both 234, pinned below so the fixtures cannot drift apart from the
+// test's expectation.
+void two_mods_on_one_channel_are_both_refused(const fs::path& data, const fs::path& root) {
+  CHECK(pm::modid::hashed_channel("cn.aaaa") == 234 && pm::modid::hashed_channel("cn.aaem") == 234);
+  const fs::path one = fresh_copy(root, PM_FAKE_MOD_HASH_ONE, L"HashOne");
+  const fs::path two = fresh_copy(root, PM_FAKE_MOD_HASH_TWO, L"HashTwo");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{one, named_manifest("cn.aaaa", "One")}, {two, named_manifest("cn.aaem", "Two")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  const std::vector<std::string> both{"cn.aaaa", "cn.aaem"};
+  pm::mods::start(&api, both);
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(!pm::mods::started("cn.aaaa") && !pm::mods::started("cn.aaem"));
+  CHECK(pm::mods::installed()[0].channel == 234 && pm::mods::installed()[1].channel == 234);
+  CHECK(pm::mods::off_reason("cn.aaaa") == pm::i18n::text("mods.channel-shared", {{"mod", "cn.aaem"}}));
+  CHECK(pm::mods::off_reason("cn.aaem") == pm::i18n::text("mods.channel-shared", {{"mod", "cn.aaaa"}}));
+  CHECK(logged("mods: cn.aaaa stays off: it shares channel 234 with cn.aaem"));
+  CHECK(logged("mods: cn.aaem stays off: it shares channel 234 with cn.aaaa"));
+  CHECK(start_count(one) == 0 && start_count(two) == 0);  // neither ever ran
+  pm::mods::start(&api, both);  // the refusals last: a start that tries them again loads neither
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(pm::mods::off_reason("cn.aaaa").find("cn.aaem") != std::string::npos);
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// The same for two of the loader's own mods, which name a fixed channel each: the two that land on one
+// are both refused, each naming the other, before either starts.
+void two_bundled_mods_on_one_fixed_channel_are_both_refused(const fs::path& data, const fs::path& root) {
+  const fs::path one = fresh_copy(root, PM_FAKE_MOD_BUNDLED_LOW, L"ClashOne");
+  const fs::path two = fresh_copy(root, PM_FAKE_MOD_BUNDLED_LOW_TWO, L"ClashTwo");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{one, named_manifest("phasmomods.low-one", "One")},
+                                  {two, named_manifest("phasmomods.low-two", "Two")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  const std::vector<std::string> both{"phasmomods.low-one", "phasmomods.low-two"};
+  pm::mods::start(&api, both);
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(!pm::mods::started("phasmomods.low-one") && !pm::mods::started("phasmomods.low-two"));
+  CHECK(pm::mods::off_reason("phasmomods.low-one") == pm::i18n::text("mods.channel-shared", {{"mod", "phasmomods.low-two"}}));
+  CHECK(pm::mods::off_reason("phasmomods.low-two") == pm::i18n::text("mods.channel-shared", {{"mod", "phasmomods.low-one"}}));
+  CHECK(logged("mods: phasmomods.low-one stays off: it shares channel 5 with phasmomods.low-two"));
+  CHECK(logged("mods: phasmomods.low-two stays off: it shares channel 5 with phasmomods.low-one"));
+  CHECK(start_count(one) == 0 && start_count(two) == 0);  // neither ever ran
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// Three mods landing on one channel: all three are refused, each naming the other two by id, so the
+// rule holds for any number of claimants and not just the first pair found. "cn.aaaa", "cn.aaem" and
+// "cn.aaoo" all hash to channel 234.
+void three_mods_on_one_channel_are_all_refused(const fs::path& data, const fs::path& root) {
+  const fs::path one = fresh_copy(root, PM_FAKE_MOD_HASH_ONE, L"TripleOne");
+  const fs::path two = fresh_copy(root, PM_FAKE_MOD_HASH_TWO, L"TripleTwo");
+  const fs::path three = fresh_copy(root, PM_FAKE_MOD_HASH_THREE, L"TripleThree");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{one, named_manifest("cn.aaaa", "One")}, {two, named_manifest("cn.aaem", "Two")},
+                                  {three, named_manifest("cn.aaoo", "Three")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::mods::start(&api, {"cn.aaaa", "cn.aaem", "cn.aaoo"});
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(pm::mods::off_reason("cn.aaaa") == pm::i18n::text("mods.channel-shared", {{"mod", "cn.aaem, cn.aaoo"}}));
+  CHECK(pm::mods::off_reason("cn.aaem") == pm::i18n::text("mods.channel-shared", {{"mod", "cn.aaaa, cn.aaoo"}}));
+  CHECK(pm::mods::off_reason("cn.aaoo") == pm::i18n::text("mods.channel-shared", {{"mod", "cn.aaaa, cn.aaem"}}));
+  CHECK(logged("mods: cn.aaaa stays off: it shares channel 234 with cn.aaem, cn.aaoo"));
+  CHECK(logged("mods: cn.aaem stays off: it shares channel 234 with cn.aaaa, cn.aaoo"));
+  CHECK(logged("mods: cn.aaoo stays off: it shares channel 234 with cn.aaaa, cn.aaem"));
+  CHECK(start_count(one) == 0 && start_count(two) == 0 && start_count(three) == 0);
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// The channels are settled before any mod runs: neither colliding mod's code ever starts, while a mod
+// alone on its channel does. The colliding fixtures require no game entry, so they would start if the
+// host reached them.
+void no_mod_starts_before_channels_are_decided(const fs::path& data, const fs::path& root) {
+  const fs::path clash = fresh_copy(root, PM_FAKE_MOD_HASH_ONE, L"OrderClash");
+  const fs::path other = fresh_copy(root, PM_FAKE_MOD_HASH_TWO, L"OrderOther");
+  const fs::path solo = fresh_copy(root, PM_FAKE_MOD_PLAIN, L"OrderSolo");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{clash, named_manifest("cn.aaaa", "Clash")}, {other, named_manifest("cn.aaem", "Other")},
+                                  {solo, named_manifest("fake-plain", "Solo")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::mods::start(&api, {"cn.aaaa", "cn.aaem", "fake-plain"});
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"});
+  CHECK(start_count(clash) == 0 && start_count(other) == 0);  // the pair was refused before its turn
+  CHECK(start_count(solo) == 1);
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A mod that requires one of the refused mods stays off with the same dependency reason it gets for a
+// dependency that fails any other way. Its DLL is now loaded, because channels count every planned mod
+// before any start, but its pmmod_start never runs.
+void a_dependent_of_a_refused_mod_stays_off(const fs::path& data, const fs::path& root) {
+  const fs::path clash = fresh_copy(root, PM_FAKE_MOD_HASH_ONE, L"DepClash");
+  const fs::path other = fresh_copy(root, PM_FAKE_MOD_HASH_TWO, L"DepOther");
+  const fs::path dependent = fresh_copy(root, PM_FAKE_MOD_PLAIN, L"NeedsRefused");
+  pm::modlist::Manifest needs = named_manifest("fake-plain", "Dependent");
+  needs.dependencies = {{"cn.aaaa", "", true}};
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{clash, named_manifest("cn.aaaa", "One")}, {other, named_manifest("cn.aaem", "Two")},
+                                  {dependent, needs}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::mods::start(&api, {"cn.aaaa", "cn.aaem", "fake-plain"});
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(!pm::mods::started("fake-plain"));
+  CHECK(pm::mods::off_reason("fake-plain") == pm::i18n::text("deps.needs-not-started", {{"mod", "One"}}));
+  CHECK(mapped(dependent));  // the channel pass loaded its DLL, but it never started
+  CHECK(start_count(dependent) == 0);
+  pm::log::set_sink(nullptr, nullptr);
+}
+
+// A mod already running keeps its channel: it was settled before it started, and only newcomers to it
+// are refused. "tst.abac" hashes to 93, the same channel as "fake-plain" (pinned below): it arrives
+// while that mod runs, is refused naming it, and the running mod is not stopped.
+void a_running_mod_keeps_its_channel(const fs::path& data, const fs::path& root) {
+  CHECK(pm::modid::hashed_channel("fake-plain") == 93 && pm::modid::hashed_channel("tst.abac") == 93);
+  const fs::path solo = fresh_copy(root, PM_FAKE_MOD_PLAIN, L"RunningSolo");
+  const fs::path latecomer = fresh_copy(root, PM_FAKE_MOD_LATECOMER, L"Latecomer");
+  pm::log::set_sink(&capture, "");
+  g_lines.clear();
+  pm::mods::set_installed(data, {{{solo, named_manifest("fake-plain", "Solo")}, {latecomer, named_manifest("tst.abac", "Late")}}, {}});
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::mods::start(&api, {"fake-plain"});
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"});
+  g_lines.clear();
+  pm::mods::start(&api, {"fake-plain", "tst.abac"});
+  CHECK(pm::mods::started("fake-plain"));  // it keeps the channel and was never stopped
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"});
+  CHECK(!pm::mods::started("tst.abac"));
+  CHECK(pm::mods::off_reason("tst.abac") == pm::i18n::text("mods.channel-shared", {{"mod", "fake-plain"}}));
+  CHECK(logged("mods: tst.abac stays off: it shares channel 93 with fake-plain"));
+  CHECK(start_count(solo) == 1 && start_count(latecomer) == 0);
+  pm::mods::stop_all();
   pm::log::set_sink(nullptr, nullptr);
 }
 
@@ -821,6 +1463,41 @@ void a_mods_folder_beside_a_copied_host_is_elsewhere(const fs::path& data, const
   fs::remove_all(data / "bin" / "mods", error);
 }
 
+// The host reads the data folder's "mods" too, where players put other authors' mods: it is somewhere else,
+// its mods come after the host folder's, and one id found in both folders is refused in both.
+void the_host_reads_the_data_folder_mods_too(const fs::path& data, const fs::path& root) {
+  const fs::path package = root / "both" / "package";
+  const auto json = [](const std::string& id, const std::string& name, const std::string& dll) {
+    return R"({"id":")" + id + R"(","name":")" + name + R"(","author":"Me","version":"1.0.0","description":"D","dll":")" + dll + R"("})";
+  };
+  write(package / "mods" / "one" / "manifest.json", json("me.one", "One", "One.dll"));
+  write(data / "mods" / "two" / "manifest.json", json("me.two", "Two", "Two.dll"));
+  const pm::mods::Installed found = pm::mods::find(data, package, 81);
+  CHECK(found.found.size() == 2 && found.refused.empty());
+  if (found.found.size() == 2) {
+    CHECK(found.found[0].manifest.id == "me.one" && found.found[1].manifest.id == "me.two");  // the host folder first
+    CHECK(found.found[1].dll == (data / "mods" / "two" / "Two.dll").wstring());
+  }
+  // A repeated id across the two folders: find reports what is on disk, and every copy then stays off, naming the other.
+  write(package / "mods" / "x" / "manifest.json", json("me.same", "X One", "Same.dll"));
+  write(data / "mods" / "x" / "manifest.json", json("me.same", "X Two", "Same.dll"));
+  const pm::mods::Installed twice = pm::mods::find(data, package, 82);
+  CHECK(twice.found.size() == 4);
+  pm::mods::set_installed(data, twice);
+  CHECK(pm::mods::installed().size() == 2);
+  const std::string xOneWhy = pm::i18n::text("mods.id-repeated", {
+      {"folder", pm::text::narrow((data / "mods" / "x").wstring())}});
+  const std::string xTwoWhy = pm::i18n::text("mods.id-repeated", {
+      {"folder", pm::text::narrow((package / "mods" / "x").wstring())}});
+  CHECK(pm::mods::refused().size() == 2 && pm::mods::refused()[0].name == "X One" &&
+        pm::mods::refused()[0].why == xOneWhy);
+  CHECK(pm::mods::refused().size() == 2 && pm::mods::refused()[1].name == "X Two" &&
+        pm::mods::refused()[1].why == xTwoWhy);
+  std::error_code error;
+  fs::remove_all(data / "mods", error);
+  fs::remove_all(root / "both", error);
+}
+
 // Where the mods folder beside the host counts as being: an error that cannot rule out a real bin counts as bin, so a mods
 // folder the host cannot judge is never trusted. No bin at all is the usual first run.
 void a_folder_that_cannot_be_told_from_bin_counts_as_elsewhere(const fs::path& root) {
@@ -868,7 +1545,7 @@ void bundled_mods_declare_their_dependencies() {
   CHECK(pm::modlist::parse_manifest_json(read_source("mods/playable_ghost/manifest.json"), m, why));
   CHECK(m.dependencies.size() == 1 && m.dependencies[0].id == "phasmomods.custom-ghosts" &&
         m.dependencies[0].minimumVersion.empty() && !m.dependencies[0].required);
-  for (const char* folder : {"spectral_flame", "ghost_tells"}) {
+  for (const char* folder : {"spectral_flame", "ghost_tells", "emotes"}) {
     CHECK(pm::modlist::parse_manifest_json(read_source(std::string("mods/") + folder + "/manifest.json"), m, why));
     CHECK(m.dependencies.empty() && m.incompatibilities.empty());
   }
@@ -876,7 +1553,7 @@ void bundled_mods_declare_their_dependencies() {
 
 // Each bundled mod's manifest says what its DLL does about voice, or the host would keep it off.
 void bundled_manifests_say_what_their_dlls_do_about_voice() {
-  for (const char* folder : {"custom_ghosts", "playable_ghost", "spectral_flame", "ghost_tells"}) {
+  for (const char* folder : {"custom_ghosts", "playable_ghost", "spectral_flame", "ghost_tells", "emotes"}) {
     pm::modlist::Manifest m;
     std::string why;
     CHECK(pm::modlist::parse_manifest_json(read_source(std::string("mods/") + folder + "/manifest.json"), m, why));
@@ -954,8 +1631,15 @@ int main() {
 
   mod_with_unresolved_requirement_stays_off(data);
   suspend_and_resume_in_a_room(data);
+  refused_content_keeps_the_mod_off(data);
+  host_failures_in_a_start_keep_the_mod_off(data);
+  dropped_content_keeps_its_owner_off(data);
   mod_built_for_2_0_still_loads(data);
   mod_built_for_2_1_still_loads(data);
+  mod_built_for_2_2_still_loads(data);
+  mod_built_for_2_6_still_loads(data);
+  mod_built_for_2_7_still_loads(data);
+  mod_built_before_unity6_gets_icalls(data);
   loads_mod_with_new_exports(data);
   loads_mod_with_old_exports_and_logs_once(data);
   manifest_id_must_match_dll(data);
@@ -963,6 +1647,13 @@ int main() {
   a_dll_that_cannot_run_is_refused_with_a_reason(data, root);
   a_repeated_id_is_refused_from_the_manifests(data);
   a_dll_that_throws_when_asked_is_refused(data);
+  a_pack_starts_after_its_framework_without_code(data, root);
+  a_started_pack_is_in_the_presence(data, root);
+  stopping_a_pack_calls_no_code(data, root);
+  a_framework_sees_its_packs_in_its_start(data, root);
+  a_failed_pack_stays_off_with_its_reason(data, root);
+  pack_failed_outside_a_start_is_ignored(data, root);
+  a_stand_in_without_a_pack_manifest_never_loads(data, root);
   no_mod_dll_loads_before_agreement(data, root);
   declined_loads_no_mod_dll(data, root);
   unticked_mod_is_not_loaded_until_switched_on(data, root);
@@ -971,7 +1662,16 @@ int main() {
   notice_shows_voice_from_the_manifest(data, root);
   dll_recording_voice_against_its_manifest_stays_off(data, root);
   a_mod_for_another_contract_gets_its_reason_once_loaded(data, root);
-  a_repeated_channel_is_judged_in_start_order(data, root);
+  hashed_channel_is_stable();
+  channel_zero_gets_a_hashed_channel(data, root);
+  reserved_channels_are_for_bundled_mods_only(data, root);
+  a_declared_high_channel_is_refused(data, root);
+  two_mods_on_one_channel_are_both_refused(data, root);
+  two_bundled_mods_on_one_fixed_channel_are_both_refused(data, root);
+  three_mods_on_one_channel_are_all_refused(data, root);
+  no_mod_starts_before_channels_are_decided(data, root);
+  a_dependent_of_a_refused_mod_stays_off(data, root);
+  a_running_mod_keeps_its_channel(data, root);
   bundled_manifests_say_what_their_dlls_do_about_voice();
   old_mod_ini_still_loads(data, root);
   unknown_fields_are_logged_once(data);
@@ -979,6 +1679,7 @@ int main() {
   mod_started_can_turn_true_after_pmmod_start(data);
   bundled_mods_declare_their_dependencies();
   a_mods_folder_beside_a_copied_host_is_elsewhere(data, root);
+  the_host_reads_the_data_folder_mods_too(data, root);
   a_folder_that_cannot_be_told_from_bin_counts_as_elsewhere(root);
   a_host_with_no_folder_finds_nothing(data, root);
 

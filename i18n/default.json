@@ -1,5 +1,6 @@
 // PhasmoMods Loader's player-facing text: the host's popups and the Mods panel, and the launcher's window.
-// A {{token}} is a placeholder the code fills in. Keep one entry per line.
+// A {{token}} is a placeholder the code fills in. Keep one entry per line. One marked PM_TEXT_TODO is a placeholder
+// waiting for the author's words; one marked PM_TEXT_AI is a draft the author asked AI for, until the author rewrites it.
 {
   "consent.account": "<b>Your account is at risk.</b> Phasmophobia's anti-cheat may detect and report your modified game to Kinetic Games, which can result in a ban. I cannot guarantee a mod or game update won't change how the anti-cheat works. To protect your account, mods only run in private lobbies. Do not attempt to bypass this restriction.",
   "consent.agree": "I agree",
@@ -31,8 +32,9 @@
   "launcher.another-copy-loading-wait": "Another copy of PhasmoMods Loader is loading this game. Wait for it to finish.",
   "launcher.another-copy-starting-phasmophobia": "Another copy of PhasmoMods Loader is starting Phasmophobia. Wait for it to finish.",
   "launcher.mod-dll-unreadable": "Mod DLL could not be read or copied. Reinstall this mod.",
+  "launcher.mod-assets-unreadable": "PM_TEXT_TODO",  // PM_TEXT_TODO
   "launcher.mod-missing-dll": "Mod is missing its DLL. Reinstall this mod.",
-  "launcher.mod-repeats-id": "Mod repeats the id of another mod.",
+  "launcher.mod-repeats-id": "PM_TEXT_TODO {{folder}}",  // PM_TEXT_TODO: every copy of one mod id is refused, the launcher's words; {{folder}} names the folder of each other copy, separated by ", " (this wording replaces the author's "Mod repeats the id of another mod." now that every copy is refused, not just the later one)
   "launcher.attach": "&Attach to game",
   "launcher.check-updates-starting-installed": "Could not check for updates, please check for a newer version.",
   "launcher.checking-updates": "Checking for updates...",
@@ -43,11 +45,11 @@
   "launcher.copy": "&Copy Steam launch option",
   "launcher.copy-intro": "To load automatically, copy this command into Steam's Launch Options:",
   "launcher.development": "Use &development builds (newer and less tested)",
+  "launcher.development-confirm": "This will install version {{version}}, continue?",
   "launcher.development-not-saved": "Your choice of development builds could not be saved.",
   "launcher.finish-close": "PhasmoMods Loader could not finish. Restart it and try again.",
   "launcher.finish-loading": "PhasmoMods Loader could not finish loading. Restart it and try again.",
   "launcher.fresh-log-created-close": "A fresh game log could not be created. Please check permissions or disk space.",
-  "launcher.keep-folder-outside-directory": "Keep this folder outside the game directory.",
   "launcher.launcher-cannot-copy-modhost": "The launcher cannot copy ModHost.dll. Run Setup again if this continues, or check folder access.",
   "launcher.launcher-cannot-create-data": "The launcher cannot create its data folder. Check folder access and try again.",
   "launcher.launcher-cannot-create-native": "The launcher cannot create its native-copy folder. Check folder access and try again.",
@@ -55,7 +57,7 @@
   "launcher.launcher-requires-windows-x64": "This launcher requires the Windows x64 version of Phasmophobia. Please submit a request to support another build on GitHub.",
   "launcher.loaded-native-library-cannot": "The loaded native library cannot be verified. Restart the game and try again.",
   "launcher.loading-has-finished-before": "Loading has not finished. Restart the game before trying again.",
-  "launcher.loading-mods-waiting-confirm": "Loading the mods. Waiting for the game to confirm...",
+  "launcher.loading-mods-waiting-confirm": "Injecting PhasmoMods. Waiting for the game to confirm...",
   "launcher.loading-task-start-close": "The loading task could not start. Restart PhasmoMods Loader and try again.",
   "launcher.local-application-data-folder": "The %LOCALAPPDATA% folder is unavailable. Check your Windows profile.",
   "launcher.local-application-data-folder-2": "The %LOCALAPPDATA% folder is unavailable. Check the directory and try again.",
@@ -131,7 +133,7 @@
   "list.last-separator": " and ",
   "list.separator": ", ",
   "lobby.extras": "This lobby's host doesn't run {{mods}}, they will be disabled.",
-  "lobby.not-first-actor": "The loader can't verify {{players}}. Ask them to leave, or start a new lobby.",
+  "lobby.not-first-actor": "PhasmoMods can't verify {{players}}. Ask them to leave, or start a new lobby.",
   "lobby.public": "Mods only run in private lobbies and have been disabled, please reconsider playing public lobbies with the PhasmoMods Loader active. You have been warned.",
   "lobby.required.advice": "Install and enable the required mods.\nRestart the game through PhasmoMods Loader to update, then try joining again.",
   "lobby.required.highlight": "<b>{{line}}</b>",
@@ -172,7 +174,11 @@
   "manifest.old-bad-requires": "'requires=<id>' is not the id of another mod.",
   "manifest.old-bundled-id": "id is the old id of a bundled mod, which now means that mod.",
   "manifest.old-vanilla": "id is \"vanilla\", which is reserved for the game's own content.",
+  "manifest.pack-dependencies": "PM_TEXT_TODO",  // PM_TEXT_TODO: a content pack that lists dependencies
+  "manifest.pack-dll": "PM_TEXT_TODO",  // PM_TEXT_TODO
+  "manifest.pack-for": "PM_TEXT_TODO",  // PM_TEXT_TODO
   "manifest.records-voice": "'recordsVoice' field is not true or false.",
+  "manifest.developer-only": "'developerOnly' field is not true or false.", // PM_TEXT_AI
   "manifest.reserved-author": "Author is PhasmoMods, which is reserved for bundled mods.",
   "manifest.reserved-id": "id uses the author \"phasmomods\", which is reserved for bundled mods.",
   "manifest.too-deep": "manifest.json nests deeper than {{levels}} levels.",
@@ -182,18 +188,20 @@
   "manifest.unreadable-json": "manifest.json could not be read.",
   "manifest.vanilla-author": "id uses the author \"vanilla\", which is reserved for the game's own content.",
   "manifest.website-not-text": "website is not text.",
-  "mods.a-game-entry": "a game entry",
-  "mods.channel-taken": "Repeats the network channel of a mod already loaded",
+  "mods.a-game-entry": "a part of the game",  // PM_TEXT_AI
+  "mods.channel-bundled": "PM_TEXT_TODO",  // PM_TEXT_TODO: a mod that is not the loader's own declaring a channel from 1 to 63
+  "mods.channel-given": "PM_TEXT_TODO",  // PM_TEXT_TODO: a mod declaring a channel from 64 to 255, which the loader gives out from its id
+  "mods.channel-shared": "PM_TEXT_TODO {{mod}}",  // PM_TEXT_TODO: mods landed on one network channel, all refused; {{mod}} names the other mods on it, separated by ", "
   "mods.dll-unloadable": "DLL could not be loaded",
   "mods.id-mismatch": "manifest and DLL disagree on the mod id",
-  "mods.id-repeated": "Repeats the id of another mod.",
+  "mods.id-repeated": "PM_TEXT_TODO {{folder}}",  // PM_TEXT_TODO: every copy of one mod id is refused, the host's words; {{folder}} names the folder of each other copy, separated by ", " (this wording replaces the author's "Repeats the id of another mod." now that every copy is refused, not just the later one)
   "mods.info-threw": "DLL failed when performing handshake. Check %LOCALAPPDATA%\\PhasmoMods\\mods.log for details.",
-  "mods.lacks-entries": "This game build lacks {{entry}} and {{count}} more",
-  "mods.lacks-entry": "This game build lacks {{entry}}",
+  "mods.lacks-entries": "Needs {{entry}} and {{count}} more, which this game version lacks",  // PM_TEXT_AI
+  "mods.lacks-entry": "Needs {{entry}}, which this game version lacks",  // PM_TEXT_AI
   "mods.not-a-mod": "DLL is not a valid mod for PhasmoMods Loader",
   "mods.other-version": "Mod was built for another version of the PhasmoMods Loader.",
   "mods.requires-threw": "DLL failed when querying dependencies. Check %LOCALAPPDATA%\\PhasmoMods\\mods.log for details.",
-  "mods.untracked": "The loader could not track game calls it needs",
+  "mods.untracked": "PhasmoMods could not track game calls it needs",
   "mods.voice-undeclared": "Undeclared voice recording, please check with the author.",
   "off.lacks-rules": "This game build lacks one or more required functions, mods are disabled. Check %LOCALAPPDATA%\\PhasmoMods\\mods.log for details.",
   "off.notice-cannot-show": "The consent notice can't be shown on this game build, mods are disabled. Check %LOCALAPPDATA%\\PhasmoMods\\mods.log for details.",
@@ -221,17 +229,22 @@
   "start.list-unread": "Player list is updating. Press Start again in a moment.",
   "start.not-closed": "The lobby couldn't be closed, please try again in a moment.",
   "start.not-confirmed": "The server didn't respond in time, please try again in a moment.",
-  "start.waiting": "Waiting for {{players}}. The loader is still checking their mods, please try again in a moment.",
+  "start.waiting": "Waiting for {{players}}. PhasmoMods is still checking their mods, please try again in a moment.",
   "updater.check-failed": "Could not check for updates ({{reason}}). Using the installed version.",
   "updater.checking-updates-took-too": "Checking for updates took too long. Using the installed version.",
+  "updater.available": "A new update is available: {{version}}.",
+  "updater.download-stalled": "{{version}} download stalled, please check your network connection.",
   "updater.download-failed": "Could not download version {{version}} ({{reason}}). Using the installed version.",
   "updater.failed": "The update failed ({{reason}}). Using the installed version.",
   "updater.install-failed": "Could not install version {{version}} ({{reason}}). Using the installed version.",
+  "updater.latest": "You are running the latest version.",
   "updater.no-reason": "no reason given",
   "updater.not-downloaded": "no update was downloaded",
   "updater.not-found": "the update to download was not found",
   "updater.not-installed": "PhasmoMods Loader is not installed",
   "updater.unknown-error": "unknown error",
-  "updater.updated-on-close": "Updated to {{version}}. It will be installed when PhasmoMods Loader closes.",
+  "updater.ignore": "Ignore",
+  "updater.remind-later": "Remind me later",
+  "updater.update-now": "Update now",
   "updater.updated-restarting": "Updated to {{version}}. Restarting."
 }

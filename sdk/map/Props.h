@@ -6,16 +6,21 @@
 
 #include "entry.h"
 #include "game_api.h"
+#include "Photon.h"
+#include "Transform.h"
+#include "UnityObject.h"
+#include "UnityWorld.h"
 
 namespace pm::map {
 
 /// An object players and the ghost can interact with (Assembly-CSharp, global namespace): a carried
 /// item has a Rigidbody, a door a Door. A ghost's interactions are given one (GhostAI.ChangeState).
-/// Decompiled.
+/// A MonoBehaviourPun since build 26953584, which dropped its own PhotonView field: its PhotonView, through
+/// which ownership and its synchronisation go, is MonoBehaviourPun.get_photonView. Decompiled.
 inline constexpr pm::sdk::EntryDesc PhotonObjectInteract{.key = "PhotonObjectInteract",
                                                          .confidence = pm::sdk::Confidence::Decompiled,
                                                          .name = "PhotonObjectInteract", .assembly = "Assembly-CSharp",
-                                                         .ns = ""};
+                                                         .ns = "", .base = &MonoBehaviourPun};
 
 /// Its Rigidbody, set on things that can be carried: its one field of that type. Decompiled.
 inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_body{.key = "PhotonObjectInteract.body",
@@ -31,19 +36,37 @@ inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_door{.key = "PhotonObje
                                                               .owner = "PhotonObjectInteract",
                                                               .type = "@Door"};
 
-/// Its PhotonView, through which ownership and its synchronisation go: its one field of that type.
-/// Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_view{.key = "PhotonObjectInteract.view",
-                                                              .kind = pm::sdk::Kind::Field,
-                                                              .owner = "PhotonObjectInteract",
-                                                              .type = "PhotonView"};
-
 /// Its Prop (Equipment is a Prop), set on things that can be thrown or used: its one field of that
 /// type. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_prop{.key = "PhotonObjectInteract.prop",
                                                               .kind = pm::sdk::Kind::Field,
                                                               .owner = "PhotonObjectInteract",
                                                               .type = "@Prop"};
+
+// Of its three Vector3 fields the equipment pool's hand-out writes only this one (cross-owner: through the
+// GameObject's component).
+inline constexpr pm::sdk::Fact PhotonObjectInteract_spawnPosition_facts[] = {
+    {.is = pm::sdk::Fact::Is::Stores, .method = "ObjectPooler.SpawnFromEquipmentPool"}};
+
+/// Where the object was last handed out: ObjectPooler.SpawnFromEquipmentPool writes the position it
+/// places the copy at here, beside switching it on. Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_spawnPosition{
+    .key = "PhotonObjectInteract.spawnPosition", .kind = pm::sdk::Kind::Field,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhotonObjectInteract", .hint = "spawnPosition",
+    .type = "Vector3", .facts = PhotonObjectInteract_spawnPosition_facts};
+
+inline constexpr const char* PhotonObjectInteract_AddUseEvent_params[] = {"UnityAction"};
+
+/// AddUseEvent(listener): adds a run-time listener (it is not saved in the scene) to the object's use event, the first of
+/// its UnityEvents, which a player's use of the object invokes (PCPropGrab's interact, after checks of the object's own
+/// flags). The truck's LiftButton.Start adds the button's own press to it the same way. The event field has no entry:
+/// no fact the offline reader can prove tells it from the other ten. A mod finds the event that holds a listener by the
+/// listener's target (UnityEventBase.m_Calls, InvokableCallList.m_RuntimeCalls, InvokableCall.Delegate,
+/// Delegate.m_target). Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_AddUseEvent{
+    .key = "PhotonObjectInteract.AddUseEvent", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhotonObjectInteract", .name = "AddUseEvent",
+    .type = "void", .params = PhotonObjectInteract_AddUseEvent_params};
 
 inline constexpr const char* PhotonObjectInteract_FreezeRigidbody_params[] = {"bool", "bool"};
 
@@ -55,12 +78,68 @@ inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_FreezeRigidbody{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhotonObjectInteract", .name = "FreezeRigidbody",
     .params = PhotonObjectInteract_FreezeRigidbody_params};
 
+/// Unity's Start for it: among its set-up it reads `grabbable`. Found for that fact. Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_Start{.key = "PhotonObjectInteract.Start",
+                                                               .kind = pm::sdk::Kind::Method,
+                                                               .confidence = pm::sdk::Confidence::Decompiled,
+                                                               .owner = "PhotonObjectInteract", .name = "Start"};
+
+/// Unity's Reset for it (the editor's defaults): among two other bools it sets `grabbable`. Found for that
+/// fact. Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_Reset{.key = "PhotonObjectInteract.Reset",
+                                                               .kind = pm::sdk::Kind::Method,
+                                                               .confidence = pm::sdk::Confidence::Decompiled,
+                                                               .owner = "PhotonObjectInteract", .name = "Reset"};
+
+// Of the class's bools Start reads three and Reset stores three; this one is the only bool in both.
+inline constexpr pm::sdk::Fact PhotonObjectInteract_grabbable_facts[] = {
+    {.is = pm::sdk::Fact::Is::Loads, .method = "PhotonObjectInteract.Start"},
+    {.is = pm::sdk::Fact::Is::Stores, .method = "PhotonObjectInteract.Reset"}};
+
+/// Whether a VR player may take it, on this client: VRGrabbable.IsSelectableBy refuses its object while
+/// this is clear, and never reads Door.locked. For a door, Door.ForceDropDoorNetworked sets it with
+/// Door.grabbable on every client, so a hunt's lock (Door.HuntingCloseDoor), ToggleDoorLock(false) and a
+/// ghost's force (Door.GhostForceDoor, while it runs) clear it; the PC grab reads Door.grabbable instead.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_grabbable{
+    .key = "PhotonObjectInteract.grabbable", .kind = pm::sdk::Kind::Field,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhotonObjectInteract", .type = "bool",
+    .facts = PhotonObjectInteract_grabbable_facts,
+    .access = pm::sdk::Visibility::Public};
+
+// Of the class's bools Door.NetworkedUngrabbedDoor stores only this one, through the door's interact.
+inline constexpr pm::sdk::Fact PhotonObjectInteract_inUse_facts[] = {
+    {.is = pm::sdk::Fact::Is::Stores, .method = "Door.NetworkedUngrabbedDoor"}};
+
+/// Whether something is using it now, on this client. For a door: Door.NetworkedGrabbedDoor sets it on every
+/// client as a player grabs the door and Door.NetworkedUngrabbedDoor clears it as it is let go; a ghost's force
+/// (Door.GhostForceDoor) sets it while its leaf moves, and refuses to start on a door that has it set. Decompiled.
+inline constexpr pm::sdk::EntryDesc PhotonObjectInteract_inUse{
+    .key = "PhotonObjectInteract.inUse", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "PhotonObjectInteract", .type = "bool", .facts = PhotonObjectInteract_inUse_facts,
+    .access = pm::sdk::Visibility::Public};
+
+/// The VR player's hold on an object (Assembly-CSharp, global namespace), an XR interactable. Decompiled.
+inline constexpr pm::sdk::EntryDesc VRGrabbable{.key = "VRGrabbable", .confidence = pm::sdk::Confidence::Decompiled,
+                                                .name = "VRGrabbable", .assembly = "Assembly-CSharp", .ns = ""};
+
+inline constexpr const char* VRGrabbable_IsSelectableBy_params[] = {"IXRSelectInteractor"};
+
+/// Whether a VR hand may take the object: the XR toolkit's own test first, then false while its
+/// PhotonObjectInteract's `grabbable` is clear, and further tests of ownership, the local player and line
+/// of sight. It never reads Door.locked, so a locked door holds for a VR player only through that flag.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc VRGrabbable_IsSelectableBy{
+    .key = "VRGrabbable.IsSelectableBy", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "VRGrabbable", .name = "IsSelectableBy",
+    .params = VRGrabbable_IsSelectableBy_params};
+
 /// A throwable thing (Assembly-CSharp, global namespace), the base class of Equipment. Decompiled.
 inline constexpr pm::sdk::EntryDesc Prop{.key = "Prop", .confidence = pm::sdk::Confidence::Decompiled, .name = "Prop",
-                                         .assembly = "Assembly-CSharp", .ns = ""};
+                                         .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 inline constexpr const char* Prop_PlayImpactSound_params[] = {"float", "AudioClip[]"};
-inline constexpr const char* ObjectPooler_SpawnFromPool_params[] = {"string", "Vector3", "Quaternion", "bool"};
+inline constexpr const char* ObjectPooler_SpawnFromPool_params[] = {"string", "Vector3", "Quaternion", "bool", "bool"};
 // Prop has six methods of this shape; only the real one spawns a pooled sound object (it then plays its clip as
 // its last act, a jump the Calls fact does not see).
 inline constexpr pm::sdk::Fact Prop_PlayImpactSound_facts[] = {
@@ -69,10 +148,12 @@ inline constexpr pm::sdk::Fact Prop_PlayImpactSound_facts[] = {
 /// The game's pool of reusable objects (Assembly-CSharp, global namespace), such as the sound object a prop's
 /// impact plays through. Decompiled.
 inline constexpr pm::sdk::EntryDesc ObjectPooler{.key = "ObjectPooler", .confidence = pm::sdk::Confidence::Decompiled,
-                                                 .name = "ObjectPooler", .assembly = "Assembly-CSharp", .ns = ""};
+                                                 .name = "ObjectPooler", .assembly = "Assembly-CSharp", .ns = "",
+                                                 .base = &MonoBehaviourPun};
 
 /// Takes an object of the named pool and puts it at a position and rotation, as Prop.PlayImpactSound does for
-/// its sound object. Decompiled.
+/// its sound object. Its last bool, added in build 26953584 and true by default in the game's declaration,
+/// switches the object on. Decompiled.
 inline constexpr pm::sdk::EntryDesc ObjectPooler_SpawnFromPool{.key = "ObjectPooler.SpawnFromPool",
                                                                .kind = pm::sdk::Kind::Method,
                                                                .confidence = pm::sdk::Confidence::Decompiled,
@@ -113,7 +194,7 @@ inline constexpr pm::sdk::EntryDesc Prop_TryThrow{.key = "Prop.TryThrow", .kind 
 /// tween on the water surface; each later Use pauses or resumes it (DOTween.TogglePause), and it ends
 /// when the basin is full. Decompiled.
 inline constexpr pm::sdk::EntryDesc Sink{.key = "Sink", .confidence = pm::sdk::Confidence::Decompiled, .name = "Sink",
-                                         .assembly = "Assembly-CSharp", .ns = ""};
+                                         .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
 
 /// The water surface's Transform, which the fill tween moves. Inferred: from the field's name.
 inline constexpr pm::sdk::EntryDesc Sink_water{.key = "Sink.water", .kind = pm::sdk::Kind::Field, .owner = "Sink",
@@ -126,17 +207,19 @@ inline constexpr pm::sdk::EntryDesc Sink_used{.key = "Sink.used", .kind = pm::sd
 
 /// A pile of salt a player has laid (Assembly-CSharp, global namespace). Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc SaltSpot{.key = "SaltSpot", .name = "SaltSpot", .assembly = "Assembly-CSharp",
-                                             .ns = ""};
+                                             .ns = "", .base = &MonoBehaviourPun};
 
 /// The flattened pile, a GameObject shown once the ghost has stepped in the salt. Inferred: from its
 /// name.
 inline constexpr pm::sdk::EntryDesc SaltSpot_flatSalt{.key = "SaltSpot.flatSalt", .kind = pm::sdk::Kind::Field,
                                                       .owner = "SaltSpot", .name = "flatSalt"};
 
-inline constexpr const char* SaltSpot_SyncSalt_params[] = {"PhotonMessageInfo"};
+inline constexpr const char* SaltSpot_SyncSalt_params[] = {"int", "PhotonMessageInfo"};
 
-/// The ghost's step in the salt, an RPC on every client. Unless the ghost's type ignores salt, it flattens the pile and
-/// resets the ghost's salt timer. Tier three salt then sets to a half a speed multiplier the hunt's speed update reads,
+/// The ghost's step in the salt, an RPC on every client, sent by the master when the ghost walks into the pile. Its
+/// int is the Gallu's (25) rage (GhostController.galluState) at the step, and -1 for every other type; the master
+/// sends nothing for an Enraged Gallu, and the RPC does nothing for a Gallu whose rage it gets is Enraged or -1.
+/// Unless the ghost's type ignores salt, it flattens the pile and resets the ghost's salt timer. Tier three salt then sets to a half a speed multiplier the hunt's speed update reads,
 /// in a hunt, an appearance, an event, the summoning circle or the music box, and otherwise changes the ghost's state to
 /// its salt state. In a hunt nothing in it stops the agent, and it does not touch the NavMesh. Mapped so its claims can
 /// be read. Decompiled.
@@ -145,6 +228,9 @@ inline constexpr pm::sdk::EntryDesc SaltSpot_SyncSalt{.key = "SaltSpot.SyncSalt"
                                                       .name = "SyncSalt", .params = SaltSpot_SyncSalt_params};
 
 }  // namespace pm::map
+
+// After the entries: Door.h includes this header too (a cycle the map's layout allows; sdk/internals/mapping.md)
+#include "Door.h"
 
 /// @file
 /// @brief The game API for the world's props (sdk/api/game_api.h).
@@ -161,16 +247,30 @@ struct PhotonObjectInteract {
   /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::PhotonObjectInteract> type{};
   /// Its Rigidbody, or null: body.get(interact). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_body, void*> body{};
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_body, pm::api::Ref<pm::map::Rigidbody>> body{};
   /// Its Door, or null: door.get(interact). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_door, void*> door{};
-  /// Its PhotonView: view.get(interact). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_view, void*> view{};
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_door, pm::api::Ref<pm::map::Door>> door{};
   /// Its Prop, or null: prop.get(interact). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_prop, void*> prop{};
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_prop, pm::api::Ref<pm::map::Prop>> prop{};
   /// FreezeRigidbody(interact, freeze, networked). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PhotonObjectInteract_FreezeRigidbody, void(void*, bool, bool)>
+  static constexpr pm::api::Method<pm::map::PhotonObjectInteract_FreezeRigidbody, void(pm::api::Ref<pm::map::PhotonObjectInteract>, bool, bool)>
       FreezeRigidbody{};
+  /// Whether a VR player may take it: grabbable.get(interact). Unresolved: false.
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_grabbable, bool> grabbable{};
+  /// Whether a player's hand or a ghost's force is using it now: inUse.get(interact). Unresolved: false.
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_inUse, bool> inUse{};
+  /// Where the equipment pool last handed it out: spawnPosition.get(interact), .set(interact, at).
+  /// Unresolved: a zero vector, writes nothing.
+  static constexpr pm::api::Field<pm::map::PhotonObjectInteract_spawnPosition, Vector3> spawnPosition{};
+};
+
+/// The VR player's hold on an object. `grabbable` below is the VRGrabbable.
+struct VRGrabbable {
+  /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::VRGrabbable> type{};
+  /// IsSelectableBy(grabbable, interactor): whether a VR hand may take it. A mod hooks it. Unresolved:
+  /// false.
+  static constexpr pm::api::Method<pm::map::VRGrabbable_IsSelectableBy, bool(pm::api::Ref<pm::map::VRGrabbable>, pm::api::Object)> IsSelectableBy{};
 };
 
 /// A throwable. `prop` below is one.
@@ -178,14 +278,14 @@ struct Prop {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::Prop> type{};
   /// Its PhotonObjectInteract: interact.get(prop). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Prop_interact, void*> interact{};
+  static constexpr pm::api::Field<pm::map::Prop_interact, pm::api::Ref<pm::map::PhotonObjectInteract>> interact{};
   /// PlayImpactSound(prop, velocity, clips): its impact sound on this client; clips may be null. Unresolved:
   /// does nothing.
-  static constexpr pm::api::Method<pm::map::Prop_PlayImpactSound, void(void*, float, void*)> PlayImpactSound{};
+  static constexpr pm::api::Method<pm::map::Prop_PlayImpactSound, void(pm::api::Ref<pm::map::Prop>, float, pm::api::Object)> PlayImpactSound{};
   /// The speed at or below which it plays its gentle clips: lowImpactVelocityCutoff.get(prop). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::Prop_lowImpactVelocityCutoff, float> lowImpactVelocityCutoff{};
   /// TryThrow(prop, a, b). A mod usually hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Prop_TryThrow, void(void*, bool, bool)> TryThrow{};
+  static constexpr pm::api::Method<pm::map::Prop_TryThrow, void(pm::api::Ref<pm::map::Prop>, bool, bool)> TryThrow{};
 };
 
 /// A sink. `sink` below is one.
@@ -193,7 +293,7 @@ struct Sink {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::Sink> type{};
   /// The water surface's Transform: water.get(sink). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Sink_water, void*> water{};
+  static constexpr pm::api::Field<pm::map::Sink_water, pm::api::Object> water{};
   /// Whether it has been used: used.get(sink). Unresolved: false.
   static constexpr pm::api::Field<pm::map::Sink_used, bool> used{};
 };
@@ -202,10 +302,12 @@ struct Sink {
 struct SaltSpot {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::SaltSpot> type{};
-  /// SyncSalt(salt, &info): the ghost's step in it. A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::SaltSpot_SyncSalt, void(void*, void*)> SyncSalt{};
+  /// SyncSalt(salt, galluState, &info): the ghost's step in it, with the Gallu's rage or -1. A mod hooks it.
+  /// Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::SaltSpot_SyncSalt, void(pm::api::Ref<pm::map::SaltSpot>, int32_t, pm::api::Object)>
+      SyncSalt{};
   /// The flattened pile, a GameObject: flatSalt.get(salt). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::SaltSpot_flatSalt, void*> flatSalt{};
+  static constexpr pm::api::Field<pm::map::SaltSpot_flatSalt, pm::api::Object> flatSalt{};
 };
 
 /// @}

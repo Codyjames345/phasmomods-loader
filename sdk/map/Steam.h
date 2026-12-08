@@ -37,11 +37,12 @@ inline constexpr pm::sdk::EntryDesc SteamUserStats_GetAchievement{
     .name = "GetAchievement"};
 
 /// Asks Steam for this player's achievements: true when the call was made. The answer comes later, as a callback, and the
-/// game then rereads every achievement's unlocked flag from GetAchievement. Static. Reads only. Decompiled.
+/// game then rereads every achievement's unlocked flag from GetAchievement. Static. Reads only. The Steamworks.NET that
+/// build 26953584 ships has no such method, so it stays unresolved there (Optional). Decompiled.
 inline constexpr pm::sdk::EntryDesc SteamUserStats_RequestCurrentStats{
     .key = "SteamUserStats.RequestCurrentStats", .kind = pm::sdk::Kind::Method,
-    .confidence = pm::sdk::Confidence::Decompiled, .flags = pm::sdk::kStatic, .owner = "SteamUserStats",
-    .name = "RequestCurrentStats"};
+    .confidence = pm::sdk::Confidence::Decompiled, .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+    .owner = "SteamUserStats", .name = "RequestCurrentStats"};
 
 }  // namespace pm::map
 
@@ -57,11 +58,11 @@ namespace phasmo {
 /// Steam's achievements, as the game's unlock reaches them (sdk/systems/achievements.md). The loader leaves them alone.
 struct SteamUserStats {
   /// SetAchievement(name): marks it unlocked, name an il2cpp string. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::SteamUserStats_SetAchievement, bool(void*)> SetAchievement{};
+  static constexpr pm::api::Method<pm::map::SteamUserStats_SetAchievement, bool(pm::api::Object)> SetAchievement{};
   /// StoreStats(): sends what was marked. Unresolved: false.
   static constexpr pm::api::Method<pm::map::SteamUserStats_StoreStats, bool()> StoreStats{};
   /// GetAchievement(name, unlocked): reads one into *unlocked. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::SteamUserStats_GetAchievement, bool(void*, bool*)> GetAchievement{};
+  static constexpr pm::api::Method<pm::map::SteamUserStats_GetAchievement, bool(pm::api::Object, bool*)> GetAchievement{};
   /// RequestCurrentStats(): asks Steam for the player's achievements. Unresolved: false.
   static constexpr pm::api::Method<pm::map::SteamUserStats_RequestCurrentStats, bool()> RequestCurrentStats{};
 };

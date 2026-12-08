@@ -2,17 +2,25 @@
 
 // Equipment: the base class of every item a player carries, sets down and uses (a Candle among them),
 // and StoreItem, the store's description of an item, with its tier. The fields used here are
-// obfuscated but for the tier, so they are found by shape. Notes read from decompiled code are from
-// build 25811160.
+// obfuscated but for the tier, so they are found by shape. Also ObjectPooler, which spawns a store
+// item's prefab from the game's own pool, and the truck's starting loadout that LevelValues keeps.
+// Notes read from decompiled code are from build 25811160.
 
 #include "entry.h"
 #include "game_api.h"
+#include "MainManager.h"
+#include "Photon.h"
+#include "Props.h"
+#include "Sensor.h"
+#include "Transform.h"
+#include "UnityPostProcessing.h"
 
 namespace pm::map {
 
 /// A carried item (Assembly-CSharp, global namespace). Decompiled.
 inline constexpr pm::sdk::EntryDesc Equipment{.key = "Equipment", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "Equipment", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "Equipment", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &Prop};
 
 /// The store's item this is, a StoreItem, whose tier PlayerSanity.Update reads from the first lit
 /// candle near the player and Candle.Update reads to leave the lantern's wax unmelted. Null for an
@@ -52,7 +60,63 @@ inline constexpr pm::sdk::EntryDesc Equipment_placed{
 
 /// What the store sells (Assembly-CSharp, global namespace), a ScriptableObject. Decompiled.
 inline constexpr pm::sdk::EntryDesc StoreItem{.key = "StoreItem", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "StoreItem", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "StoreItem", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &ScriptableObject};
+
+// Of the item's look-alike bool() methods, only the unlock check is called by the lobby's add check.
+inline constexpr pm::sdk::Fact StoreItem_IsUnlocked_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "InventoryEquipment.CanAddToLobby"}};
+
+/// Whether the item (this tier of it) is unlocked: the store's one unlock check (name obfuscated), asked by the store's
+/// buy and sell, the lobby's add, the loadouts, the tiers' status and the tier achievements. Decompiled: true in a mode
+/// that unlocks everything, otherwise the level check (StoreItem.MeetsLevel) and a bool the save keeps for the item's
+/// name and tier. A mod hooks it to show items unlocked without touching the save.
+inline constexpr pm::sdk::EntryDesc StoreItem_IsUnlocked{
+    .key = "StoreItem.IsUnlocked", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "StoreItem", .type = "bool", .facts = StoreItem_IsUnlocked_facts};
+
+// The level check is the bool() the unlock check calls.
+inline constexpr pm::sdk::Fact StoreItem_MeetsLevel_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "StoreItem.IsUnlocked"}};
+
+/// Whether the player's level reaches the item's required level (name obfuscated). Decompiled: true in the
+/// everything-unlocked mode, otherwise the level the save keeps against the item's required level.
+inline constexpr pm::sdk::EntryDesc StoreItem_MeetsLevel{
+    .key = "StoreItem.MeetsLevel", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "StoreItem", .type = "bool", .facts = StoreItem_MeetsLevel_facts};
+
+inline constexpr const char* StoreItem_CanAfford_params[] = {"int"};
+
+// Of the item's bool(int) methods, the purchase calls only this one.
+inline constexpr pm::sdk::Fact StoreItem_CanAfford_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "StoreEquipment.Buy"}};
+
+/// Whether the player can buy an amount of the item (name obfuscated): StoreEquipment.Buy's own check before it
+/// spends. Decompiled: the money the save keeps covers the amount times the cost, and the owned amount stays under
+/// 1000.
+inline constexpr pm::sdk::EntryDesc StoreItem_CanAfford{
+    .key = "StoreItem.CanAfford", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "StoreItem", .type = "bool", .params = StoreItem_CanAfford_params, .facts = StoreItem_CanAfford_facts};
+
+/// One item's place in the store's screen (Assembly-CSharp, global namespace). Decompiled.
+inline constexpr pm::sdk::EntryDesc StoreEquipment{.key = "StoreEquipment", .confidence = pm::sdk::Confidence::Decompiled,
+                                                   .name = "StoreEquipment", .assembly = "Assembly-CSharp", .ns = "",
+                                                   .base = &EquipmentInfo};
+
+inline constexpr const char* StoreEquipment_int[] = {"int"};
+
+/// Whether the buy button may be pressed for an amount: the money the save keeps covers it and the owned amount stays
+/// under 1000. The screen sets the button's interactable state from it. Decompiled.
+inline constexpr pm::sdk::EntryDesc StoreEquipment_CanBuy{
+    .key = "StoreEquipment.CanBuy", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "StoreEquipment", .name = "CanBuy", .params = StoreEquipment_int};
+
+/// The purchase: StoreItem.CanAfford, then the save's money less the cost, the owned amount raised
+/// (EquipmentInfo.AddAmountOwned, which saves it), the money challenges and the contract's money-spent count. Every
+/// one of those writes goes through EasySave3. Decompiled.
+inline constexpr pm::sdk::EntryDesc StoreEquipment_Buy{
+    .key = "StoreEquipment.Buy", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "StoreEquipment", .name = "Buy", .params = StoreEquipment_int};
 
 inline constexpr const char* StoreItemTier_values[] = {"One", "Two", "Three"};
 
@@ -84,6 +148,12 @@ inline constexpr pm::sdk::EntryDesc StoreItem_tier{.key = "StoreItem.tier", .kin
                                                    .confidence = pm::sdk::Confidence::Decompiled,
                                                    .owner = "StoreItem", .name = "tier", .type = "@StoreItemTier"};
 
+/// The item's name, a string: the game's own key for the item, and the one part of the save's stock key
+/// that Equipment.ConsumeNetworked builds for a consumable. Decompiled.
+inline constexpr pm::sdk::EntryDesc StoreItem_itemName{.key = "StoreItem.itemName", .kind = pm::sdk::Kind::Field,
+                                                       .confidence = pm::sdk::Confidence::Decompiled,
+                                                       .owner = "StoreItem", .name = "itemName", .type = "string"};
+
 // The candle test of PlayerSanity reads one bool of Equipment: its owner is the closure class, so the
 // fact matches that offset through any register.
 inline constexpr pm::sdk::Fact Equipment_isOn_facts[] = {
@@ -97,13 +167,15 @@ inline constexpr pm::sdk::EntryDesc Equipment_isOn{.key = "Equipment.isOn", .kin
                                                    .facts = Equipment_isOn_facts};
 
 /// A video camera (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
-inline constexpr pm::sdk::EntryDesc CCTV{.key = "CCTV", .name = "CCTV", .assembly = "Assembly-CSharp", .ns = ""};
+inline constexpr pm::sdk::EntryDesc CCTV{.key = "CCTV", .name = "CCTV", .assembly = "Assembly-CSharp", .ns = "",
+                                         .base = &Equipment};
 
 /// The truck's monitor (Assembly-CSharp, global namespace): the cameras that are switched on, the kind of
 /// camera it shows, and who is viewing it. Decompiled.
 inline constexpr pm::sdk::EntryDesc CCTVController{.key = "CCTVController",
                                                    .confidence = pm::sdk::Confidence::Decompiled,
-                                                   .name = "CCTVController", .assembly = "Assembly-CSharp", .ns = ""};
+                                                   .name = "CCTVController", .assembly = "Assembly-CSharp", .ns = "",
+                                                   .base = &MonoBehaviourPun};
 
 /// The one CCTVController: the class's one static field of its own type. Null outside a contract. Decompiled.
 inline constexpr pm::sdk::EntryDesc CCTVController_instance{
@@ -133,45 +205,46 @@ inline constexpr pm::sdk::EntryDesc Equipment_Use{.key = "Equipment.Use", .kind 
 
 /// A motion sensor (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
 inline constexpr pm::sdk::EntryDesc MotionSensor{.key = "MotionSensor", .name = "MotionSensor",
-                                                 .assembly = "Assembly-CSharp", .ns = ""};
+                                                 .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// A sound sensor (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
 inline constexpr pm::sdk::EntryDesc SoundSensor{.key = "SoundSensor", .name = "SoundSensor",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// The EMF reader (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
 inline constexpr pm::sdk::EntryDesc EMFReader{.key = "EMFReader", .name = "EMFReader", .assembly = "Assembly-CSharp",
-                                              .ns = ""};
+                                              .ns = "", .base = &Equipment};
 
 /// The parabolic microphone (Assembly-CSharp, global namespace), an Equipment. Inferred: from the
 /// class's name.
 inline constexpr pm::sdk::EntryDesc ParabolicMicrophone{.key = "ParabolicMicrophone", .name = "ParabolicMicrophone",
-                                                        .assembly = "Assembly-CSharp", .ns = ""};
+                                                        .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// The sound recorder (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's
 /// name.
 inline constexpr pm::sdk::EntryDesc SoundRecorder{.key = "SoundRecorder", .name = "SoundRecorder",
-                                                  .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// The thermometer (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
 inline constexpr pm::sdk::EntryDesc Thermometer{.key = "Thermometer", .name = "Thermometer",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// The spirit box (Assembly-CSharp, global namespace), an Equipment. Inferred: from its use in the
 /// game's prefabs.
 inline constexpr pm::sdk::EntryDesc EVPRecorder{.key = "EVPRecorder", .name = "EVPRecorder",
-                                                .assembly = "Assembly-CSharp", .ns = ""};
+                                                .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// The D.O.T.S. projector (Assembly-CSharp, global namespace), an Equipment. Inferred: from its prefab.
 inline constexpr pm::sdk::EntryDesc IRLightSensor{.key = "IRLightSensor", .name = "IRLightSensor",
-                                                  .assembly = "Assembly-CSharp", .ns = ""};
+                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &Equipment};
 
 /// A torch (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
-inline constexpr pm::sdk::EntryDesc Torch{.key = "Torch", .name = "Torch", .assembly = "Assembly-CSharp", .ns = ""};
+inline constexpr pm::sdk::EntryDesc Torch{.key = "Torch", .name = "Torch", .assembly = "Assembly-CSharp", .ns = "",
+                                          .base = &Equipment};
 
 /// A crucifix (Assembly-CSharp, global namespace), an Equipment. Inferred: from the class's name.
 inline constexpr pm::sdk::EntryDesc Crucifix{.key = "Crucifix", .name = "Crucifix", .assembly = "Assembly-CSharp",
-                                             .ns = ""};
+                                             .ns = "", .base = &Equipment};
 
 inline constexpr const char* Equipment_bool_info[] = {"bool", "PhotonMessageInfo"};
 
@@ -181,9 +254,20 @@ inline constexpr pm::sdk::EntryDesc Crucifix_CrucifixUseNetworked{
     .key = "Crucifix.CrucifixUseNetworked", .kind = pm::sdk::Kind::Method, .owner = "Crucifix",
     .name = "CrucifixUseNetworked", .params = Equipment_bool_info};
 
-/// How many times the crucifix has been used. Inferred: from its name.
+/// How many times the crucifix has been used: a private int, and Crucifix.CrucifixUseNetworked adds one
+/// to it each time the game accepts a use. Decompiled.
 inline constexpr pm::sdk::EntryDesc Crucifix_useCount{.key = "Crucifix.useCount", .kind = pm::sdk::Kind::Field,
+                                                      .confidence = pm::sdk::Confidence::Decompiled,
                                                       .owner = "Crucifix", .name = "useCount", .type = "int"};
+
+inline constexpr const char* EVPRecorder_OnPhraseRecognized_params[] = {"string"};
+
+/// A phrase this client recognised reaches the spirit box (SpeechRecognitionController.OnPhraseRecognized calls it for
+/// each one). Decompiled: the caller.
+inline constexpr pm::sdk::EntryDesc EVPRecorder_OnPhraseRecognized{
+    .key = "EVPRecorder.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "EVPRecorder", .name = "OnPhraseRecognized",
+    .params = EVPRecorder_OnPhraseRecognized_params};
 
 inline constexpr const char* EVPRecorder_int_int[] = {"int", "int"};
 
@@ -205,7 +289,8 @@ inline constexpr pm::sdk::EntryDesc EVPRecorder_PlayDifficultySound{
 
 /// Incense (Assembly-CSharp, global namespace), an Equipment. Decompiled.
 inline constexpr pm::sdk::EntryDesc WhiteSage{.key = "WhiteSage", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "WhiteSage", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "WhiteSage", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &Equipment};
 
 /// The incense is used, on every client. Inferred: from its name.
 inline constexpr pm::sdk::EntryDesc WhiteSage_UseNetworked{.key = "WhiteSage.UseNetworked",
@@ -231,6 +316,88 @@ inline constexpr pm::sdk::EntryDesc WhiteSage_YureiTrap{
     .owner = "WhiteSage", .type = "void", .params = WhiteSage_sensorHandler_params,
     .facts = WhiteSage_YureiTrap_facts};
 
+inline constexpr const char* ObjectPooler_SpawnFromEquipmentPool_params[] = {"@StoreItem", "Vector3", "Quaternion"};
+
+/// SpawnFromEquipmentPool(item, pos, rot): the pool keeps one queue of GameObjects per store item, built
+/// at its Start from every copy in `tierPools` (each switched off). This takes the queue's front copy,
+/// whatever it is doing, sets it at the position and rotation given, switches it on, writes the position
+/// to its PhotonObjectInteract.spawnPosition and puts it at the back of the queue. So once every copy is
+/// out, the next call moves the oldest copy, even one in the truck or in a player's hands; it never makes
+/// a new one. An item the pool has no entry for logs an error and answers null. Decompiled. It is this
+/// client's own copy: no RPC is sent, and every client spawns its own truck items this way (the game's
+/// ItemSpawner spawn loop calls it per loadout entry).
+inline constexpr pm::sdk::EntryDesc ObjectPooler_SpawnFromEquipmentPool{
+    .key = "ObjectPooler.SpawnFromEquipmentPool", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "ObjectPooler", .name = "SpawnFromEquipmentPool",
+    .type = "GameObject", .params = ObjectPooler_SpawnFromEquipmentPool_params};
+
+/// One tier's equipment copies (a class nested in ObjectPooler, real name): a name and its pools.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc TierEquipmentPool{.key = "TierEquipmentPool",
+                                                      .confidence = pm::sdk::Confidence::Decompiled,
+                                                      .owner = "ObjectPooler", .name = "TierEquipmentPool",
+                                                      .assembly = "Assembly-CSharp"};
+
+/// The tier's pools, one per store item: its EquipmentPool array (real name). Decompiled.
+inline constexpr pm::sdk::EntryDesc TierEquipmentPool_equipmentPools{
+    .key = "TierEquipmentPool.equipmentPools", .kind = pm::sdk::Kind::Field,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "TierEquipmentPool", .name = "equipmentPools",
+    .type = "EquipmentPool[]"};
+
+/// One store item's copies in the scene (a class nested in ObjectPooler, real name). Decompiled.
+inline constexpr pm::sdk::EntryDesc EquipmentPool{.key = "EquipmentPool", .confidence = pm::sdk::Confidence::Decompiled,
+                                                  .owner = "ObjectPooler", .name = "EquipmentPool",
+                                                  .assembly = "Assembly-CSharp"};
+
+/// The store item the copies are of (real name). Decompiled.
+inline constexpr pm::sdk::EntryDesc EquipmentPool_item{.key = "EquipmentPool.item", .kind = pm::sdk::Kind::Field,
+                                                       .confidence = pm::sdk::Confidence::Decompiled,
+                                                       .owner = "EquipmentPool", .name = "item",
+                                                       .type = "@StoreItem"};
+
+/// The copies, GameObjects placed in the scene: the pool's Start switches each off and queues it, and
+/// SpawnFromEquipmentPool switches one on when it hands it out, so a copy that is switched off has never
+/// been handed out (real name). Decompiled.
+inline constexpr pm::sdk::EntryDesc EquipmentPool_objects{.key = "EquipmentPool.objects",
+                                                          .kind = pm::sdk::Kind::Field,
+                                                          .confidence = pm::sdk::Confidence::Decompiled,
+                                                          .owner = "EquipmentPool", .name = "objects",
+                                                          .type = "GameObject[]"};
+
+/// Every tier's equipment copies: ObjectPooler's one List of TierEquipmentPool. The pool's Start queues
+/// the copies of every tier, keyed by store item. Decompiled.
+inline constexpr pm::sdk::EntryDesc ObjectPooler_tierPools{.key = "ObjectPooler.tierPools", .kind = pm::sdk::Kind::Field,
+                                                           .confidence = pm::sdk::Confidence::Decompiled,
+                                                           .owner = "ObjectPooler", .hint = "tierPools",
+                                                           .type = "List<@TierEquipmentPool>"};
+
+/// One entry of the truck's starting equipment loadout (a class nested in LevelValues): the store item and
+/// how many of it the contract starts with. Decompiled.
+inline constexpr pm::sdk::EntryDesc GameEquipmentLoadout{.key = "GameEquipmentLoadout",
+                                                         .confidence = pm::sdk::Confidence::Decompiled,
+                                                         .owner = "LevelValues", .name = "GameEquipmentLoadout",
+                                                         .assembly = "Assembly-CSharp"};
+
+/// The entry's item: its StoreItem field (the game names it item). Decompiled.
+inline constexpr pm::sdk::EntryDesc GameEquipmentLoadout_equipment{
+    .key = "GameEquipmentLoadout.equipment", .kind = pm::sdk::Kind::Field,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GameEquipmentLoadout", .name = "item",
+    .type = "@StoreItem"};
+
+/// How many of the item the contract starts with. Decompiled.
+inline constexpr pm::sdk::EntryDesc GameEquipmentLoadout_amount{.key = "GameEquipmentLoadout.amount",
+                                                                .kind = pm::sdk::Kind::Field,
+                                                                .confidence = pm::sdk::Confidence::Decompiled,
+                                                                .owner = "GameEquipmentLoadout", .name = "amount",
+                                                                .type = "int"};
+
+/// The equipment the truck starts the contract with, a List of the GameEquipmentLoadout: the ItemSpawner's
+/// spawn loop takes `amount` of `equipment` from a truck socket whose item matches, at contract start.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc LevelValues_equipmentLoadout{
+    .key = "LevelValues.equipmentLoadout", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
+    .owner = "LevelValues", .type = "List<@GameEquipmentLoadout>"};
+
 }  // namespace pm::map
 
 /// @file
@@ -248,13 +415,13 @@ struct Equipment {
   /// The Equipment type. Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::Equipment> type{};
   /// Its StoreItem, or null: storeItem.get(item). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Equipment_storeItem, void*> storeItem{};
+  static constexpr pm::api::Field<pm::map::Equipment_storeItem, pm::api::Ref<pm::map::StoreItem>> storeItem{};
   /// Whether it is set down: placed.get(item). Unresolved: false.
   static constexpr pm::api::Field<pm::map::Equipment_placed, bool> placed{};
   /// Whether it is switched on: isOn.get(item). Unresolved: false.
   static constexpr pm::api::Field<pm::map::Equipment_isOn, bool> isOn{};
   /// Use(item), as the item's class runs it: call Use.virtual_call(item). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Equipment_Use, void(void*)> Use{};
+  static constexpr pm::api::Method<pm::map::Equipment_Use, void(pm::api::Ref<pm::map::Equipment>)> Use{};
 };
 
 /// A video camera.
@@ -266,12 +433,12 @@ struct CCTV {
 /// The truck's monitor.
 struct CCTVController {
   /// The one controller, or null. Reading it makes nothing. Unresolved: null.
-  static constexpr pm::api::StaticField<pm::map::CCTVController_instance, void*> instance{};
+  static constexpr pm::api::StaticField<pm::map::CCTVController_instance, pm::api::Ref<pm::map::CCTVController>> instance{};
   /// A List<Player> of who is actively viewing the monitor, on every client. Read it as pm::api::List.
-  static constexpr pm::api::Field<pm::map::CCTVController_viewers, void*> viewers{};
+  static constexpr pm::api::Field<pm::map::CCTVController_viewers, pm::api::Object> viewers{};
   /// GetCCTVCamerasByCurrentCameraType(controller): a new List<CCTV> of the switched-on cameras of the kind the monitor
   /// shows. Every client. Unresolved: null.
-  static constexpr pm::api::Method<pm::map::CCTVController_GetCCTVCamerasByCurrentCameraType, void*(void*)>
+  static constexpr pm::api::Method<pm::map::CCTVController_GetCCTVCamerasByCurrentCameraType, pm::api::Object(pm::api::Ref<pm::map::CCTVController>)>
       GetCCTVCamerasByCurrentCameraType{};
 };
 
@@ -305,12 +472,12 @@ struct Thermometer {
 struct EVPRecorder {
   static constexpr pm::api::Type<pm::map::EVPRecorder> type{};  ///< The type: klass(), is(obj), type_object(). Unresolved: null and false.
   /// PlayLocationSound(box, a, b). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayLocationSound, void(void*, int32_t, int32_t)>
+  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayLocationSound, void(pm::api::Ref<pm::map::EVPRecorder>, int32_t, int32_t)>
       PlayLocationSound{};
   /// PlayAboutSound(box, a, b). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayAboutSound, void(void*, int32_t, int32_t)> PlayAboutSound{};
+  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayAboutSound, void(pm::api::Ref<pm::map::EVPRecorder>, int32_t, int32_t)> PlayAboutSound{};
   /// PlayDifficultySound(box, a, b). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayDifficultySound, void(void*, int32_t, int32_t)>
+  static constexpr pm::api::Method<pm::map::EVPRecorder_PlayDifficultySound, void(pm::api::Ref<pm::map::EVPRecorder>, int32_t, int32_t)>
       PlayDifficultySound{};
 };
 /// The D.O.T.S. projector (IRLightSensor).
@@ -326,7 +493,7 @@ struct Crucifix {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::Crucifix> type{};
   /// CrucifixUseNetworked(crucifix, flag, &info). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Crucifix_CrucifixUseNetworked, void(void*, bool, void*)>
+  static constexpr pm::api::Method<pm::map::Crucifix_CrucifixUseNetworked, void(pm::api::Ref<pm::map::Crucifix>, bool, pm::api::Object)>
       CrucifixUseNetworked{};
   /// How many times it has been used: useCount.get(crucifix). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::Crucifix_useCount, int32_t> useCount{};
@@ -335,16 +502,67 @@ struct Crucifix {
 /// Incense. `sage` below is the WhiteSage.
 struct WhiteSage {
   /// UseNetworked(sage, flag, &info). A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::WhiteSage_UseNetworked, void(void*, bool, void*)> UseNetworked{};
+  static constexpr pm::api::Method<pm::map::WhiteSage_UseNetworked, void(pm::api::Ref<pm::map::WhiteSage>, bool, pm::api::Object)> UseNetworked{};
   /// The handler that traps the Yurei: YureiTrap(sage, gameObject, sensor). A mod hooks it.
   /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::WhiteSage_YureiTrap, void(void*, void*, void*)> YureiTrap{};
+  static constexpr pm::api::Method<pm::map::WhiteSage_YureiTrap, void(pm::api::Ref<pm::map::WhiteSage>, pm::api::Ref<pm::map::GameObject>, pm::api::Ref<pm::map::Sensor>)> YureiTrap{};
 };
 
 /// The store's description of an item. `storeItem` below is the StoreItem.
 struct StoreItem {
   /// Its tier, a StoreItemTier number: tier.get(storeItem). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::StoreItem_tier, int32_t> tier{};
+  /// Its name, the game's own string: itemName.get(storeItem), or null. Unresolved: null.
+  static constexpr pm::api::Field<pm::map::StoreItem_itemName, pm::api::Object> itemName{};
+  /// IsUnlocked(item): the store's unlock check. A mod hooks it. Unresolved: does nothing, false.
+  static constexpr pm::api::Method<pm::map::StoreItem_IsUnlocked, bool(pm::api::Ref<pm::map::StoreItem>)> IsUnlocked{};
+  /// MeetsLevel(item): the level check. A mod hooks it. Unresolved: does nothing, false.
+  static constexpr pm::api::Method<pm::map::StoreItem_MeetsLevel, bool(pm::api::Ref<pm::map::StoreItem>)> MeetsLevel{};
+  /// CanAfford(item, amount): the purchase's own money check. A mod hooks it. Unresolved: does nothing, false.
+  static constexpr pm::api::Method<pm::map::StoreItem_CanAfford, bool(pm::api::Ref<pm::map::StoreItem>, int32_t)> CanAfford{};
+};
+
+/// One item's place in the store's screen. `entry` below is the StoreEquipment.
+struct StoreEquipment {
+  /// CanBuy(entry, amount): whether the buy button may be pressed. A mod hooks it. Unresolved: does nothing, false.
+  static constexpr pm::api::Method<pm::map::StoreEquipment_CanBuy, bool(pm::api::Ref<pm::map::StoreEquipment>, int32_t)> CanBuy{};
+};
+
+/// One entry of the truck's starting equipment loadout. `loadout` below is the GameEquipmentLoadout.
+struct GameEquipmentLoadout {
+  /// The item, a StoreItem: equipment.get(loadout), or null. Unresolved: null.
+  static constexpr pm::api::Field<pm::map::GameEquipmentLoadout_equipment, pm::api::Ref<pm::map::StoreItem>> equipment{};
+  /// How many of it the contract starts with: amount.get(loadout). Unresolved: 0.
+  static constexpr pm::api::Field<pm::map::GameEquipmentLoadout_amount, int32_t> amount{};
+};
+
+/// The game's object pools. `pooler` below is the ObjectPooler.
+struct ObjectPooler {
+  /// The ObjectPooler type: klass(), is(obj), type_object(). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::ObjectPooler> type{};
+  /// SpawnFromEquipmentPool(pooler, storeItem, &pos, &rot): this client's own pooled copy of the item at
+  /// the position and rotation given, or null if the pool has no entry for the item. No RPC is sent.
+  /// Unresolved: null.
+  static constexpr pm::api::Method<pm::map::ObjectPooler_SpawnFromEquipmentPool,
+                                   pm::api::Ref<pm::map::GameObject>(pm::api::Ref<pm::map::ObjectPooler>, pm::api::Ref<pm::map::StoreItem>, const Vector3*, const Quaternion*)>
+      SpawnFromEquipmentPool{};
+  /// Every tier's equipment copies, a List of TierEquipmentPool: tierPools.get(pooler). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::ObjectPooler_tierPools, pm::api::Object> tierPools{};
+};
+
+/// One tier's equipment copies. `tier` below is one.
+struct TierEquipmentPool {
+  /// Its pools, an EquipmentPool array: equipmentPools.get(tier). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::TierEquipmentPool_equipmentPools, pm::api::Object> equipmentPools{};
+};
+
+/// One store item's copies in the scene. `pool` below is one.
+struct EquipmentPool {
+  /// The StoreItem: item.get(pool). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::EquipmentPool_item, pm::api::Ref<pm::map::StoreItem>> item{};
+  /// The copies, a GameObject array; one switched off was never handed out: objects.get(pool).
+  /// Unresolved: null.
+  static constexpr pm::api::Field<pm::map::EquipmentPool_objects, pm::api::Object> objects{};
 };
 
 /// The tiers of a store item: compare StoreItem::tier with them.

@@ -8,28 +8,27 @@ An entry is deleted in the change that fixes it. `/fix` takes a number or a few 
 a heading and does both halves; `/finding` writes a new entry; `harness-findings verify`
 reports an entry whose problem is already gone.
 
-<!-- next: 33 -->
+<!-- next: 36 -->
 
-## 32. A community mod has only the install folder to live in, which an update may replace
+## 35. Emotes still measures its frames with a clock of its own
 
-  tools/launcher.cpp:525
+  mods/emotes/emote.cpp:1592
 
-  The launcher discovers mods only in the `mods` folder beside it (discover_mods with Place::InstallFolder), and the
-  host reads the same folder when the launcher did not start it. core/mod_list.h already names a second place
-  (Place::Elsewhere, "such as one in %LOCALAPPDATA%\PhasmoMods"), and the reserved-author rule is built around it, but
-  nothing reads one. The installer and updater are Velopack's (tools/update_velopack.cpp), whose install keeps the
-  program in a `current` folder that each update replaces, so a community mod a player copied there is likely lost on
-  the next update. Not checked on a real update. sdk/README.md ("Does not exist yet") plans that folder in
-  %LOCALAPPDATA%\PhasmoMods\mods for stage 2; the stage 2b plan names it only as an example in the reserved-author
-  rule, and no task builds it. Found while writing sdk/guides/adding-a-ghost.md (stage 2b Task 14 Step 2).
+  Emotes' tick takes its frame step from GetTickCount64, clamped to 0.1 s, and drives the dance animations and the
+  third-person view with it. The loader's services plan says no mod should measure its own frame time (stage 2b plan,
+  "Frame time"), and pm::api::frame_time() (sdk/api/frame_time.h) now gives Unity's own values; Ghost Tells moved onto
+  Time.deltaTime in Task 17's services round. Emotes was not named by that round. Moving it needs a choice the round
+  did not make: game time (follows the time scale, stops while it is 0) or real time (unscaledDeltaTime) for a dance
+  and its song. Spectral Flame's frame.now is a millisecond deadline clock, not a frame step, and is not part of this.
+  Found while reviewing Task 17's services round (2026-11-14).
 
   Prompt:
-  > PhasmoMods Loader finds mods only in the `mods` folder beside the launcher (tools/launcher.cpp discover_mods, and
-  > host/mods.cpp when the launcher did not start the game). core/mod_list.h's Place::Elsewhere names a mods folder
-  > outside the install folder that nothing reads yet. First confirm on a Velopack install whether an update keeps a
-  > folder added under `current\mods`. Then confirm with the author that %LOCALAPPDATA%\PhasmoMods\mods, which
-  > sdk/README.md plans, is still where community mods should live, before adding it to discovery, the launcher's copy
-  > step and the Mods panel. Update sdk/guides/adding-a-ghost.md, docs/installation.md and this entry together.
+  > In PhasmoMods Loader, mods/emotes/emote.cpp's tick computes its frame step from GetTickCount64 (clamped to 0.1 s)
+  > instead of the frame time the SDK now gives (pm::api::frame_time() in sdk/api/frame_time.h, Unity's Time getters).
+  > Ask the author whether a dance should follow game time (deltaTime, which stops when the time scale is 0) or real time
+  > (unscaledDeltaTime), then move the tick onto that value, keep or drop the 0.1 s clamp as the author says, record the
+  > behaviour difference in the task report and the ledger, and test it over the fake backend as
+  > tests/ghost_tells_test.cpp's the_tells_time_is_the_games_frame_time does.
 
 ## 31. Five mod-drawn windows remain, against the vanilla-UI rule
 

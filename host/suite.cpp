@@ -3,8 +3,10 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <cstddef>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -30,12 +32,14 @@
 #include "game_map.h"
 #include "host_game.h"
 #include "hooks.h"
+#include "icall_bridge.h"
 #include "join_guard.h"
 #include "lobby_gate.h"
 #include "log.h"
 #include "menu_panel.h"
 #include "mod_deps.h"
 #include "mods.h"
+#include "mod_assets.h"
 #include "mod_ids.h"
 #include "mod_session.h"
 #include "mods_panel.h"
@@ -52,9 +56,11 @@ static_assert(pm::moddeps::kMaxMods == pm::presence::kMaxMods, "the mods that ma
 #include "service_registry.h"
 #include "services.h"
 #include "start_close.h"
+#include "start_flow.h"
 #include "steering.h"
 #include "text_files.h"
 #include "text_table.h"
+#include "UnityEvents.h"
 #include "ui.h"
 
 namespace pm::suite {
@@ -114,6 +120,7 @@ bool api_create_hook(void* target, void* detour, void** original, const char* na
     return hooks::create(target, detour, original, name);
   } catch (...) {
     PM_LOG("suite: exception while creating hook %s", name ? name : "?");
+    mods::start_error("creating the hook " + std::string(name ? name : "?") + " threw");
     return false;
   }
 }
@@ -122,6 +129,7 @@ bool api_enable_hooks() {
     return hooks::enable_all();
   } catch (...) {
     PM_LOG("suite: exception while enabling hooks");
+    mods::start_error("switching its hooks on threw");
     return false;
   }
 }
@@ -172,10 +180,13 @@ bool api_mod_started(const char* id) {
 }
 void api_register_service(const char* name, const void* table) {
   try {
-    if (name && !g_services.publish(name, table))
+    if (name && !g_services.publish(name, table)) {
       PM_LOG("suite: service %s is already registered; the first table stays", name);
+      mods::start_error("the service " + std::string(name) + " is already registered");
+    }
   } catch (...) {
     PM_LOG("suite: could not register service %s", name ? name : "?");
+    mods::start_error("the service " + std::string(name ? name : "?") + " could not be registered");
   }
 }
 const void* api_service(const char* name) {
@@ -203,11 +214,15 @@ bool api_hook_entry(const char* key, void* detour, void** original, const char* 
     const PmGameEntry* e = method_entry(key);
     if (!e) {
       PM_LOG("suite: game entry %s is unknown, unresolved or not a method; nothing hooked", key ? key : "?");
+      mods::start_error("the game entry " + std::string(key ? key : "?") + " is unknown, unresolved or not a method");
       return false;
     }
-    return entry_hooks::hook(e->code, {e->twins, e->twinCount}, detour, original, name ? name : key, allTwins);
+    const bool hooked = entry_hooks::hook(e->code, {e->twins, e->twinCount}, detour, original, name ? name : key, allTwins);
+    if (!hooked) mods::start_error("the game entry " + std::string(key) + " could not be hooked");
+    return hooked;
   } catch (...) {
     PM_LOG("suite: exception while hooking game entry %s", key ? key : "?");
+    mods::start_error("hooking the game entry " + std::string(key ? key : "?") + " threw");
     return false;
   }
 }
@@ -216,11 +231,15 @@ bool api_hook_body(const char* key, uint32_t bodyIndex, void* detour, void** ori
     const PmGameEntry* e = method_entry(key);
     if (!e) {
       PM_LOG("suite: game entry %s is unknown, unresolved or not a method; nothing hooked", key ? key : "?");
+      mods::start_error("the game entry " + std::string(key ? key : "?") + " is unknown, unresolved or not a method");
       return false;
     }
-    return entry_hooks::hook_body(e->code, {e->twins, e->twinCount}, bodyIndex, detour, original, name ? name : key);
+    const bool hooked = entry_hooks::hook_body(e->code, {e->twins, e->twinCount}, bodyIndex, detour, original, name ? name : key);
+    if (!hooked) mods::start_error("body " + std::to_string(bodyIndex) + " of the game entry " + std::string(key) + " could not be hooked");
+    return hooked;
   } catch (...) {
     PM_LOG("suite: exception while hooking game entry %s", key ? key : "?");
+    mods::start_error("hooking the game entry " + std::string(key ? key : "?") + " threw");
     return false;
   }
 }
@@ -324,6 +343,61 @@ uint32_t api_content_flags() {
     return g ? g->flags : 0u;
   });
 }
+uint32_t api_content_flags_of(int32_t type) {
+  return host::contained("content", "asking a ghost type's flags", uint32_t{0}, [&] {
+    const char* id = g_content.id_of(type);
+    const content::Ghost* g = id ? g_content.ghost(id) : nullptr;
+    return g ? g->flags : 0u;
+  });
+}
+const char* api_mod_name(const char* id) {
+  return host::contained("suite", "asking a mod's name", static_cast<const char*>(nullptr), [&] {
+    return id ? mods::name_of(modid::migrated_id(id).c_str()) : nullptr;  // a bundled mod's old id means that mod
+  });
+}
+// The texts content_packs hands out, one entry per pack id, never replaced or removed: the host contract says they last
+// until the mods stop, and a pack's id, manifest and copied paths stay the same for the whole game process. A map's
+// nodes never move, so the pointers stay valid across later calls.
+struct PackTexts {
+  std::string id, name, version;
+  std::wstring folder, text;
+};
+std::map<std::string, PackTexts> g_packTexts;
+uint32_t api_content_packs(const char* modId, PmContentPack* out, uint32_t max, uint32_t itemSize) {
+  return host::contained("suite", "listing a mod's content packs", uint32_t{0}, [&]() -> uint32_t {
+    // A caller built for 2.6 passes 2.6's size; the host fills each entry up to the caller's size, at most its own.
+    if (!modId || itemSize < PM_CONTENT_PACK_SIZE_2_6) return 0;
+    const size_t filled = std::min<size_t>(itemSize, sizeof(PmContentPack));
+    const std::vector<const mods::Mod*> packs = mods::packs_for(modid::migrated_id(modId));
+    for (uint32_t i = 0; i < packs.size(); ++i) {
+      const mods::Mod* m = packs[i];
+      std::filesystem::path text = m->dll;
+      text.replace_extension(L".i18n.json");
+      const PackTexts& t = g_packTexts.try_emplace(m->manifest.id, PackTexts{m->manifest.id, m->manifest.name, m->manifest.version,
+                                                 modassets::beside_copy(m->dll).wstring(), text.wstring()}).first->second;
+      if (!out || i >= max) continue;
+      const PmContentPack entry{static_cast<uint32_t>(filled), t.id.c_str(), t.name.c_str(), t.version.c_str(),
+                                t.folder.c_str(), t.text.c_str()};
+      std::memcpy(reinterpret_cast<unsigned char*>(out) + static_cast<size_t>(i) * itemSize, &entry, filled);
+    }
+    return static_cast<uint32_t>(packs.size());
+  });
+}
+void api_content_pack_failed(const char* packId, const char* why) {
+  host::contained("suite", "noting a content pack its framework could not use", 0, [&] {
+    if (packId) mods::pack_failed(packId, why && *why ? why : "its framework could not use it");
+    return 0;
+  });
+}
+bool api_mod_entry(int32_t index, PmModEntry* out) {
+  return host::contained("suite", "listing the installed mods", false, [&] { return mods::entry(index, out); });
+}
+void* api_unity_action_new(void* target, void (*listener)(void*)) {
+  // The game's listener shape takes the target and the hidden MethodInfo of the instance-method calling
+  // convention; a mod's listener takes only the target and leaves the rest unread.
+  return runtime_services::delegate_new(map::UnityAction_ctor.key, map::UnityAction_Invoke.key, target,
+                                        reinterpret_cast<runtime_services::NativeListener>(listener));
+}
 bool api_room_agrees() {
   return host::contained("content", "asking whether this client matches the host", false, [&] { return g_agreement.agreed(); });
 }
@@ -415,7 +489,7 @@ void on_host_message(int32_t sender, const uint8_t* data, size_t size) {
 bool channel_open(uint8_t channel, int32_t sender) {
   return host::contained("suite", "asking whom a mod's channel takes", false, [&] {
     for (const mods::Mod& m : mods::installed())
-      if (m.started && m.info->channel == channel)
+      if (m.started && m.channel == channel)
         return g_agreement.delivers(sender, hostgame::local_actor(), {m.info->id, m.build});
     return false;
   });
@@ -458,14 +532,14 @@ bool start_allowed() {
 // room it joins. 0 outside one, or when it cannot be read.
 uint64_t current_room() {
   return phasmo::PhotonNetwork::get_CurrentRoom.available()
-             ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(phasmo::PhotonNetwork::get_CurrentRoom()))
+             ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(phasmo::PhotonNetwork::get_CurrentRoom().raw()))
              : 0;
 }
 
 // Opens or closes the room this client is in, as ServerManager.LoadScene and the lobby's return do (PhotonRoom.set_IsOpen). False
 // when there is no room or the setter did not resolve.
 bool set_room_open(bool open) {
-  void* room = phasmo::PhotonNetwork::get_CurrentRoom.available() ? phasmo::PhotonNetwork::get_CurrentRoom() : nullptr;
+  const auto room = phasmo::PhotonNetwork::get_CurrentRoom.available() ? phasmo::PhotonNetwork::get_CurrentRoom() : nullptr;
   if (!room || !phasmo::PhotonRoom::set_IsOpen.available()) return false;
   phasmo::PhotonRoom::set_IsOpen(room, open);
   return true;
@@ -477,67 +551,40 @@ void reopen_room() {
     PM_LOG("suite: the room closed for a contract's start could not be opened again");
 }
 
-// What becomes of an allowed start's send (lobby_gate::Config::startSend): the first is held while the room closes, and this
-// client's marker comes back to it through the server, behind the close (host/start_close.h). If the room cannot be closed or
-// the marker cannot be sent, nothing is held: the room opens again and the host is told to press again.
-int start_send() {
-  const startclose::Send send = g_closer.on_send(GetTickCount64(), current_room());
-  if (send == startclose::Send::AsSent) return static_cast<int>(lobby_gate::Send::AsSent);
-  if (send == startclose::Send::Refused) return static_cast<int>(lobby_gate::Send::Refused);
-  uint8_t marker[startclose::kMarkerBytes];
-  startclose::write_marker(g_closer.marker(), marker);
-  const int local = hostgame::local_actor();
-  if (local != 0 && set_room_open(false) &&
-      hostnet::send_through_server_to_all(hostnet::kHostChannel, marker, sizeof marker)) {
-    PM_LOG("suite: the room is closed for a contract's start; the start goes once the server confirms it");
-    return static_cast<int>(lobby_gate::Send::Held);
-  }
-  PM_LOG("suite: the room could not be closed for a contract's start; it does not go ahead");
-  g_closer.abandon();
-  reopen_room();
-  menu_panel::message(i18n::text("popup.contract-waiting"), startclose::not_closed_notice());
-  return static_cast<int>(lobby_gate::Send::Refused);
-}
-
 bool frame_in_lobby();
 
-// Every frame: a start whose room is closed goes once the server confirms the close and everyone is still verified; otherwise the
-// room opens again and the host hears why.
-void tick_start() {
-  if (g_closer.idle()) return;
-  joinguard::StartAnswer answer;
-  const startclose::Step step = g_closer.tick(GetTickCount64(), current_room(), hostgame::local_is_master(), frame_in_lobby(), [&] {
+// Everything the closed-room start (host/start_flow.h) touches outside the closer, made from this client. The decisions,
+// and every log line and popup, live in start_flow.h, where tests/start_flow_test.cpp checks them; this only hands over
+// the game's own room, marker, held send, popup and log. The release's containment stands here, as it did in the flow.
+startflow::Calls<joinguard::StartAnswer> flow_calls() {
+  startflow::Calls<joinguard::StartAnswer> calls;
+  calls.clock = &GetTickCount64;
+  calls.room = &current_room;
+  calls.local_actor = &hostgame::local_actor;
+  calls.is_master = &hostgame::local_is_master;
+  calls.in_lobby = &frame_in_lobby;
+  calls.close_room = [] { return set_room_open(false); };
+  calls.send_marker = [](const uint8_t* marker, size_t size) {
+    return hostnet::send_through_server_to_all(hostnet::kHostChannel, marker, size);
+  };
+  calls.reopen_room = &reopen_room;
+  calls.release_held = [] { return host::contained("suite", "sending a contract's start", false, [] { return lobby_gate::release_held(); }); };
+  calls.drop_held = [] { lobby_gate::drop_held(); };
+  calls.start_answer = [](joinguard::StartAnswer& answer) {
     answer = g_guard.start_answer(room_now(), g_presence);
     return answer.go;
-  });
-  switch (step) {
-    case startclose::Step::None: return;
-    case startclose::Step::Release:
-      PM_LOG("suite: the server confirmed the room closed and everyone is verified; the contract starts");
-      if (host::contained("suite", "sending a contract's start", false, [] { return lobby_gate::release_held(); })) {
-        g_closer.released(GetTickCount64());
-      } else {
-        PM_LOG("suite: a contract's start could not be sent; the room is open again");
-        g_closer.release_failed();
-        reopen_room();
-        menu_panel::message(i18n::text("popup.contract-waiting"), startclose::not_closed_notice());
-      }
-      return;
-    case startclose::Step::Drop:
-      lobby_gate::drop_held();
-      return;
-    case startclose::Step::Reopen:
-      lobby_gate::drop_held();
-      reopen_room();
-      if (g_closer.why() == startclose::Why::Waiting) tell_start_waits(answer);
-      if (g_closer.why() == startclose::Why::NotConfirmed) {
-        PM_LOG("suite: the server did not confirm the room closed in %llu ms; the room is open again",
-               static_cast<unsigned long long>(startclose::kConfirmMs));
-        menu_panel::message(i18n::text("popup.contract-waiting"), startclose::not_confirmed_notice());
-      }
-      return;
-  }
+  };
+  calls.tell_start_waits = &tell_start_waits;
+  calls.popup = [](const char* title_key, const std::string& text) { menu_panel::message(i18n::text(title_key), text); };
+  calls.log = &pm::log::write;
+  return calls;
 }
+
+// What becomes of an allowed start's send (lobby_gate::Config::startSend), decided by host/start_flow.h on this client.
+int start_send() { return startflow::start_send(g_closer, flow_calls()); }
+
+// Every frame: a start whose room is closed goes once the server confirms the close and everyone is still verified.
+void tick_start() { startflow::tick_start(g_closer, flow_calls()); }
 
 // The hooks the lobby's rules cannot do without (host/mod_session.h), made once the player agreed. All of them or none.
 bool install_required_hooks() {
@@ -557,7 +604,8 @@ bool install_required_hooks() {
   return false;
 }
 
-// Custom content's own hooks on the game; without them content stays off and the mods run.
+// Custom content's own hooks on the game. Without them content stays off: a mod that registers a ghost or an evidence
+// is then refused and stays off (host/mods.h, Group::refusal), and the mods that register none run.
 void install_content_hooks() {
   if (!g_contentCanHook) return;
   if (!g_types.create_hooks() || !g_journal.create_hooks() || !g_localised.create_hook() || !g_difficulty.create_hooks() ||
@@ -579,12 +627,25 @@ bool install_session_hooks() {
 }
 
 mods::Group content_group() {
-  return {[] { g_content.begin_group(); }, [](bool started) { g_content.end_group(started); }, &context::tracking_failed};
+  return {[](const std::string& id) { g_content.begin_group(id); }, [](bool started) { g_content.end_group(started); },
+          &context::tracking_failed, [] { return g_content.refused_in_group(); }};
 }
 
 // What every start of the mods owes the rest of the host, once they have started.
-void mods_started() {
-  g_content.commit();  // every mod has started: its content may name evidence from any of them
+void restart_mods_once(const std::vector<std::string>& ids);
+
+// Every mod has started: its content may name evidence from any of them, so only now can the registry settle it. A mod
+// whose content it drops stays off for this start, and the mods start again without it (and so without those that require
+// it), until nothing more is dropped: each round leaves one mod or more off, so it ends.
+void mods_started(const std::vector<std::string>& ids) {
+  mods::settle(
+      ids,
+      [] {
+        std::vector<mods::Dropped> dropped;
+        for (content::Registry::Dropped& d : g_content.commit()) dropped.push_back({std::move(d.owner), std::move(d.why)});
+        return dropped;
+      },
+      &restart_mods_once);
   g_presence.set_local(mods::started_builds());
   std::vector<content::ModBuild> builds;
   for (const presence::Mod& m : mods::started_builds()) builds.push_back({m.id, m.build});
@@ -593,7 +654,7 @@ void mods_started() {
 
 void start_mods(const std::vector<std::string>& ids) {
   mods::start(&g_api, ids, content_group());
-  mods_started();
+  mods_started(ids);
 }
 
 // Takes custom content out of the game and stops the rules, before the mods that gave them stop: the
@@ -614,19 +675,24 @@ void withdraw_content() {
 // running mod stops, newest first; every hook the mods made goes, newest first, so detours chained on one function unwind
 // in order; their receivers and services go with them; then those mods start afresh.
 void run_mods(const std::vector<std::string>& ids) {
+  restart_mods_once(ids);
+  mods_started(ids);
+}
+
+// One restart of the mods with `ids`, as run_mods describes, with no settling of their content.
+void restart_mods_once(const std::vector<std::string>& ids) {
   mods::Restart steps;
   steps.withdraw = &withdraw_content;  // the rules stop while their mods still run
   steps.stopped = [] {
     steering::expire();
     hooks::rollback_to(g_modHooks);
-    steering::reset();  // the mods start afresh: a refused patch is tried once more
+    steering::reset();  // the mods start afresh: a refused detour is tried once more
     for (const mods::Mod& m : mods::installed())
-      if (m.info) hostnet::set_receiver(m.info->channel, nullptr);
+      if (m.channel) hostnet::set_receiver(m.channel, nullptr);
     g_services.clear();
     g_content.clear();
   };
   mods::restart(&g_api, ids, content_group(), steps);
-  mods_started();
 }
 
 // The Mods panel's Apply: never in a room.
@@ -777,8 +843,15 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
     PM_LOG("suite: the local application-data folder is unavailable; set LOCALAPPDATA and restart the game");
     return false;
   }
-  // Positional: a member added to PmHostApi after show_message fails this until it is given here too.
-  static_assert(offsetof(PmHostApi, show_message) + sizeof(PmHostApi::show_message) == sizeof(PmHostApi),
+  // What the engine calls' bridges read a mod's managed arguments with (host/icall_bridge.h).
+  icall::Marshal marshal;
+  marshal.native_object = &gamemap::native_object;
+  marshal.span = &api_managed_span;
+  marshal.list = &api_managed_list;
+  marshal.unity_object = &api_unity_object;
+  icall::set_marshal(marshal);
+  // Positional: a member added to PmHostApi after log_level fails this until it is given here too.
+  static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
                 "g_api lists every PmHostApi member");
   g_api = {PMMOD_API_VERSION, gameAssembly, unityPlayer, g_dataDirectory.c_str(),
            &api_log, &api_create_hook, &api_enable_hooks, &api_send, &api_set_receiver,
@@ -797,7 +870,9 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
            &api_content_player_view, &api_content_target, &api_content_flags,
            &api_room_agrees, &api_collection_count, &api_array_element_size, &api_list_remove_at,
            &api_content_player_move, &api_content_interaction_lost, &api_content_roll_taken, &api_steer_agent,
-           &api_abandon_ghost_spawn, &api_dictionary_int_entries, &api_mod_started, &api_show_message};
+           &api_abandon_ghost_spawn, &api_dictionary_int_entries, &api_mod_started, &api_show_message,
+           &api_content_flags_of, &api_mod_name, &api_unity_action_new, &api_mod_entry, &api_content_packs,
+           &api_content_pack_failed, &api_log_level};
   // The host's own game side of content reaches the game through the map, like a mod: the game API
   // bound to the host's contract. Without every entry it needs, custom content stays off.
   std::string unbound;
@@ -877,7 +952,7 @@ void stop() {
   mods_panel::teardown();
   withdraw_content();
   if (g_agreed) mods::stop_all();
-  steering::expire();  // shutdown writes the site back from another thread, frames from now
+  steering::expire();  // shutdown takes the detour off with the other hooks; nothing steers from now
   g_agreed = false;
   g_content.clear();
   gamemap::forget_scene_facts();  // after the mods, which may still ask in their stop

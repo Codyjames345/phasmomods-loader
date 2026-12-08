@@ -6,12 +6,15 @@
 #include "entry.h"
 #include "game_api.h"
 #include "Transform.h"
+#include "UnityObject.h"
+#include "UnityWorld.h"
 
 namespace pm::map {
 
 /// A room of the level (Assembly-CSharp, global namespace), a MonoBehaviour. Decompiled.
 inline constexpr pm::sdk::EntryDesc LevelRoom{.key = "LevelRoom", .confidence = pm::sdk::Confidence::Decompiled,
-                                              .name = "LevelRoom", .assembly = "Assembly-CSharp", .ns = ""};
+                                              .name = "LevelRoom", .assembly = "Assembly-CSharp", .ns = "",
+                                              .base = &MonoBehaviour};
 
 /// The room's colliders, a List<Collider>: the volumes that make up the room. Awake fills it with the
 /// room object's own colliders (GetComponents<Collider>) when the level left it empty, and makes the
@@ -59,11 +62,34 @@ inline constexpr pm::sdk::EntryDesc RoomKind{.key = "RoomKind", .confidence = pm
 
 // The test's look-alikes test otherwise: one passes only a room of kind 0, and another tests the room of the
 // ghost's own player, not the candidate's, and passes when that room is of this kind.
-/// A room outside the map (the truck). The hunt's test of whom it may go for (a GhostHuntState
-/// method) never goes for a player whose room is of this kind. Decompiled.
+/// The room beyond the map's exits: on every map of build 25811160 exactly one room is of this kind,
+/// LevelController.outsideRoom, named Outside or Exterior (scene read). A player whose room is of this
+/// kind is out of the investigation: PlayerSanity.Update counts that time apart and drains no sanity
+/// for it, and the hunt's test of whom it may go for (a GhostHuntState method) never goes for them. Decompiled.
 inline constexpr pm::sdk::EntryDesc RoomKind_outsideMap{.key = "RoomKind.outsideMap", .kind = pm::sdk::Kind::EnumValue,
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "RoomKind", .name = "outsideMap"};
+
+/// A room indoors. Most of every map's rooms are of this kind, but not all indoor rooms: Grafton
+/// Farmhouse marks most of its rooms exteriorRoom (scene read, build 25811160). Optional. Inferred: from
+/// the value's name and the scenes.
+inline constexpr pm::sdk::EntryDesc RoomKind_insideRoom{.key = "RoomKind.insideRoom", .kind = pm::sdk::Kind::EnumValue,
+                                                        .flags = pm::sdk::kOptional, .owner = "RoomKind",
+                                                        .name = "insideRoom"};
+
+/// An open area within the map's exits: Sunny Meadows' courtyard and the campsites' fires, pitches and
+/// entrance (scene read, build 25811160). Optional. Inferred: from the value's name and the scenes.
+inline constexpr pm::sdk::EntryDesc RoomKind_exterior{.key = "RoomKind.exterior", .kind = pm::sdk::Kind::EnumValue,
+                                                      .flags = pm::sdk::kOptional, .owner = "RoomKind",
+                                                      .name = "exterior"};
+
+/// A room within the map's exits marked as outdoors or apart: tents, toilet blocks, Bleasdale's garden
+/// and side path, Point Hope's balcony, and most of Grafton Farmhouse (scene read, build 25811160).
+/// Optional. Inferred: from the value's name and the scenes.
+inline constexpr pm::sdk::EntryDesc RoomKind_exteriorRoom{.key = "RoomKind.exteriorRoom",
+                                                          .kind = pm::sdk::Kind::EnumValue,
+                                                          .flags = pm::sdk::kOptional, .owner = "RoomKind",
+                                                          .name = "exteriorRoom"};
 
 inline constexpr const char* FloorType_values[] = {"basement", "firstFloor", "secondFloor"};
 
@@ -87,6 +113,21 @@ inline constexpr pm::sdk::EntryDesc LevelRoom_floor{.key = "LevelRoom.floor", .k
 /// The room's name, as the map shows it: LevelRoom's one string field. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc LevelRoom_name{.key = "LevelRoom.name", .kind = pm::sdk::Kind::Field,
                                                    .owner = "LevelRoom", .type = "string"};
+
+inline constexpr const char* LevelRoom_OnTriggerEnter_params[] = {"Collider"};
+
+/// Unity's trigger message for the room's colliders, on every client. When a player's camera collider
+/// (tagged MainCamera, under a root tagged Player) enters, it sets that player's Player.currentRoom to
+/// this room, and for the local player also LevelController's own room field; GameController hears of
+/// the move. When the ghost's room collider (tagged GhostRoomCollider) enters another room not of kind
+/// RoomKind.outsideMap, it calls LevelController.SyncCurrentGhostRoom with it, and during a hunt
+/// (GhostAI.isHunting) starts the room's light switches blinking. A mod hooks it to see a player change
+/// rooms. Decompiled.
+inline constexpr pm::sdk::EntryDesc LevelRoom_OnTriggerEnter{.key = "LevelRoom.OnTriggerEnter",
+                                                             .kind = pm::sdk::Kind::Method,
+                                                             .confidence = pm::sdk::Confidence::Decompiled,
+                                                             .owner = "LevelRoom", .name = "OnTriggerEnter",
+                                                             .params = LevelRoom_OnTriggerEnter_params};
 
 /// The room's kind, a RoomKind number: LevelRoom's one field of that type. Decompiled.
 inline constexpr pm::sdk::EntryDesc LevelRoom_kind{.key = "LevelRoom.kind", .kind = pm::sdk::Kind::Field,
@@ -149,6 +190,12 @@ inline constexpr pm::sdk::EntryDesc LevelRoom_AnyPlayersInRoom{.key = "LevelRoom
 inline constexpr pm::sdk::EntryDesc Collider_get_enabled{.key = "Collider.get_enabled", .kind = pm::sdk::Kind::Method,
                                                          .owner = "Collider", .name = "get_enabled"};
 
+/// The Rigidbody the collider moves with: its own object's, or the nearest parent's; null when none. Inferred: Unity's
+/// documented property getter.
+inline constexpr pm::sdk::EntryDesc Collider_get_attachedRigidbody{.key = "Collider.get_attachedRigidbody",
+                                                                   .kind = pm::sdk::Kind::Method, .owner = "Collider",
+                                                                   .name = "get_attachedRigidbody", .type = "@Rigidbody"};
+
 }  // namespace pm::map
 
 /// @file
@@ -171,31 +218,31 @@ struct LevelRoom {
   /// Its floor, a FloorType number: floor.get(room). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::LevelRoom_floor, int32_t> floor{};
   /// Its name, a managed string: name.get(room). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::LevelRoom_name, void*> name{};
+  static constexpr pm::api::Field<pm::map::LevelRoom_name, pm::api::Object> name{};
   /// The LevelRoom type. Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::LevelRoom> type{};
   /// Its colliders, a List<Collider>: roomColliders.get(room), read as a pm::api::List. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::LevelRoom_roomColliders, void*> roomColliders{};
+  static constexpr pm::api::Field<pm::map::LevelRoom_roomColliders, pm::api::Object> roomColliders{};
   /// Its light switches, a List<LightSwitch>: lightSwitches.get(room), read as a pm::api::List.
   /// Unresolved: null.
-  static constexpr pm::api::Field<pm::map::LevelRoom_lightSwitches, void*> lightSwitches{};
+  static constexpr pm::api::Field<pm::map::LevelRoom_lightSwitches, pm::api::Object> lightSwitches{};
   /// Its doors, a Door[]: doors.get(room), read as a pm::api::RefArray. Unresolved: null.
-  static constexpr pm::api::Field<pm::map::LevelRoom_doors, void*> doors{};
+  static constexpr pm::api::Field<pm::map::LevelRoom_doors, pm::api::Object> doors{};
   /// AreRoomLightsOn(room, &flickering): whether its lights are on. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::LevelRoom_AreRoomLightsOn, bool(void*, bool*)> AreRoomLightsOn{};
+  static constexpr pm::api::Method<pm::map::LevelRoom_AreRoomLightsOn, bool(pm::api::Ref<pm::map::LevelRoom>, bool*)> AreRoomLightsOn{};
   /// ArePlayersTalkingInRoom(room, loudness). Unresolved: false.
-  static constexpr pm::api::Method<pm::map::LevelRoom_ArePlayersTalkingInRoom, bool(void*, float)>
+  static constexpr pm::api::Method<pm::map::LevelRoom_ArePlayersTalkingInRoom, bool(pm::api::Ref<pm::map::LevelRoom>, float)>
       ArePlayersTalkingInRoom{};
   /// Its kind, a RoomKind number: kind.get(room). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::LevelRoom_kind, int32_t> kind{};
   /// Update(room): one frame of its temperature system. A mod usually hooks it. Unresolved: does
   /// nothing.
-  static constexpr pm::api::Method<pm::map::LevelRoom_Update, void(void*)> Update{};
+  static constexpr pm::api::Method<pm::map::LevelRoom_Update, void(pm::api::Ref<pm::map::LevelRoom>)> Update{};
   /// Its temperature in degrees Celsius: temperature.get(room), temperature.set(room, t). Unresolved:
   /// reads 0, writes nothing.
   static constexpr pm::api::Field<pm::map::LevelRoom_temperature, float> temperature{};
   /// AnyPlayersInRoom(room): whether any investigator is in it now. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::LevelRoom_AnyPlayersInRoom, bool(void*)> AnyPlayersInRoom{};
+  static constexpr pm::api::Method<pm::map::LevelRoom_AnyPlayersInRoom, bool(pm::api::Ref<pm::map::LevelRoom>)> AnyPlayersInRoom{};
 };
 
 /// What kind of room a LevelRoom is.
@@ -204,21 +251,31 @@ namespace FloorType {
 inline constexpr pm::api::EnumValue<pm::map::FloorType_basement> basement{};
 }  // namespace FloorType
 
+/// What kind of room a LevelRoom is: a player whose room is outsideMap is beyond the map's exits.
 namespace RoomKind {
-/// outsideMap(): a room outside the map, such as the truck. Unresolved: 0.
+/// outsideMap(): the room beyond the map's exits (LevelController.outsideRoom). Unresolved: 0, which is
+/// insideRoom's number, so check the type's use::resolved() before comparing.
 inline constexpr pm::api::EnumValue<pm::map::RoomKind_outsideMap> outsideMap{};
+/// insideRoom(): a room indoors. Optional. Unresolved: 0.
+inline constexpr pm::api::EnumValue<pm::map::RoomKind_insideRoom> insideRoom{};
+/// exterior(): an open area within the map's exits. Optional. Unresolved: 0.
+inline constexpr pm::api::EnumValue<pm::map::RoomKind_exterior> exterior{};
+/// exteriorRoom(): a room within the map's exits marked as outdoors or apart. Optional. Unresolved: 0.
+inline constexpr pm::api::EnumValue<pm::map::RoomKind_exteriorRoom> exteriorRoom{};
 }  // namespace RoomKind
 
 /// Unity's collider. `collider` below is one.
 struct Collider {
   /// get_bounds(collider): its world-space box. Unresolved: all zero.
-  static constexpr pm::api::Method<pm::map::Collider_get_bounds, Bounds(void*)> get_bounds{};
+  static constexpr pm::api::Method<pm::map::Collider_get_bounds, Bounds(pm::api::Ref<pm::map::Collider>)> get_bounds{};
   /// set_enabled(collider, on). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::Collider_set_enabled, void(void*, bool)> set_enabled{};
+  static constexpr pm::api::Method<pm::map::Collider_set_enabled, void(pm::api::Ref<pm::map::Collider>, bool)> set_enabled{};
   /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
   static constexpr pm::api::Type<pm::map::Collider> type{};
   /// get_enabled(collider): whether it takes part in physics. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::Collider_get_enabled, bool(void*)> get_enabled{};
+  static constexpr pm::api::Method<pm::map::Collider_get_enabled, bool(pm::api::Ref<pm::map::Collider>)> get_enabled{};
+  /// get_attachedRigidbody(collider): the Rigidbody it moves with. Unresolved or none: null.
+  static constexpr pm::api::Method<pm::map::Collider_get_attachedRigidbody, pm::api::Ref<pm::map::Rigidbody>(pm::api::Ref<pm::map::Collider>)> get_attachedRigidbody{};
 };
 
 /// @}
