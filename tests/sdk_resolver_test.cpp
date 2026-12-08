@@ -1564,7 +1564,8 @@ struct Decoys {
   ModelBuilder m;
   Code code;
   int ai;
-  Decoys() {
+  // callerInType false: the type's own method calls nothing, for a caller elsewhere.
+  explicit Decoys(bool callerInType = true) {
     ai = m.type("Assembly-CSharp", "", "GhostAI");
     m.method(ai, "Helper", "int", {}, 0x1000);
     m.method(ai, "ദശ", "int", {}, 0x1100);  // the real one, called by 0x1300
@@ -1574,7 +1575,7 @@ struct Decoys {
     code.function(0x1000, kRet);
     code.function(0x1100, join({rel(0x1100, {0xE8}, 0x1000), kRet}));
     code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1000), kLoad40, kRet}));
-    code.function(0x1300, join({rel(0x1300, {0xE8}, 0x1100), kRet}));
+    code.function(0x1300, callerInType ? join({rel(0x1300, {0xE8}, 0x1100), kRet}) : kRet);
     code.b.code(0x1400, join({kLoad40, kRet}));
   }
   const Result* real(std::span<const Fact> facts) {
@@ -1656,8 +1657,10 @@ void field_fact_reads_a_leaf() {
   CHECK((run(join({stores, tailJump}), walk) == std::pair{Status::Resolved, int32_t{0x24}}));
   CHECK((run(join({stores, tailJump}), sprint) == std::pair{Status::Resolved, int32_t{0x28}}));
   CHECK(run(join({stores, kRet}), walk).first == Status::Resolved);
-  // A leaf that branches cannot be read in full: the fact cannot decide, so nothing is picked.
-  CHECK(run(join({stores, {0xEB, 0x00}, kRet}), walk).first == Status::Ambiguous);
+  // A leaf that branches back cannot be read in full: the fact cannot decide, so nothing is picked.
+  CHECK(run(join({stores, {0xEB, 0xFE}, kRet}), walk).first == Status::Ambiguous);  // jmp to itself
+  // A forward branch is read: both stores are still on the way to the ret.
+  CHECK(run(join({{0x74, 0x00}, stores, kRet}), walk).first == Status::Resolved);
   // Stores through rcx after the leaf wrote it are not through `this`: the fact cannot decide by them.
   const std::vector<uint8_t> reloaded{0x48, 0x8B, 0x49, 0x18};  // mov rcx, [rcx+0x18]
   CHECK(run(join({reloaded, stores, kRet}), walk).first == Status::Ambiguous);
@@ -1677,9 +1680,40 @@ void called_fact_fails_closed() {
   {
     Decoys g;
     g.m.method(g.ai, "ലള", "int", {}, 0x1480);
-    g.code.b.code(0x1480, join({{0x74, 0x01}, kRet, kRet}));  // je: not straight-line
+    g.code.b.code(0x1480, join({{0x74, 0xFE}, kRet}));  // je to itself: a branch back
     const Result* r = g.real(kCallsHelperAndCalled);
     CHECK(r && r->status == Status::Ambiguous);
+  }
+}
+
+// The type's own nested types are its code too: a coroutine's MoveNext that calls the method makes it called,
+// and one the reader cannot account for may hide the call.
+void called_fact_reads_nested_types() {
+  {
+    Decoys g(false);
+    const int routine = g.m.type("Assembly-CSharp", "", "<Run>d__1", g.ai);
+    g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+    g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Resolved && r->rva == 0x1100);
+  }
+  {
+    Decoys g;
+    const int routine = g.m.type("Assembly-CSharp", "", "<Run>d__1", g.ai);
+    g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+    g.code.function(0x1600, join({kVzeroupper, kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Ambiguous);
+    CHECK(r && r->detail.find("could not be fully read for its Called fact") != std::string::npos);
+  }
+  {
+    // Another type's method is not the type's code: its call does not count.
+    Decoys g(false);
+    const int other = g.m.type("Assembly-CSharp", "", "Other");
+    g.m.method(other, "Run", "void", {}, 0x1600);
+    g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Missing);
   }
 }
 
@@ -2645,6 +2679,7 @@ int main() {
   field_fact_reads_a_leaf();
   called_fact_fails_closed();
   called_fact_must_fit();
+  called_fact_reads_nested_types();
   epilogue_restore_keeps_this();
   self_tail_jump_keeps_this();
   global_class_access_is_no_field();

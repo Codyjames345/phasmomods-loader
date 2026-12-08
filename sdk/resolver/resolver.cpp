@@ -806,21 +806,32 @@ class Resolver {
       why = std::format("the code of {} could not be fully read for its {} fact", whose, fact_name(fact.is));
       return Verdict::Unread;
     };
-    // Called: a call or jump to the candidate in any other method of its type. One found decides;
-    // none found decides only when every other method of the type was read in full.
+    // Called: a call or jump to the candidate in any other method of its type or of a type nested in it (a
+    // coroutine's MoveNext, a lambda's closure). One found decides; none found decides only when every one of
+    // those methods was read in full.
     if (fact.is == Fact::Is::Called) {
       const uint64_t rva = type.methods[c.member].rva;
+      const auto within = [&](int t) {
+        for (int depth = 0; t >= 0 && depth < 16; t = model_.types[t].declaring, ++depth)
+          if (t == c.type) return true;
+        return false;
+      };
       std::string unread;
-      for (size_t m = 0; m < type.methods.size(); ++m) {
-        const uint64_t other = type.methods[m].rva;
-        if (static_cast<int>(m) == c.member || other == 0 || other == rva) continue;
-        const CodeFacts* code = readable(other) ? code_at(other) : leaf_at(other);
-        if (!code || !code->complete) {
-          if (unread.empty()) unread = type.methods[m].name;
-          continue;
+      for (size_t t = 0; t < model_.types.size(); ++t) {
+        if (!within(static_cast<int>(t))) continue;
+        const ModelType& owner = model_.types[t];
+        for (size_t m = 0; m < owner.methods.size(); ++m) {
+          const uint64_t other = owner.methods[m].rva;
+          if ((static_cast<int>(t) == c.type && static_cast<int>(m) == c.member) || other == 0 || other == rva)
+            continue;
+          const CodeFacts* code = readable(other) ? code_at(other) : leaf_at(other);
+          if (!code || !code->complete) {
+            if (unread.empty()) unread = owner.methods[m].name;
+            continue;
+          }
+          const std::vector<uint64_t>& targets = code->callTargets;
+          if (std::find(targets.begin(), targets.end(), rva) != targets.end()) return Verdict::Yes;
         }
-        const std::vector<uint64_t>& targets = code->callTargets;
-        if (std::find(targets.begin(), targets.end(), rva) != targets.end()) return Verdict::Yes;
       }
       return unread.empty() ? Verdict::No : unreadable(unread);
     }

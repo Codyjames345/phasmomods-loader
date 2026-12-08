@@ -41,6 +41,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   the 2022.3 way. Such a mod starts only if it requires no icall.
 - The resolver counts a field access through a register that holds `this` on every path to the access, not only
   through one that holds it throughout the method ([mapping](internals/mapping.md)).
+- A `Called` fact also counts calls from the owner's nested types (its coroutines and lambdas), and the resolver reads
+  a leaf function that branches forward (a null check) or ends in a jump through a register (a virtual method's stub).
 - `phasmo::Cloth::get_vertices` and `get_normals` fill a `BlittableArrayWrapper`; read it with
   `pm::api::take_array<phasmo::Vector3>`.
 - `phasmo::Camera::WorldToViewportPoint` is the engine function: `WorldToViewportPoint(camera, &world, 2, &out)`, 2

@@ -144,14 +144,18 @@ check the entry declares.
      possible ancestors, read from the base lists (each base name standing for every model type of that
      name) and known only when every base names a model type. The fact method may also be a leaf the
      exception table does not list, a constructor that stores its defaults and tail-jumps to its base
-     (`LocalPlayer.ctor`): it is read as straight-line code up to its ret or tail jump, with rcx
-     holding `this` until an instruction writes it, and one that branches cannot decide.
+     (`LocalPlayer.ctor`): it is read in order up to the ret or tail jump that no branch passes, with rcx
+     holding `this` until an instruction writes it. It may branch forward (a null check); one that branches
+     back cannot decide.
    - `StoresConst`: it stores the constant `value` there with an immediate `mov`.
    - `Called` names no method: the candidate method is called (or jumped to) directly from another
-     method of its own type. The obfuscator's decoys, near-copies with other constants, are never
-     called, so this keeps the real one (`GhostHuntState.RefreshBase` and `.UpdateSpeed`). The other
-     methods are read in full, a leaf function the exception table does not list as straight-line code
-     up to its `ret` or tail jump; one that cannot be read leaves an uncalled candidate undecided
+     method of its own type or of a type nested in it, such as a coroutine's `MoveNext` or a lambda's
+     closure (`MonkeyPaw.ReviveWish`, which only the wish's coroutine calls). The obfuscator's decoys,
+     near-copies with other constants, are never called, so this keeps the real one
+     (`GhostHuntState.RefreshBase` and `.UpdateSpeed`). The other methods are read in full, a leaf
+     function the exception table does not list as code that runs forward to its `ret`, tail jump or
+     jump through a register (a virtual method's dispatch stub); one that cannot be read leaves an
+     uncalled candidate undecided
      (`Ambiguous`), since it might hide the call. The fact is a bet on how the obfuscator places its
      decoys (uncalled, and in the same type as the real method): a build that called a decoy, or
      called the real method only through a virtual or indirect call, would leave the entry

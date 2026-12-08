@@ -853,14 +853,25 @@ CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva) {
 CodeFacts read_leaf(std::span<const uint8_t> code, uint64_t rva) {
   CodeFacts facts;
   facts.complete = false;
-  // Straight-line code runs every instruction in order, so a register's last write is the one before.
-  uint16_t written = 0;      // the registers written so far
+  // The code runs in order but for forward branches, so a register's last write on every path is one before it in
+  // that order: `written` gathers every path's writes, and where a branch lands no fixed-address load is trusted.
+  uint16_t written = 0;      // the registers written so far, on any path
   uint16_t fromGlobal = 0;   // those whose last write loaded a fixed address (mov r64, [rip+X])
+  std::vector<size_t> targets;  // where the forward branches seen so far land
+  size_t reach = 0;             // the end of the furthest of them
+  // The end of the leaf: complete when every branch landed where an instruction began.
+  const auto finish = [&] {
+    for (const size_t t : targets)
+      if (std::find(facts.starts.begin(), facts.starts.end(), rva + t) == facts.starts.end()) return facts;
+    facts.complete = true;
+    return facts;
+  };
   for (size_t offset = 0; offset < code.size();) {
     const Insn in = decode_one(code, rva, offset);
     if (!in.ok()) return facts;
     const hde64s& h = in.hs;
     facts.starts.push_back(in.at);
+    if (std::find(targets.begin(), targets.end(), offset) != targets.end()) fromGlobal = 0;
     if (auto a = access(in)) {
       a->thisBase = a->base == kRcx && !(written >> kRcx & 1);  // rcx still holds what the caller passed
       a->global = (fromGlobal >> a->base & 1) != 0;
@@ -870,20 +881,42 @@ CodeFacts read_leaf(std::span<const uint8_t> code, uint64_t rva) {
     written |= w;
     const bool loadsGlobal = h.opcode == 0x8B && h.rex_w && rip_relative(h);
     fromGlobal = static_cast<uint16_t>((fromGlobal & ~w) | (loadsGlobal ? 1u << (h.modrm_reg | h.rex_r << 3) : 0u));
+    const size_t next = offset + in.len;
+    const bool passed = next >= reach;  // no branch lands past this instruction
     if (h.opcode == 0xC3 || h.opcode == 0xC2) {  // ret
       facts.returns = true;
-      facts.complete = true;
-      return facts;
+      if (passed) return finish();
+      offset = next;
+      continue;
     }
-    if (h.opcode == 0xE9 && (h.flags & F_IMM32)) {  // jmp rel32: a tail call ends it
+    if (h.opcode == 0xE9 && (h.flags & F_IMM32)) {  // jmp rel32: a tail call
       facts.callTargets.push_back(branch_target(in));
-      facts.complete = true;
-      return facts;
+      if (passed) return finish();
+      offset = next;
+      continue;
     }
-    // Any other branch, a call, an indirect call or jump, or a breakpoint: not straight-line code.
+    // A jump through a register or memory ends it as a tail call does (a virtual method's dispatch stub): it calls
+    // nothing directly, and the full reader takes it for the function's end too.
+    if (h.opcode == 0xFF && (h.flags & F_MODRM) && (h.modrm_reg == 4 || h.modrm_reg == 5)) {
+      if (passed) return finish();
+      offset = next;
+      continue;
+    }
+    // A short jump or a conditional branch forward, landing within the bytes read.
+    const bool jcc = (h.opcode >= 0x70 && h.opcode <= 0x7F) || h.opcode == 0xEB ||
+                     (h.opcode == 0x0F && h.opcode2 >= 0x80 && h.opcode2 <= 0x8F);
+    if (jcc && (h.flags & F_RELATIVE)) {
+      const uint64_t target = branch_target(in);
+      if (target <= rva + offset || target >= rva + code.size()) return facts;
+      targets.push_back(static_cast<size_t>(target - rva));
+      reach = std::max(reach, static_cast<size_t>(target - rva) + 1);
+      offset = next;
+      continue;
+    }
+    // Any other branch, a call, an indirect call, or a breakpoint: not code this reader follows.
     const bool indirect = h.opcode == 0xFF && (h.flags & F_MODRM) && h.modrm_reg >= 2 && h.modrm_reg <= 5;
     if ((h.flags & F_RELATIVE) || indirect || h.opcode == 0xCC) return facts;
-    offset += in.len;
+    offset = next;
   }
   return facts;
 }

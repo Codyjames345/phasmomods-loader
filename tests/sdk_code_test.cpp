@@ -593,6 +593,19 @@ void returns_tells_a_stub_that_never_does() {
   const std::vector<uint8_t> leafTail{0x48, 0x8B, 0xC1, 0xE9, 0x00, 0x10, 0x00, 0x00};
   CHECK(read_leaf(leafTail, 0x1000).complete);
   CHECK(!read_leaf(leafTail, 0x1000).returns);
+  // A virtual method's dispatch stub ends in a jump through a register, as the full reader's code may: it calls
+  // nothing directly, so it is read in full, and like a tail jump it does not say that the code comes back.
+  // mov rdx, [rcx]; mov rax, [rdx+0x408]; mov rdx, [rdx+0x410]; jmp rax
+  const std::vector<uint8_t> dispatch{0x48, 0x8B, 0x11, 0x48, 0x8B, 0x82, 0x08, 0x04, 0x00, 0x00,
+                                      0x48, 0x8B, 0x92, 0x10, 0x04, 0x00, 0x00, 0xFF, 0xE0};
+  const CodeFacts stub = read_leaf(dispatch, 0x1000);
+  CHECK(stub.complete);
+  CHECK(!stub.returns);
+  CHECK(stub.callTargets.empty());
+  CHECK(stub.accesses.size() == 3);
+  // An indirect call is not the leaf's end: what follows it is not read as straight-line code.
+  const std::vector<uint8_t> indirectCall{0xFF, 0xD0, 0xC3};  // call rax; ret
+  CHECK(!read_leaf(indirectCall, 0x1000).complete);
 }
 
 // A leaf's field accesses, as a constructor that stores its defaults and tail-jumps to its base has them:
@@ -616,14 +629,39 @@ void leaf_accesses() {
   CHECK(f.accesses[1].disp == 0x18 && !f.accesses[1].store && f.accesses[1].thisBase);  // the load writes rcx
   CHECK(f.accesses[2].disp == 0x3C && f.accesses[2].store && !f.accesses[2].thisBase);
   CHECK(f.accesses[3].disp == 0x58 && !f.accesses[3].thisBase && f.accesses[3].global);
-  // A leaf that branches is not read: it gives no complete facts to decide by.
-  const std::vector<uint8_t> branch{0xC7, 0x81, 0x2C, 0x00, 0x00, 0x00, 0xCD, 0xCC, 0xCC, 0x3F, 0xEB, 0x00, 0xC3};
-  CHECK(!read_leaf(branch, 0x1000).complete);
+  // A leaf that branches back is not read: it gives no complete facts to decide by.
+  const std::vector<uint8_t> back{0xC7, 0x81, 0x2C, 0x00, 0x00, 0x00, 0xCD, 0xCC, 0xCC, 0x3F, 0xEB, 0xF4, 0xC3};
+  CHECK(!read_leaf(back, 0x1000).complete);
+}
+
+// A leaf may branch forward, as a lambda's null check does (p?.player): every instruction up to the last ret that
+// no branch passes is read, so the code after the first ret counts too.
+void leaf_forward_branches() {
+  // test rdx, rdx; je +5; mov rax, [rdx+0x38]; ret; xor eax, eax; ret
+  const std::vector<uint8_t> nullCheck{0x48, 0x85, 0xD2, 0x74, 0x05, 0x48, 0x8B, 0x42, 0x38, 0xC3, 0x33, 0xC0, 0xC3};
+  const CodeFacts f = read_leaf(nullCheck, 0x1000);
+  CHECK(f.complete);
+  CHECK(f.returns);
+  CHECK(f.accesses.size() == 1);
+  // A call past a ret that a branch reaches is the leaf's own: test rcx, rcx; jne +1; ret; jmp out
+  const std::vector<uint8_t> past{0x48, 0x85, 0xC9, 0x75, 0x01, 0xC3, 0xE9, 0x00, 0x10, 0x00, 0x00};
+  const CodeFacts g = read_leaf(past, 0x1000);
+  CHECK(g.complete);
+  CHECK(g.callTargets.size() == 1 && g.callTargets[0] == 0x1000 + 11 + 0x1000);
+  // Without the branch, what follows the ret is another function's and is not read.
+  const std::vector<uint8_t> after{0x48, 0x85, 0xC9, 0xC3, 0xE9, 0x00, 0x10, 0x00, 0x00};
+  CHECK(read_leaf(after, 0x1000).callTargets.empty());
+  // A branch into the middle of an instruction, or out of the bytes read, is not accounted for.
+  const std::vector<uint8_t> middle{0x74, 0x02, 0x48, 0x8B, 0x42, 0x38, 0xC3};  // je into the mov
+  CHECK(!read_leaf(middle, 0x1000).complete);
+  const std::vector<uint8_t> beyond{0x74, 0x10, 0xC3};
+  CHECK(!read_leaf(beyond, 0x1000).complete);
 }
 
 int main() {
   returns_tells_a_stub_that_never_does();
   leaf_accesses();
+  leaf_forward_branches();
   function_bounds_from_pdata();
   chained_unwind_entry_maps_to_primary();
   map_pe_file_lays_out_by_rva();
