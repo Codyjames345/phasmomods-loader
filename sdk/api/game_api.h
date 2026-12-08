@@ -112,11 +112,17 @@ inline Slot slot{&D, nullptr, false, false};
 // static data members along with the class, so `done` is not a member of Use, which a wrapper names
 // without calling anything: only Use<D>::resolved names Registration<D>, so only a call registers D.
 // It is not a variable template either: MSVC emits no initialiser for one whose argument has
-// internal linkage (an entry declared in an unnamed namespace), which would never register.
+// internal linkage (an entry declared in an unnamed namespace), which would never register. And
+// `done` is defined out of the class, not `static inline`: MSVC 14.52 (Visual Studio 18.12) emits no
+// initialiser for an inline static data member of a class template, whatever names it, so no entry
+// registered and no wrapper ever bound. only_called_entries_are_required (tests/game_api_test.cpp)
+// fails without it, as does every test that binds an entry declared in an unnamed namespace.
 template <const sdk::EntryDesc& D>
 struct Registration {
-  static inline const bool done = register_use(&slot<D>);
+  static const bool done;
 };
+template <const sdk::EntryDesc& D>
+const bool Registration<D>::done = register_use(&slot<D>);
 
 // The number of arguments a wrapper of the entry D takes, or -1 when the map does not say: the
 // entry's params, after the object for an instance member. A method named without params is
