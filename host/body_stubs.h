@@ -5,8 +5,8 @@
 // a detour must know which body a call came in through to continue on that body's chain. A mod
 // cannot have one function per body for every body a future build might make, so the host makes the
 // difference: for each body it hooks, it writes a stub of its own as that link's detour. The stub
-// puts the link's `original` (the next link of that body's chain, or the body) in a thread-local slot
-// and jumps to the shared detour, which reads it back first thing with current(). The stub touches
+// puts the link's `original` (the next link of that body's chain, or the body) in a thread_local
+// variable and jumps to the shared detour, which reads it back first thing with current(). The stub touches
 // no argument register (only RAX and R11, which the Windows x64 calling convention leaves free at a
 // function's entry) and not the stack, so the detour receives the call exactly as the game made it.
 //
@@ -15,8 +15,8 @@
 // still refuses a detour already on that body.
 namespace pm::body_stubs {
 
-// Whether stubs can be made in this process: the thread-local slot was allocated and its storage
-// checked. Logged once when they cannot.
+// Whether stubs can be made in this process: the thread_local the stubs write is within their reach.
+// Logged once when it is not.
 bool ready();
 
 // The stub for `detour` on the body `target`, made on first use, whose `original` is null until
@@ -26,7 +26,7 @@ void* make(void* target, void* detour);
 // Sets what the stub `stub` (from make) hands its detour as `original`. False for anything else.
 bool set_original(void* stub, void* original);
 
-// The `original` the stub this thread passed through last put in the slot: what a shared detour
+// The `original` the stub this thread passed through last stored: what a shared detour
 // reads before anything else it does. Null before any stub ran on this thread.
 void* current();
 

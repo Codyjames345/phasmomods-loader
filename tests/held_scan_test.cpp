@@ -45,6 +45,7 @@ const Exempt kNotObjects[] = {
     {"host/hooks.cpp", "at", "a hooked function's or a relay's code address"},
     {"host/hooks.cpp", "detour", "a detour's code address"},
     {"host/entry_hooks.h", "detour", "a tracked method's detour, a code address"},
+    {"host/body_stubs.cpp", "g_current", "the next link of a hook chain, a code address"},
     {"host/steering.cpp", "g_hooked", "the hooked steer-direction function's code address, as hooks.cpp keeps it"},
     {"host/icall_bridge.h", "engine", "an engine function's code address, which a bridge calls"},
     {"host/icall_bridge.h", "data", "a list's elements, the engine's view of them for the one call it is passed to"},

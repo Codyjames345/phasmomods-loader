@@ -472,6 +472,10 @@ void many_bodies_share_one_detour() {
   CHECK(pm::api::hook<Many>(&many_detour, "many again", pm::api::Twins::All));
   CHECK(pm::hooks::enable_all());
   CHECK(many_trace(7) == "DM Mh");
+  // A thread other than the one that hooked reaches each body's own chain too.
+  std::string elsewhere;
+  std::thread([&] { elsewhere = many_trace(3); }).join();
+  CHECK(elsewhere == "DM Md");
   pm::hooks::rollback_to(before);
 }
 
@@ -969,6 +973,9 @@ void execute_only_is_not_readable() {
 
 int main() {
   using namespace pm::hooks;
+  // The game's process has used up the TEB's 64 thread-local slots before the host loads (slot 95 was
+  // the host's in a live run): take them all here too, so the stubs are made in the same condition.
+  for (int i = 0; i < TLS_MINIMUM_AVAILABLE; ++i) CHECK(TlsAlloc() != TLS_OUT_OF_INDEXES);
   CHECK(init());
   CHECK(call(target, 1) == 2);
   // First, so the host's first relay block is allocated while the heap is crowded.

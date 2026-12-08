@@ -4,6 +4,8 @@
 
 #include <intrin.h>
 
+#include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -13,27 +15,32 @@
 
 #include "log.h"
 
+// This module's index in each thread's TLS block array, set by the loader (the CRT's tlssup.c).
+extern "C" unsigned long _tls_index;
+
 namespace pm::body_stubs {
 namespace {
 
-// Each stub, 48 bytes from a 16-byte boundary:
-//   0  65 48 8B 04 25 30 00 00 00  mov rax, gs:[48]            the thread's TEB (its Self field)
-//   9  4C 8B 1D 10 00 00 00        mov r11, [rip+16]           the `original` at 32
-//  16  4C 89 98 xx xx xx xx        mov [rax+slot], r11         into the thread's TLS slot
-//  23  FF 25 0B 00 00 00           jmp [rip+11]                to the detour at 40
-//  29  CC CC CC                    (never run)
-//  32  original                    8 bytes, aligned, so one write replaces it whole
-//  40  detour                      8 bytes
-constexpr size_t kStubBytes = 48;
-constexpr size_t kOriginalAt = 32, kDetourAt = 40, kSlotDispAt = 19;
+// Each stub, 64 bytes from a 16-byte boundary:
+//   0  65 48 8B 04 25 58 00 00 00  mov rax, gs:[88]            the thread's TLS block array
+//   9  48 8B 80 xx xx xx xx        mov rax, [rax+index*8]      this module's TLS block
+//  16  4C 8B 1D 11 00 00 00        mov r11, [rip+17]           the `original` at 40
+//  23  4C 89 98 xx xx xx xx        mov [rax+offset], r11       into g_current
+//  30  FF 25 0C 00 00 00           jmp [rip+12]                to the detour at 48
+//  36  CC CC CC CC                 (never run)
+//  40  original                    8 bytes, aligned, so one write replaces it whole
+//  48  detour                      8 bytes
+// That is how MSVC compiles a read of a thread_local: Windows gives a DLL's implicit TLS to every
+// thread, those running when it loaded too, so there is no slot to run out of.
+constexpr size_t kStubBytes = 64;
+constexpr size_t kIndexDispAt = 12, kOffsetDispAt = 26, kOriginalAt = 40, kDetourAt = 48;
 constexpr size_t kBlockBytes = 64 * 1024;
-// The TEB's TlsSlots array on x64 (TlsGetValue reads an index below TLS_MINIMUM_AVAILABLE there).
-// ready() checks it against TlsGetValue before any stub is made.
-constexpr uint32_t kTebSelf = 48;  // the Windows x64 TEB's Self pointer
-constexpr uint32_t kTebTlsSlots = 5248;  // the Windows x64 TEB's TlsSlots array
+constexpr uint32_t kTebTlsPointer = 88;  // the Windows x64 TEB's ThreadLocalStoragePointer
+
+thread_local void* g_current = nullptr;  // what the last stub this thread passed through stored
 
 std::mutex g_mutex;
-DWORD g_slot = TLS_OUT_OF_INDEXES;
+uint32_t g_indexDisp = 0, g_offset = 0;
 int g_ready = -1;  // -1 unchecked, 0 no, 1 yes
 struct Block {
   uint8_t* base;
@@ -42,27 +49,20 @@ struct Block {
 std::vector<Block> g_blocks;
 std::map<std::pair<void*, void*>, uint8_t*> g_stubs;  // (body, detour) -> its stub
 
+char* tls_block() {
+  return reinterpret_cast<char**>(static_cast<uintptr_t>(__readgsqword(kTebTlsPointer)))[_tls_index];
+}
+
 bool check() {
-  g_slot = TlsAlloc();
-  if (g_slot == TLS_OUT_OF_INDEXES) {
-    PM_LOG("hooks: no thread-local slot for the shared detours' stubs; a method's twins cannot share one detour");
+  // g_current sits at the same offset in every thread's block of this module, so the stub carries it.
+  const ptrdiff_t offset = reinterpret_cast<char*>(&g_current) - tls_block();
+  if (offset < 0 || offset > INT32_MAX || _tls_index > INT32_MAX / sizeof(void*)) {
+    PM_LOG("hooks: this module's thread-local storage is out of the stubs' reach; a method's twins cannot share one "
+           "detour");
     return false;
   }
-  if (g_slot >= TLS_MINIMUM_AVAILABLE) {
-    PM_LOG("hooks: the thread-local slot %lu is past the TEB's own slots; a method's twins cannot share one detour",
-           g_slot);
-    return false;
-  }
-  // The stub writes the slot where TlsGetValue reads it: prove that on this system before relying on it.
-  static int marker = 0;
-  const auto teb = static_cast<uintptr_t>(__readgsqword(kTebSelf));
-  void** const slots = reinterpret_cast<void**>(teb + kTebTlsSlots);
-  const bool same = TlsSetValue(g_slot, &marker) && slots[g_slot] == &marker && TlsGetValue(g_slot) == &marker;
-  TlsSetValue(g_slot, nullptr);
-  if (!same) {
-    PM_LOG("hooks: the thread's TLS slots are not where the stubs write them; a method's twins cannot share one detour");
-    return false;
-  }
+  g_indexDisp = static_cast<uint32_t>(_tls_index * sizeof(void*));
+  g_offset = static_cast<uint32_t>(offset);
   return true;
 }
 
@@ -112,14 +112,15 @@ void* make(void* target, void* detour) {
   if (const auto it = g_stubs.find({target, detour}); it != g_stubs.end()) return it->second;
   uint8_t* const stub = take();
   if (!stub) return nullptr;
-  uint8_t code[kStubBytes] = {0x65, 0x48, 0x8B, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00,  // mov rax, gs:[48]
-                              0x4C, 0x8B, 0x1D, 0x10, 0x00, 0x00, 0x00,              // mov r11, [rip+16]
-                              0x4C, 0x89, 0x98, 0x00, 0x00, 0x00, 0x00,              // mov [rax+slot], r11
-                              0xFF, 0x25, 0x0B, 0x00, 0x00, 0x00,                    // jmp [rip+11]
-                              0xCC, 0xCC, 0xCC};
-  static_assert(kTebSelf == 48, "the stub's first instruction reads gs:[48]");
-  const uint32_t disp = kTebTlsSlots + g_slot * static_cast<uint32_t>(sizeof(void*));
-  std::memcpy(code + kSlotDispAt, &disp, sizeof disp);
+  uint8_t code[kStubBytes] = {0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00,  // mov rax, gs:[88]
+                              0x48, 0x8B, 0x80, 0x00, 0x00, 0x00, 0x00,              // mov rax, [rax+index*8]
+                              0x4C, 0x8B, 0x1D, 0x11, 0x00, 0x00, 0x00,              // mov r11, [rip+17]
+                              0x4C, 0x89, 0x98, 0x00, 0x00, 0x00, 0x00,              // mov [rax+offset], r11
+                              0xFF, 0x25, 0x0C, 0x00, 0x00, 0x00,                    // jmp [rip+12]
+                              0xCC, 0xCC, 0xCC, 0xCC};
+  static_assert(kTebTlsPointer == 88, "the stub's first instruction reads gs:[88]");
+  std::memcpy(code + kIndexDispAt, &g_indexDisp, sizeof g_indexDisp);
+  std::memcpy(code + kOffsetDispAt, &g_offset, sizeof g_offset);
   std::memcpy(code + kDetourAt, &detour, sizeof detour);
   if (!write(stub, code, sizeof code)) {
     PM_LOG("hooks: the stub at %p could not be written (%lu)", stub, GetLastError());
@@ -140,11 +141,6 @@ bool set_original(void* stub, void* original) {
   return false;
 }
 
-// Read where the stub wrote it, as TlsGetValue reads it (ready() proved the two the same), but without
-// TlsGetValue's SetLastError: the game's own code runs on after the detour.
-void* current() {
-  if (g_ready != 1) return nullptr;
-  return reinterpret_cast<void* const*>(static_cast<uintptr_t>(__readgsqword(kTebSelf)) + kTebTlsSlots)[g_slot];
-}
+void* current() { return g_current; }
 
 }  // namespace pm::body_stubs
