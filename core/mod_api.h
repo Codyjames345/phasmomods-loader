@@ -380,9 +380,10 @@ struct PmHostApi {
   /// The game entry `key` names (its map key, e.g. "GhostAI.ChangeState"), or null when the map has
   /// no such entry, it did not resolve in this game build, or it is a GameAssembly export or a native
   /// site in UnityPlayer.dll (only the host may use one, so a mod that requires one is never started).
-  /// A mod built before contract 2.8 gets no PM_ENTRY_ICALL entry: Unity 6's engine functions take
-  /// other arguments under the same names (sdk/api/game_api.h, Icall).
-  /// @since Contract 2.0; 2.8 withholds icalls from older mods.
+  /// A PM_ENTRY_ICALL entry's code takes the arguments of the engine function's managed extern, a Unity
+  /// object, string, array or List as the managed one, in every contract: the host converts them to
+  /// what the running engine takes (sdk/api/game_api.h, Icall).
+  /// @since Contract 2.0
   const PmGameEntry* (*game_entry)(const char* key);
   /// A MinHook detour on the method entry `key` names, not yet enabled (enable_hooks enables it).
   /// Without `allTwins` it is hook_body on body 0, the canonical body. With `allTwins` the one
@@ -924,32 +925,6 @@ struct PmHostApi {
   /// an older host. Any thread, like log.
   /// @since Contract 2.7
   void (*log_level)(uint32_t level, const char* line);
-  /// @}
-  /// @name Unity 6 engine calls
-  /// Added in version 2.8, after log_level: what Unity 6's engine functions take for managed strings, arrays and
-  /// lists, and what they give back for an engine object (sdk/api/game_api.h, Icall).
-  /// @since Contract 2.8
-  /// @{
-
-  /// The elements of `obj`: what an engine function whose binding declares a ManagedSpanWrapper takes. For a
-  /// System.String, its UTF-16 code units (not NUL-terminated) in `begin` and their count in `length`; for a
-  /// one-dimensional array of a value type (Vector3[], uint[], a struct's array), its first element and its Length.
-  /// The pointer is into the object, valid while it lives (the runtime's GC does not move objects). True for a null
-  /// `obj` too, with null and 0; false, with null and 0, for anything else, such as an array of references (logged
-  /// once). Main thread.
-  /// @since Contract 2.8
-  bool (*managed_span)(const void* obj, const void** begin, int32_t* length);
-  /// The storage of `list`, a System.Collections.Generic.List<T> of a value type: what an engine function whose
-  /// binding declares a BlittableListWrapper takes. Its backing array's first element in `data` (null when the array
-  /// is empty), the array's length in `capacity` and the list's Count in `count`. True for a null `list` too, with
-  /// null and 0s; false, with null and 0s, for anything else (logged once). Main thread.
-  /// @since Contract 2.8
-  bool (*managed_list)(const void* list, const void** data, int32_t* capacity, int32_t* count);
-  /// The managed object behind `handle`, an engine function's IntPtr result for a UnityEngine.Object, read as the
-  /// engine's own UnityEngine.Bindings.Unmarshal.UnmarshalUnityObject reads it; the engine keeps the handle, so
-  /// nothing is freed. Null for 0. Main thread.
-  /// @since Contract 2.8
-  void* (*unity_object)(intptr_t handle);
   /// @}
 };
 

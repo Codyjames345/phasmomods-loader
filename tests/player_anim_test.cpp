@@ -80,7 +80,7 @@ uintptr_t id(void* handle) { return reinterpret_cast<uintptr_t>(handle); }
 bool graph_alive(uintptr_t g) { return g_graphs.count(g) && g_graphs[g].alive; }
 
 // Unity 6 passes a name as a span over its characters.
-void fake_create(pm::api::ManagedSpanWrapper*, phasmo::PlayableGraph* out) {
+void fake_create(pm::icall::ManagedSpanWrapper*, phasmo::PlayableGraph* out) {
   out->handle = reinterpret_cast<void*>(g_next);
   out->version = 1;
   g_graphs[g_next++] = Graph{};
@@ -88,7 +88,7 @@ void fake_create(pm::api::ManagedSpanWrapper*, phasmo::PlayableGraph* out) {
 void fake_destroy(phasmo::PlayableGraph* g) { g_graphs[id(g->handle)].alive = false; }
 void fake_play(phasmo::PlayableGraph* g) { g_graphs[id(g->handle)].playing = true; }
 bool fake_valid(phasmo::PlayableGraph* g) { return graph_alive(id(g->handle)); }
-bool fake_create_output(phasmo::PlayableGraph* g, pm::api::ManagedSpanWrapper*, phasmo::PlayableOutputHandle* out) {
+bool fake_create_output(phasmo::PlayableGraph* g, pm::icall::ManagedSpanWrapper*, phasmo::PlayableOutputHandle* out) {
   out->handle = reinterpret_cast<void*>(g_next);
   out->version = 1;
   g_outputs[g_next++] = Output{.graph = id(g->handle)};

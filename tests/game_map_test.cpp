@@ -274,14 +274,31 @@ void icall_resolves_at_activation() {
   CHECK(pm::gamemap::entry(key) == nullptr);
   CHECK(!logged(key));  // not final yet
 
+  // This fake runtime has no Object.m_CachedPtr, so an icall whose bridge passes a Unity object stays missing: its call
+  // could never be made. The rest resolve.
+  size_t usable = 0;
+  const EntryDesc* needsObject = nullptr;
+  for (const EntryDesc* d : pm::map::kAllEntries) {
+    if (d->kind != Kind::Icall || d->owner) continue;
+    if (pm::icall::needs_bridge(*d) && pm::icall::takes_native_object(*d)) needsObject = d;
+    else ++usable;
+  }
   int loadFromFile = 0;
   icallAnswer = &loadFromFile;
   pm::gamemap::resolve_icalls();
   CHECK(icallsAsked == icalls);
   const PmGameEntry* e = pm::gamemap::entry(key);
-  CHECK(e && e->kind == PM_ENTRY_ICALL && e->code == &loadFromFile && !e->method);
+  // LoadFromFile_Internal_Injected takes its path as a span and returns a GC handle: a mod calls its bridge.
+  CHECK(e && e->kind == PM_ENTRY_ICALL && !e->method);
+  CHECK(e && e->code && e->code != &loadFromFile);
+  CHECK(e && e->code == pm::icall::bridge<pm::map::AssetBundle_LoadFromFile>(&loadFromFile));
   CHECK(pm::gamemap::result(key)->status == Status::Resolved);
-  CHECK(logged(("game map: " + count + "/" + count + " icalls resolved on the main thread").c_str()));
+  CHECK(logged(("game map: " + std::to_string(usable) + "/" + count + " icalls resolved on the main thread").c_str()));
+  CHECK(needsObject);
+  if (needsObject) {
+    CHECK(pm::gamemap::entry(needsObject->key) == nullptr);
+    CHECK(logged((std::string("game map: MISSING ") + needsObject->key + " (Object.m_CachedPtr unresolved)").c_str()));
+  }
 
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
@@ -471,7 +488,8 @@ void publish_twice_is_refused() {
   pm::gamemap::resolve_icalls();
   const char* const key = pm::map::AssetBundle_LoadFromFile.key;  // an icall this fake runtime can resolve
   const PmGameEntry* const kept = pm::gamemap::entry(key);
-  CHECK(kept && kept->code == &loadFromFile);
+  void* const code = kept ? kept->code : nullptr;
+  CHECK(code != nullptr);
 
   messages.clear();
   icallAnswer = nullptr;
@@ -480,7 +498,7 @@ void publish_twice_is_refused() {
   CHECK(classesRead == 4600);  // nothing was read again
   CHECK(!pm::gamemap::publish(0x20000));
   CHECK(count_logged("game map: already published; a second publish is refused") == 1);
-  CHECK(kept && pm::gamemap::entry(key) == kept && kept->code == &loadFromFile);
+  CHECK(kept && pm::gamemap::entry(key) == kept && kept->code == code);
 }
 
 // A scene engine whose NameToLayer knows one layer, `g_layerName` at 11, and whose PropertyToID gives a

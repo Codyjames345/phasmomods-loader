@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "code_memory.h"
 #include "game_enums.h"
 #include "game_api.h"
+#include "icall_bridge.h"
 #include "il2cpp.h"
 #include "code.h"
 #include "image.h"
@@ -93,7 +95,9 @@ void publish_one(size_t i) {
     // keeps a call through the entry from ever reaching it.
     case sdk::Kind::Code:
     case sdk::Kind::Export: e.code = r.rva ? reinterpret_cast<void*>(base + r.rva) : nullptr; break;
-    case sdk::Kind::Icall: e.code = reinterpret_cast<void*>(r.address); break;
+    // What a mod calls: the engine's function, or its bridge where the running engine takes other arguments than the
+    // managed extern (host/icall_bridge.h).
+    case sdk::Kind::Icall: e.code = icall::code_for(*r.desc, reinterpret_cast<void*>(r.address)); break;
     case sdk::Kind::Inflated:  // the instance the runtime made: its class, MethodInfo and code
       e.klass = r.inflatedClass;
       e.method = r.inflatedMethod;
@@ -247,6 +251,14 @@ bool resolve(void* gameAssembly, void* unityPlayer, void* stopEvent, unsigned lo
   return failure.empty();
 }
 
+void* native_object(const void* obj) {
+  const PmGameEntry* e = entry(map::UnityObject_m_CachedPtr.key);
+  if (!obj || !e) return nullptr;
+  void* native = nullptr;
+  std::memcpy(&native, static_cast<const char*>(obj) + e->offset, sizeof native);
+  return native;
+}
+
 void resolve_icalls() {
   try {
     // Only icalls whose declaration the map's resolution proved wait here (sdk::checked_at_startup): what is left is
@@ -259,10 +271,18 @@ void resolve_icalls() {
     const sdk::IcallLookup lookup = [](const char* name) -> const void* {
       return g_resolveIcall ? g_resolveIcall(name) : nullptr;
     };
+    const bool cachedPtr = entry(map::UnityObject_m_CachedPtr.key) != nullptr;
     size_t resolved = 0;
     for (const size_t i : pending) {
       sdk::Result& r = g_resolution.results[i];
       r = sdk::resolve_icall(r, lookup);
+      // A bridge that passes a Unity object reads its Object.m_CachedPtr: without that field, the call could never
+      // be made, so the entry is missing rather than published to do nothing.
+      if (r.status == sdk::Status::Resolved && !cachedPtr && icall::needs_bridge(*r.desc) &&
+          icall::takes_native_object(*r.desc)) {
+        r.status = sdk::Status::Missing;
+        r.detail = "Object.m_CachedPtr unresolved";
+      }
       publish_one(i);
       if (r.status == sdk::Status::Resolved) ++resolved;
       else PM_LOG("game map: %s %s (%s)", sdk::status_word(r.status), r.desc->key, r.detail.c_str());

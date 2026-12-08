@@ -210,9 +210,11 @@ Two kinds have code only the running game makes:
   thread when the host activates, before any mod starts. The startup worker never asks: the runtime's
   icall table is not locked, and the engine may still be registering icalls then. Its `owner` is the class that
   declares the managed extern and its `params` (and `type`, when given) are that extern's, so they say how each
-  argument passes (`sdk/api/game_api.h`, `Icall`): Unity 6 passes an object as its native pointer
-  (`"IntPtr"`), a string or value array as `"ref ManagedSpanWrapper"`, and hands an array back through
-  `"out BlittableArrayWrapper"`. The resolver proves the shape from the extern's declaration in the dump.
+  argument the engine takes: Unity 6 takes an object as its native pointer (`"IntPtr"`), a string or value
+  array as `"ref ManagedSpanWrapper"`, and hands an array back through `"out BlittableArrayWrapper"`. A mod
+  still passes the managed arguments; the host publishes a bridge (`host/icall_bridge.h`) that converts them
+  to these shapes, so an engine change is absorbed by the loader. The resolver proves the shape from the
+  extern's declaration in the dump.
   A build strips the externs its own code never calls, and the classes its code never names (AssetBundle has
   no owner for that reason); such an icall is `undeclared`, still looked up by its name. Only the running
   game registers icalls, so the offline check cannot resolve one: it lists it as checked at startup only and

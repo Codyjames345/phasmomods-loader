@@ -26,6 +26,7 @@
 #include "fake_game.h"
 #include "game_api.h"
 #include "held.h"
+#include "icall_bridge.h"
 #include "log.h"
 #include "runtime.h"
 #include "utf16.h"
@@ -119,9 +120,9 @@ void fake_set_bool_id(void* animator, int32_t id, bool value) {
   g_sawValue = value;
 }
 
-api::ManagedSpanWrapper g_sawSpan{};
+pm::icall::ManagedSpanWrapper g_sawSpan{};
 // Unity 6's Shader.PropertyToID_Injected: the name as a span over its UTF-16 characters, by address.
-int32_t fake_property_to_id(api::ManagedSpanWrapper* name) {
+int32_t fake_property_to_id(pm::icall::ManagedSpanWrapper* name) {
   g_sawSpan = *name;
   return 77;
 }
@@ -148,16 +149,16 @@ inline constexpr pm::sdk::EntryDesc kTestLoad{.key = "Test.Load", .kind = pm::sd
                                               .params = kLoadParams};
 constexpr api::Icall<kTestLoad, api::Object(api::Object)> testLoad{};
 
-api::ManagedSpanWrapper g_sawValues{};
-void fake_set_values(void*, api::ManagedSpanWrapper* values) { g_sawValues = *values; }
-api::BlittableListWrapper g_sawList{};
+pm::icall::ManagedSpanWrapper g_sawValues{};
+void fake_set_values(void*, pm::icall::ManagedSpanWrapper* values) { g_sawValues = *values; }
+pm::icall::BlittableListWrapper g_sawList{};
 int g_setListCalls = 0;
-void fake_set_list(void*, api::BlittableListWrapper* list) {
+void fake_set_list(void*, pm::icall::BlittableListWrapper* list) {
   ++g_setListCalls;
   g_sawList = *list;
 }
 intptr_t g_loadResult = 0;
-intptr_t fake_load(api::ManagedSpanWrapper*) { return g_loadResult; }
+intptr_t fake_load(pm::icall::ManagedSpanWrapper*) { return g_loadResult; }
 
 // Unity 6's BindingsAllocator.FreeNativeOwnedMemory: frees what an engine function allocated for an array it handed
 // back.
@@ -313,15 +314,15 @@ std::vector<std::string> required_keys() {
 }
 
 // Exactly the required entries this binary's code uses: GhostAI.LookAtPlayer, declared in GhostAI.h
-// and never called here, is not among them, nor the optional entries the tests call.
+// and never called here, is not among them, nor the optional entries the tests call. Object.m_CachedPtr is not
+// among them either: the host's bridge reads it for an icall, not the mod.
 void only_called_entries_are_required() {
   // BindingsAllocator.FreeNativeOwnedMemory: take_array, which a test here calls, frees through it.
   CHECK((required_keys() == std::vector<std::string>{"Animator.SetBoolID", "BindingsAllocator.FreeNativeOwnedMemory",
                                                      "Camera", "GhostAI", "GhostAI.UnAppear",
                                                      "GhostAI.agent", "GhostAI.state", "GhostState.hunting",
                                                      "Layer.PlayerView", "LevelController.instance",
-                                                     "Object.m_CachedPtr", "Scene.JournalBookContent",
-                                                     "Shader.PropertyToID"}));
+                                                     "Scene.JournalBookContent", "Shader.PropertyToID"}));
   const char* const* first = nullptr;
   const char* const* again = nullptr;
   CHECK(api::used_required(&first) == api::used_required(&again) && first == again);  // kept, not rebuilt
@@ -739,8 +740,9 @@ void static_field_unresolved_returns_default() {
 }
 
 // Unity 6's icalls take the engine object's native pointer where the managed extern declares IntPtr (the
-// metadata's "SetBoolID_Injected(IntPtr _unity_self, ...)"): the wrapper passes the managed object's
-// Object.m_CachedPtr, as the engine's own MarshalledUnityObject.MarshalNotNull does.
+// metadata's "SetBoolID_Injected(IntPtr _unity_self, ...)"): the mod passes the Animator itself, and the host's bridge
+// (host/icall_bridge.h, which the fake publishes as the host does) passes its Object.m_CachedPtr, as the engine's own
+// MarshalledUnityObject.MarshalNotNull does.
 void icall_passes_the_native_pointer() {
   fake_everything_but("");
   CHECK(bound());
@@ -765,12 +767,13 @@ void icall_without_a_native_object_is_not_called() {
   CHECK(g_setBoolCalls == 0);
 }
 
-// Without Object.m_CachedPtr in this build no native pointer can be read, so nothing that needs one is called.
+// Without Object.m_CachedPtr in this build no native pointer can be read, so nothing that needs one is called. The
+// field is the host's to read, so a mod calling an icall never requires it.
 void icall_without_the_cached_pointer_entry_is_not_called() {
   fake_everything_but(map::UnityObject_m_CachedPtr.key);
   std::string missing;
   api::bind(fake::host(), missing);
-  CHECK(missing.find("Object.m_CachedPtr") != std::string::npos);
+  CHECK(missing.find("Object.m_CachedPtr") == std::string::npos);
   FakeObject animator;
   void* native = reinterpret_cast<void*>(0x1234500);
   std::memcpy(animator.bytes + kCachedPtrOffset, &native, sizeof native);
@@ -797,7 +800,7 @@ void icall_passes_a_string_as_a_span() {
 // (decompiled): the first element and the array's Length.
 void icall_passes_an_array_as_a_span() {
   fake_everything_but("");
-  fake::icall(kTestSetValues, reinterpret_cast<void*>(&fake_set_values));
+  fake::icall_code(kTestSetValues, pm::icall::bridge<kTestSetValues>(reinterpret_cast<void*>(&fake_set_values)));
   CHECK(bound());
   FakeObject cloth;
   void* native = reinterpret_cast<void*>(0x1234500);
@@ -812,7 +815,7 @@ void icall_passes_an_array_as_a_span() {
 // the empty wrapper; an object that is no list is not passed, and nothing is called.
 void icall_passes_a_list_as_a_list_wrapper() {
   fake_everything_but("");
-  fake::icall(kTestSetList, reinterpret_cast<void*>(&fake_set_list));
+  fake::icall_code(kTestSetList, pm::icall::bridge<kTestSetList>(reinterpret_cast<void*>(&fake_set_list)));
   CHECK(bound());
   FakeObject cloth;
   void* native = reinterpret_cast<void*>(0x1234500);
@@ -834,7 +837,7 @@ void icall_passes_a_list_as_a_list_wrapper() {
 // managed object behind it, whichever kind of handle the engine gave, and null for 0.
 void icall_returns_the_object_behind_a_handle() {
   fake_everything_but("");
-  fake::icall(kTestLoad, reinterpret_cast<void*>(&fake_load));
+  fake::icall_code(kTestLoad, pm::icall::bridge<kTestLoad>(reinterpret_cast<void*>(&fake_load)));
   CHECK(bound());
   FakeObject bundle;
   void* path = fake::host()->string_new("a.bundle");

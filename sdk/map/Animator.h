@@ -86,7 +86,7 @@ inline constexpr pm::sdk::EntryDesc AnimatorControllerParameter_m_Type{
     .owner = "AnimatorControllerParameter", .name = "m_Type", .type = "@AnimatorControllerParameterType"};
 
 // An icall's params are those of the managed extern behind it, as Unity 6's generated bindings declare it: the
-// Animator's native pointer first (IntPtr _unity_self), which the wrapper reads from the Animator it is given
+// Animator's native pointer first (IntPtr _unity_self), which the host's bridge reads from the Animator a mod passes
 // (sdk/api/game_api.h, Icall). The resolver matches them in the build's metadata where the build keeps the extern.
 inline constexpr const char* Animator_self[] = {"IntPtr"};
 inline constexpr const char* Animator_self_int[] = {"IntPtr", "int"};
@@ -122,7 +122,7 @@ inline constexpr pm::sdk::EntryDesc Animator_SetFloatID{.key = "Animator.SetFloa
 inline constexpr pm::sdk::EntryDesc Animator_GetFloatID{.key = "Animator.GetFloatID", .kind = pm::sdk::Kind::Icall,
                                                         .flags = pm::sdk::kStatic, .owner = "Animator",
                                                         .name = "UnityEngine.Animator::GetFloatID_Injected",
-                                                        .params = Animator_self_int};
+                                                        .type = "float", .params = Animator_self_int};
 
 /// Sets an Animator's integer parameter by its hashed id: the engine function behind SetInteger(int,
 /// int). Inferred: Unity's documented API; the extern's shape is in the build's metadata.

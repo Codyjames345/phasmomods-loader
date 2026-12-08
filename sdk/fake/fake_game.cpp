@@ -14,6 +14,7 @@
 
 #include "content_acting.h"
 #include "content_registry.h"
+#include "icall_bridge.h"
 #include "log.h"
 #include "scene_facts.h"
 #include "utf16.h"
@@ -616,8 +617,8 @@ uint32_t fields_of_type(const char* typeKey, const void* obj, const char* fieldT
 // The host contract's mod_entry: the fake game installs no mods, so the list is empty.
 bool mod_entry(int32_t, PmModEntry*) { return false; }
 
-// Positional: a member added to PmHostApi after unity_object fails this until it is given here too.
-static_assert(offsetof(PmHostApi, unity_object) + sizeof(PmHostApi::unity_object) == sizeof(PmHostApi),
+// Positional: a member added to PmHostApi after log_level fails this until it is given here too.
+static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
               "kHost lists every PmHostApi member");
 // Not const: data_directory() points its dataDirectory at a test's folder.
 PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &enable_hooks, &send,
@@ -635,7 +636,27 @@ PmHostApi kHost{PMMOD_API_VERSION, nullptr, nullptr, L"", &log, &create_hook, &e
                       &content_player_move, &content_interaction_lost, &content_roll_taken, &steer_agent,
                       &abandon_ghost_spawn, &dictionary_int_entries, &mod_started, &show_message,
                       &content_flags_of, &mod_name, &unity_action_new, &mod_entry, &content_packs,
-                      &content_pack_failed, &log_level, &managed_span, &managed_list, &unity_object};
+                      &content_pack_failed, &log_level};
+
+// The engine object behind a fake Unity object, as the host reads it: its Object.m_CachedPtr at the offset the test
+// gave that field entry. Null without one.
+void* native_object(const void* obj) {
+  const PmGameEntry* e = game_entry("Object.m_CachedPtr");
+  if (!obj || !e) return nullptr;
+  void* native = nullptr;
+  std::memcpy(&native, static_cast<const char*>(obj) + e->offset, sizeof native);
+  return native;
+}
+
+// What the engine calls' bridges read with in the fake game: the fake's own readers, as the host's are the runtime's.
+void use_icall_marshal() {
+  icall::Marshal m;
+  m.native_object = &native_object;
+  m.span = &managed_span;
+  m.list = &managed_list;
+  m.unity_object = &unity_object;
+  icall::set_marshal(m);
+}
 
 }  // namespace
 
@@ -714,7 +735,15 @@ void static_field(const sdk::EntryDesc& d, void* storage, size_t size, bool refe
   g_statics[d.key] = {storage, size, reference};
 }
 
-void icall(const sdk::EntryDesc& d, void* fn) { entry_for(d, PM_ENTRY_ICALL).code = fn; }
+void icall(const sdk::EntryDesc& d, void* fn) {
+  use_icall_marshal();
+  entry_for(d, PM_ENTRY_ICALL).code = icall::code_for(d, fn);
+}
+
+void icall_code(const sdk::EntryDesc& d, void* code) {
+  use_icall_marshal();
+  entry_for(d, PM_ENTRY_ICALL).code = code;
+}
 
 void value(const sdk::EntryDesc& d, int64_t v) { entry_for(d, PM_ENTRY_ENUM_VALUE).value = v; }
 

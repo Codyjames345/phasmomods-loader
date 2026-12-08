@@ -309,19 +309,19 @@ std::map<void*, bool> g_flags;
 std::vector<std::pair<std::string, float>> g_clothSettings;
 
 // A string an engine function was given as a span over its UTF-16 characters.
-std::string span_text(const api::ManagedSpanWrapper* s) {
+std::string span_text(const pm::icall::ManagedSpanWrapper* s) {
   const std::u16string_view chars(static_cast<const char16_t*>(s->begin), static_cast<size_t>(s->length));
   std::string out(pm::utf16_to_utf8(chars, nullptr, 0), '\0');
   pm::utf16_to_utf8(chars, out.data(), out.size() + 1);
   return out;
 }
 // Unity 6's engine functions return an engine object as a GC handle.
-intptr_t f_LoadFromFile(api::ManagedSpanWrapper* path, uint32_t crc, uint64_t offset) {
+intptr_t f_LoadFromFile(pm::icall::ManagedSpanWrapper* path, uint32_t crc, uint64_t offset) {
   g_bundlePath = span_text(path);
   CHECK(crc == 0 && offset == 0);
   return g_refuseBundle ? 0 : fake::engine_handle(g_bundle);
 }
-intptr_t f_LoadAsset(void* bundle, api::ManagedSpanWrapper* name, void* type) {
+intptr_t f_LoadAsset(void* bundle, pm::icall::ManagedSpanWrapper* name, void* type) {
   return bundle == g_bundle && span_text(name) == "assets/test.controller" && class_of_type(type) == &kController
              ? fake::engine_handle(g_controller)
              : 0;
@@ -396,7 +396,7 @@ SETTER(f_set_capsules, "capsules")
 #undef SETTER
 void f_updateOffscreen(void* o, bool on, const void*) { g_flags[o] = on; }
 std::map<void*, std::vector<Vector2>> g_coefficients;  // Cloth.set_coefficients: the span's elements
-void f_coefficients(void* cloth, api::ManagedSpanWrapper* v) {
+void f_coefficients(void* cloth, pm::icall::ManagedSpanWrapper* v) {
   const auto* first = static_cast<const Vector2*>(v->begin);
   g_coefficients[cloth].assign(first, first + v->length);
 }
@@ -882,7 +882,7 @@ float g_selfDistance = 0.0f, g_selfStiffness = 0.0f;
 void f_list_ctor(void* list, int32_t, const void*) { fake::be_value_list(list); }
 void f_list_add(void* list, uint32_t v, const void*) { fake::list_add_value(list, static_cast<int32_t>(v)); }
 // Unity 6 passes the list as its storage: the backing array's elements and the list's Count, flags 0.
-void f_self_indices(void*, api::BlittableListWrapper* list) {
+void f_self_indices(void*, pm::icall::BlittableListWrapper* list) {
   CHECK(list->arrayWrapper.updateFlags == 0 && list->listSize <= list->arrayWrapper.size);
   const auto* first = static_cast<const uint32_t*>(list->arrayWrapper.data);
   g_selfLists.emplace_back(first, first + list->listSize);

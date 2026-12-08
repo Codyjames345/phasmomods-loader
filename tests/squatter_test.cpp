@@ -1317,8 +1317,8 @@ bool g_unloaded = false;
 void* g_controllerType = nullptr;
 
 // Unity 6's engine functions take a string as a span over its characters and return an engine object as a GC handle.
-intptr_t load_from_file(pm::api::ManagedSpanWrapper*, uint32_t, uint64_t) { return pm::fake::engine_handle(&g_bundle); }
-intptr_t load_asset(void* bundle, pm::api::ManagedSpanWrapper* name, void* type) {
+intptr_t load_from_file(pm::icall::ManagedSpanWrapper*, uint32_t, uint64_t) { return pm::fake::engine_handle(&g_bundle); }
+intptr_t load_asset(void* bundle, pm::icall::ManagedSpanWrapper* name, void* type) {
   const std::u16string_view text(static_cast<const char16_t*>(name->begin), static_cast<size_t>(name->length));
   return bundle == &g_bundle && text == u"assets/squatter.controller" && type == g_controllerType
              ? pm::fake::engine_handle(&g_controller)
@@ -1338,7 +1338,7 @@ int32_t hash(void* name, const void*) {
 }
 bool has_state(void*, int32_t layer, int32_t h) { return layer == 0 && g_states.contains(g_names[h]); }
 void destroy_immediate(void*, bool) {}
-void cloth_setter(void*, pm::api::ManagedSpanWrapper*) {}
+void cloth_setter(void*, pm::icall::ManagedSpanWrapper*) {}
 void cloth_flag(void*, bool) {}
 void cloth_value(void*, float) {}
 void capsules(void*, void*, const void*) {}

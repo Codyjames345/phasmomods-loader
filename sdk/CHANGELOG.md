@@ -12,9 +12,6 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 
 ### Added
 
-- **Unity 6 engine calls.** `PmHostApi::managed_span`, `managed_list` and `unity_object` at the end of the table give
-  what Unity 6's engine functions take for a string, a value array or a value List, and turn an engine function's
-  object result back into the object. `pm::api::Icall` uses them; a mod rarely calls them itself.
 - `pm::api::take_array<T>` reads an array an engine function hands back through a `BlittableArrayWrapper`, and frees
   the engine's copy when it made one (`BindingsAllocator.FreeNativeOwnedMemory`).
 - Map entries: `Shader`, `BindingsAllocator`, `BindingsAllocator.FreeNativeOwnedMemory`, `Motion`, `PlayableGraph`,
@@ -36,12 +33,15 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 ### Changed
 
 - **Every icall entry names its Unity 6 engine function** (`X_Injected` where Unity renamed it) with that function's
-  parameters, and `pm::api::Icall` passes each argument as its parameter says: an object as its native pointer, a
-  string or value array as a span, a value List as a list wrapper. A null or destroyed object is not passed: the
-  function is not called and the wrapper returns its type's default. Mods that call the map's icall wrappers need no
-  change unless named below.
-- A mod built before contract 2.8 gets no icall entry from `PmHostApi::game_entry`: it would call Unity 6's functions
-  the 2022.3 way. Such a mod starts only if it requires no icall.
+  parameters. A mod still calls it with the managed extern's arguments, a Unity object, string, array or List as the
+  managed one, as before: the host converts them to what the running engine takes (an object's native pointer, a
+  span, a list wrapper) and converts a returned object back. A null or destroyed object is not passed: the function is
+  not called and the wrapper returns its type's default. So a mod built for an earlier contract calls the same engine
+  functions on Unity 6 with no rebuild, and the next engine change needs only a loader update. The contract's table is
+  unchanged.
+- An icall wrapper answers a `float` or a `double` exactly where its entry's `type` names one (it does not compile
+  otherwise), and never a struct wider than 8 bytes. `Animator.GetFloatID`, `AnimationClip.get_length`,
+  `NavMeshAgent.get_angularSpeed` and `PlayableHandle.GetTime_Injected` name theirs.
 - The resolver counts a field access through a register that holds `this` on every path to the access, not only
   through one that holds it throughout the method ([mapping](internals/mapping.md)).
 - A `Called` fact also counts calls from the owner's nested types (its coroutines and lambdas), and the resolver reads

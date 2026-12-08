@@ -37,6 +37,13 @@ pm_options(pmcore)
 file(GLOB PMSDK_RESOLVER_SOURCES CONFIGURE_DEPENDS sdk/resolver/*.cpp)
 add_library(pmsdk_resolver STATIC ${PMSDK_RESOLVER_SOURCES})
 target_include_directories(pmsdk_resolver PUBLIC sdk/api sdk/resolver)
+
+# The engine calls' bridge (host/icall_bridge.h): the host publishes it for an icall whose engine function takes or
+# returns other than its managed extern does, and the fake game does the same, so every test calls through it.
+add_library(pmicall STATIC host/icall_bridge.cpp)
+target_include_directories(pmicall PUBLIC host sdk/api)
+target_include_directories(pmicall PRIVATE core sdk/map)
+pm_options(pmicall)
 target_link_libraries(pmsdk_resolver PUBLIC minhook)
 target_include_directories(pmsdk_resolver PRIVATE third_party/minhook/src/hde)
 pm_options(pmsdk_resolver)
@@ -100,7 +107,7 @@ add_library(ModHost SHARED
   sdk/runtime/scene_facts.cpp)
 # host/hooks.cpp checks a native site's bytes with HDE64, vendored inside MinHook.
 target_include_directories(ModHost PRIVATE host sdk/map sdk/runtime third_party/minhook/src/hde)
-target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver minhook bcrypt)
+target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver pmicall minhook bcrypt)
 pm_options(ModHost)
 # PM_HOST: host-only parts of the game API (pm::api::host_only), which mods never see.
 target_compile_definitions(ModHost PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
@@ -261,6 +268,7 @@ function(pm_test name)
   # The shipped string tables, which tests read through tests/text_fixture.h.
   target_compile_definitions(${name}_test PRIVATE PM_TEXT_DIR="${CMAKE_SOURCE_DIR}")
   pm_options(${name}_test)
+  target_link_libraries(${name}_test PRIVATE pmicall)
   add_test(NAME ${name} COMMAND ${name}_test)
 endfunction()
 
@@ -459,6 +467,8 @@ pm_test(hunt_rules mods/custom_ghosts/hunt.cpp sdk/api/game_api.cpp sdk/api/runt
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
 # Before the mods' folders, as for content_difficulty_test below.
 target_include_directories(hunt_rules_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+# The engine calls' bridge (host/icall_bridge.h), over stand-in engine functions.
+pm_test(icall_bridge)
 pm_test(movement host/steering.cpp host/hooks.cpp
   mods/playable_ghost/walk_state.cpp
   sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp

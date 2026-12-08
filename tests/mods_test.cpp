@@ -373,14 +373,13 @@ void mod_built_for_2_2_still_loads(const fs::path& data) { older_minor_still_loa
 // Contract 2.7 added log_level at the end of PmHostApi; a 2.6 mod never reaches it.
 void mod_built_for_2_6_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_6, 6); }
 
-// Contract 2.8 added managed_span, managed_list and unity_object at the end of PmHostApi (Unity 6's engine calls); a 2.7
-// mod never reaches them.
+// Contract 2.8 added nothing to PmHostApi; a 2.7 mod loads as before.
 void mod_built_for_2_7_still_loads(const fs::path& data) { older_minor_still_loads(data, PM_FAKE_MOD_2_7, 7); }
 
-// Contract 2.8 is Unity 6's: its engine functions (icalls) take other arguments under the same names, so a mod built
-// before it would call them the 2022.3 way. It is given no icall entry: one it requires leaves it off, named as any
-// entry this build lacks, while a mod built for 2.8 gets the same entry and starts.
-void mod_built_before_unity6_gets_no_icall(const fs::path& data) {
+// An engine function (icall) takes its managed extern's arguments in every contract: the host bridges each to what the
+// running engine's bindings declare (host/icall_bridge.h), so a mod built before Unity 6 gets the same icall entries
+// as one built for it, and starts.
+void mod_built_before_unity6_gets_icalls(const fs::path& data) {
   pm::log::set_sink(&capture, "");
   PmHostApi api{};
   api.version = PMMOD_API_VERSION;
@@ -388,20 +387,14 @@ void mod_built_before_unity6_gets_no_icall(const fs::path& data) {
   g_resolved = {"Camera", "GhostAI.UnAppear"};
   g_icalls = {"GhostAI.UnAppear"};  // the fake mod's requirement, answered as an icall here
 
-  g_lines.clear();
-  pm::mods::set_installed(data, fake_install(PM_FAKE_MOD_2_7));
-  pm::mods::start(&api, {"fake-mod"});
-  CHECK(pm::mods::started_ids().empty());
-  CHECK(logged("mods: fake-mod was built for contract 2.7, before Unity 6's engine calls: it gets no icall entry"));
-  CHECK(logged("mods: fake-mod stays off: it needs game entries this game build lacks (GhostAI.UnAppear)"));
-  pm::mods::stop_all();
-
-  g_lines.clear();
-  pm::mods::set_installed(data, fake_install(PM_FAKE_MOD));
-  pm::mods::start(&api, {"fake-mod"});
-  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-mod"});
-  CHECK(!logged("before Unity 6"));
-  pm::mods::stop_all();
+  for (const char* built : {PM_FAKE_MOD_2_7, PM_FAKE_MOD}) {
+    g_lines.clear();
+    pm::mods::set_installed(data, fake_install(built));
+    pm::mods::start(&api, {"fake-mod"});
+    CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-mod"});
+    CHECK(!logged("icall"));
+    pm::mods::stop_all();
+  }
   g_icalls.clear();
   pm::log::set_sink(nullptr, nullptr);
 }
@@ -1646,7 +1639,7 @@ int main() {
   mod_built_for_2_2_still_loads(data);
   mod_built_for_2_6_still_loads(data);
   mod_built_for_2_7_still_loads(data);
-  mod_built_before_unity6_gets_no_icall(data);
+  mod_built_before_unity6_gets_icalls(data);
   loads_mod_with_new_exports(data);
   loads_mod_with_old_exports_and_logs_once(data);
   manifest_id_must_match_dll(data);

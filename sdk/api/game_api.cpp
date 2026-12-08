@@ -112,25 +112,6 @@ void abandon_ghost_spawn() {
   if (g_host) g_host->abandon_ghost_spawn();
 }
 
-bool span_of(const void* obj, ManagedSpanWrapper& out) {
-  out = {};
-  if (!obj) return true;
-  if (!g_host) return false;
-  return g_host->managed_span(obj, &out.begin, &out.length);
-}
-
-bool list_of(const void* list, BlittableListWrapper& out) {
-  out = {};
-  if (!list) return true;
-  if (!g_host) return false;
-  const void* data = nullptr;
-  if (!g_host->managed_list(list, &data, &out.arrayWrapper.size, &out.listSize)) return false;
-  out.arrayWrapper.data = const_cast<void*>(data);  // updateFlags 0, as the engine's own setters pass it
-  return true;
-}
-
-void* unity_object(intptr_t handle) { return g_host && handle ? g_host->unity_object(handle) : nullptr; }
-
 }  // namespace detail
 
 bool bind(const PmHostApi* host, std::string& missing) {

@@ -98,7 +98,8 @@ inline constexpr pm::sdk::EntryDesc AnimationMixerPlayable{.key = "AnimationMixe
 /// _unity_self). Inferred: Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc AnimationClip_get_length{
     .key = "AnimationClip.get_length", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
-    .owner = "AnimationClip", .name = "UnityEngine.AnimationClip::get_length_Injected", .params = Playables_self};
+    .owner = "AnimationClip", .name = "UnityEngine.AnimationClip::get_length_Injected", .type = "float",
+    .params = Playables_self};
 
 /// Whether a clip loops (its import setting Loop Time): the engine function behind Motion.isLooping, which an
 /// AnimationClip inherits, get_isLooping_Injected(IntPtr _unity_self). Inferred: Unity's documented API; the extern's
@@ -203,7 +204,7 @@ inline constexpr pm::sdk::EntryDesc PlayableOutputHandle_SetWeight_Injected{
 /// Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc PlayableHandle_GetTime_Injected{
     .key = "PlayableHandle.GetTime_Injected", .kind = pm::sdk::Kind::Icall, .owner = "PlayableHandle",
-    .name = "UnityEngine.Playables.PlayableHandle::GetTime"};
+    .name = "UnityEngine.Playables.PlayableHandle::GetTime", .type = "double"};
 
 /// Sets a playable's local time in seconds: the struct's own extern SetTime(double), the playable by address.
 /// Inferred: Unity's documented API; the extern's shape is in the build's metadata.

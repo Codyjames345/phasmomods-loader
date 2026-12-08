@@ -184,7 +184,7 @@ inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_desiredVelocity_Injected{
 /// UnityEngine.AIModule declares it.
 inline constexpr pm::sdk::EntryDesc NavMeshAgent_get_angularSpeed{
     .key = "NavMeshAgent.get_angularSpeed", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
-    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed_Injected",
+    .owner = "NavMeshAgent", .name = "UnityEngine.AI.NavMeshAgent::get_angularSpeed_Injected", .type = "float",
     .params = NavMeshAgent_self};
 
 /// Unity's rigid body (UnityEngine.PhysicsModule). Inferred: Unity's documented API.
