@@ -26,7 +26,9 @@ disabled. The picture tapes the menu shows (Singleplayer, Training) save an opaq
 the same either way. News and the icon tapes (Go Online, Options, Credits, Quit) save white at half alpha, so News
 would show see-through until the board is focused.
 
-The error popup (`ErrorManager.errorParent`) has one Doozy button, `Error Accept Button`, built as a tape is.
+The error popup (`ErrorManager.errorParent`) has one Doozy button, `Error Accept Button` (`ErrorManager.button`), built
+as a tape is. The game writes each message into `ErrorManager.message`, whose parent is the popup's paper, and switches
+the button off for a message the player may not close.
 
 The lobby paper's checkboxes (`Create Lobby/Hardware/Toggle.1` and its kin) are Unity `Toggle`s: the box
 (`Background`) is the toggle's target graphic, which it tints, and the tick (`Background/Checkmark`) its graphic, which

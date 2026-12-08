@@ -256,6 +256,20 @@ void* find_object(void* type, bool includeInactive, const void*) {
   return type == phasmo::ErrorManager::type.type_object() ? fixtureManager : nullptr;
 }
 void* target_graphic(void* control, const void*) { return il2cpp::field<void*>(control, kTargetGraphicField); }
+// Transform.GetSiblingIndex: the node's place among its parent's children.
+int32_t sibling_index(void* value, const void*) {
+  auto* node = static_cast<Node*>(value);
+  if (!node || !node->parent) return 0;
+  const auto& kids = node->parent->children;
+  return static_cast<int32_t>(std::find(kids.begin(), kids.end(), node) - kids.begin());
+}
+// Component.GetComponentInChildren(TextMeshProUGUI): every fixture node stands for its own text, and a button holds
+// none itself, so its first child.
+void* text_in_children(void* value, void*, bool, const void*) {
+  auto* node = static_cast<Node*>(value);
+  return node && !node->children.empty() ? node->children.front() : nullptr;
+}
+constexpr int32_t kMessageField = 0x28, kButtonField = 0x30;  // ErrorManager's message and button
 void* get_instance(const void*) { return fixtureMenu; }
 void* world_camera(void* value, const void*) { return static_cast<Node*>(value)->camera; }
 bool focused(void* value, const void*) { return static_cast<Node*>(value)->focused; }
@@ -430,6 +444,8 @@ void give(const pm::sdk::EntryDesc* without) {
   method(m::Toggle_SetIsOnWithoutNotify, &set_on_quietly);
   method(m::Selectable_set_interactable, &set_interactable);
   method(m::Selectable_get_targetGraphic, &target_graphic);
+  method(m::Transform_GetSiblingIndex, &sibling_index);
+  method(m::Component_GetComponentInChildren, &text_in_children);
   for (const pm::sdk::EntryDesc* d : {&m::Canvas, &m::CameraFocusUI, &m::ErrorManager, &m::Behaviour, &m::TextMeshProUGUI,
                                       &m::Image, &m::UIButton, &m::TextLocaliserUI, &m::Button, &m::UISelectableColorAnimator,
                                       &m::GameObject, &m::UnityEvent, &m::ModyEvent, &m::Toggle, &m::ToggleEvent,
@@ -446,6 +462,8 @@ void give(const pm::sdk::EntryDesc* without) {
   f::field(m::ConnectToServer_menuObjects, 0x70);
   f::field(m::MenuObjects_enabled, 0x38);
   f::field(m::ErrorManager_errorParent, 0x20);
+  f::field(m::ErrorManager_message, kMessageField);
+  f::field(m::ErrorManager_button, kButtonField);
   f::field(m::UISelectable_Behaviours, kBehavioursField);
   f::field(m::DoozyBehaviours_Behaviours, kBehaviourListField);
   f::field(m::ModyEventBase_Runners, kRunnersField);
@@ -504,12 +522,14 @@ void reset() {
   popupSource = ui_fixture::make_node(nodes, "ErrorParent", fixtureMenu->parent);
   popupSource->active = false;
   ui_fixture::make_node(nodes, "Error Title Text (TMP)", ui_fixture::make_node(nodes, "Error Title tape", popupSource));
-  ui_fixture::make_node(nodes, "Error Message", ui_fixture::make_node(nodes, "Background", ui_fixture::make_node(nodes, "Error_Text box", popupSource)));
+  auto* message = ui_fixture::make_node(nodes, "Error Message", ui_fixture::make_node(nodes, "Background", ui_fixture::make_node(nodes, "Error_Text box", popupSource)));
   auto* accept = ui_fixture::make_node(nodes, "Error Accept Button", popupSource);
   ui_fixture::make_node(nodes, "Accept Text (TMP)", accept);
   doozy_button(accept);
   add_script(accept, "UISelectableColorAnimator");
   il2cpp::set_field(fixtureManager, 0x20, popupSource);
+  il2cpp::set_field(fixtureManager, kMessageField, message);
+  il2cpp::set_field(fixtureManager, kButtonField, accept);
   locked = true;
   freedCursor = 0;
   give(nullptr);
@@ -919,7 +939,9 @@ void optional_popup_metadata() {
   // listener (or lose the game's) would run the game's action or nothing: no copy is made, ever, in this build.
   for (const pm::sdk::EntryDesc* kind : {&pm::map::UIButton, &pm::map::TextLocaliserUI, &pm::map::Button, &pm::map::Behaviour,
                                          &pm::map::Behaviour_set_enabled, &pm::map::GameObject_GetComponents,
-                                         &pm::map::ErrorManager_errorParent, &pm::map::UnityObject_FindObjectOfType,
+                                         &pm::map::ErrorManager_errorParent, &pm::map::ErrorManager_message, &pm::map::ErrorManager_button,
+                                         &pm::map::Transform_GetSiblingIndex, &pm::map::Component_GetComponentInChildren,
+                                         &pm::map::UnityObject_FindObjectOfType,
                                          &pm::map::TextMeshProUGUI, &pm::map::Image, &pm::map::RectTransform_get_sizeDelta,
                                          &pm::map::RectTransform_get_anchoredPosition, &pm::map::UnityObject_Instantiate,
                                          &pm::map::GameObject, &pm::map::GameObject_get_transform,
@@ -977,9 +999,21 @@ void open_says_whether_a_failure_lasts() {
   il2cpp::set_field<void*>(fixtureManager, 0x20, nullptr);  // the manager holds no popup yet
   failure = {};
   CHECK(!pm::menu_panel::open(panel, "Consent", "", {"Accept"}, &failure) && !failure.lasting);
+  // The message and the button are the manager's own: their names do not matter, and a manager without them is
+  // the build's.
   reset();
   for (auto* child : popupSource->children)
     if (std::string(child->name) == "Error Accept Button") child->name = "Renamed Button";
+  failure = {};
+  CHECK(pm::menu_panel::open(panel, "Consent", "", {"Accept"}, &failure));
+  pm::menu_panel::close(panel);
+  reset();
+  il2cpp::set_field<void*>(fixtureManager, kButtonField, nullptr);
+  failure = {};
+  CHECK(!pm::menu_panel::open(panel, "Consent", "", {"Accept"}, &failure) && failure.lasting && failure.why);
+  CHECK(!pm::menu_panel::is_open(panel));
+  reset();
+  il2cpp::set_field<void*>(fixtureManager, kMessageField, nullptr);
   failure = {};
   CHECK(!pm::menu_panel::open(panel, "Consent", "", {"Accept"}, &failure) && failure.lasting && failure.why);
   CHECK(!pm::menu_panel::is_open(panel));

@@ -109,9 +109,28 @@ void release_decor(void* closing = nullptr) {
   g_decorMenu = nullptr;
 }
 
-void* error_popup() {
+void* error_manager() {
   const auto manager = phasmo::Object::FindObjectOfType(ErrorManager::type.type_object(), false);
-  const auto popup = hostgame::alive(manager.raw()) ? ErrorManager::errorParent.get(manager) : nullptr;
+  return hostgame::alive(manager.raw()) ? manager.raw() : nullptr;
+}
+
+// The copy's counterpart of `original`, `from` itself or an object under it: the object at the same child indices
+// under `to`, a copy of `from`. Null when `original` is not under `from` or the copy lacks the place.
+void* counterpart(void* from, void* to, void* original) {
+  std::vector<int32_t> indices;
+  for (void* t = original; t != from; t = hostgame::parent(t)) {
+    if (!t) return nullptr;
+    indices.push_back(phasmo::Transform::GetSiblingIndex(api::Ref<pm::map::Transform>::unchecked(t)));
+  }
+  void* at = to;
+  for (auto i = indices.rbegin(); i != indices.rend() && at; ++i)
+    at = *i >= 0 && *i < hostgame::child_count(at) ? hostgame::child(at, *i) : nullptr;
+  return at;
+}
+
+void* error_popup() {
+  const auto manager = api::Object::unchecked(error_manager());
+  const auto popup = manager ? ErrorManager::errorParent.get(manager) : nullptr;
   if (!hostgame::alive(popup.raw())) return nullptr;
   return phasmo::GameObject::type.is(popup) ? hostgame::object_transform(popup.raw()) : hostgame::transform_of(popup.raw());
 }
@@ -370,7 +389,9 @@ void report() {
 
 bool can_copy() {
   return menu_available() && listeners_available() &&
-         api::all_resolved<ErrorManager::type, ErrorManager::errorParent, phasmo::Object::FindObjectOfType,
+         api::all_resolved<ErrorManager::type, ErrorManager::errorParent, ErrorManager::message, ErrorManager::button,
+                           phasmo::Transform::GetSiblingIndex, phasmo::Component::GetComponentInChildren,
+                           phasmo::Object::FindObjectOfType,
                            phasmo::Object::Instantiate, phasmo::GameObject::type, phasmo::GameObject::get_transform,
                            phasmo::Component::get_transform, phasmo::Component::get_gameObject,
                            phasmo::Transform::get_childCount, phasmo::Transform::GetChild,
@@ -464,9 +485,18 @@ bool build_popup(Panel& p, void* source, const std::string& title, const std::st
   make_inert(root.raw());
   hostgame::set_active(hostgame::game_object_of(root.raw()), true);
   p.title = text_at(root.raw(), "Error Title tape/Error Title Text (TMP)");
-  p.body = text_at(root.raw(), "Error_Text box/Background/Error Message");
-  p.paper = host::find_child(root.raw(), "Error_Text box/Background");
-  const auto button = api::Object::unchecked(host::find_child(root.raw(), "Error Accept Button"));
+  // The message text and the button are the game's own (ErrorManager's fields), found in the copy at the places the
+  // originals have under the popup; the paper is the message's parent.
+  const auto manager = api::Object::unchecked(error_manager());
+  const auto message = manager ? ErrorManager::message.get(manager) : nullptr;
+  const auto accept = manager ? ErrorManager::button.get(manager) : nullptr;
+  void* const text = hostgame::alive(message.raw())
+                         ? counterpart(source, root.raw(), hostgame::transform_of(message.raw()))
+                         : nullptr;
+  p.body = text ? hostgame::get_component(text, TextMeshProUGUI::type.type_object()) : nullptr;
+  p.paper = text ? hostgame::parent(text) : nullptr;
+  const auto button = api::Object::unchecked(
+      hostgame::alive(accept.raw()) ? counterpart(source, root.raw(), hostgame::transform_of(accept.raw())) : nullptr);
   if (!p.title || !p.body || !p.paper || !button) return fail(true, "the game's popup no longer has its title, paper or button");
   set_text(p.title, title);
   p.rowFontSize = ui::font_size_max(p.body) * kPaperTextScale;
@@ -484,7 +514,8 @@ bool build_popup(Panel& p, void* source, const std::string& title, const std::st
     const float x = (static_cast<float>(i) - (static_cast<float>(buttons.size()) - 1) / 2) * width * 1.15f;
     ui::place(b.raw(), {0.5f, 0.5f}, {0.5f, 0.5f}, {x, at.y}, {width, size.y});
     const auto image = api::Object::unchecked(hostgame::get_component(b.raw(), Image::type.type_object()));
-    const auto label = api::Object::unchecked(text_at(b.raw(), "Accept Text (TMP)"));
+    const auto label = phasmo::Component::GetComponentInChildren(api::Ref<pm::map::Component>::unchecked(b.raw()),
+                                                                TextMeshProUGUI::type.type_object(), true);
     if (!image || !label) break;
     fit(label.raw());
     set_text(label.raw(), buttons[i]);

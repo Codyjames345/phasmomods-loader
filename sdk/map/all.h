@@ -1664,6 +1664,8 @@ inline constexpr const pm::sdk::EntryDesc* kAllEntries[] = {
     &MenuObjects_enabled,
     &ErrorManager,
     &ErrorManager_errorParent,
+    &ErrorManager_message,
+    &ErrorManager_button,
     &CreateLobby,
     &CreateLobby_hardwareMicrophoneRequired,
     &CameraFocusUI,

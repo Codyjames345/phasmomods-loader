@@ -57,6 +57,18 @@ inline constexpr pm::sdk::EntryDesc ErrorManager_errorParent{.key = "ErrorManage
                                                              .kind = pm::sdk::Kind::Field, .owner = "ErrorManager",
                                                              .type = "GameObject"};
 
+/// The popup's message text, a TextMeshProUGUI: its one field of that type. The helper ShowErrors and
+/// NextMessageButton call with each message writes the message here. Its parent is the popup's paper. Decompiled.
+inline constexpr pm::sdk::EntryDesc ErrorManager_message{.key = "ErrorManager.message", .kind = pm::sdk::Kind::Field,
+                                                         .confidence = pm::sdk::Confidence::Decompiled,
+                                                         .owner = "ErrorManager", .type = "TextMeshProUGUI"};
+
+/// The popup's button, a UIButton: its one field of that type. The same helper switches its GameObject off for a
+/// message the player may not close. Decompiled.
+inline constexpr pm::sdk::EntryDesc ErrorManager_button{.key = "ErrorManager.button", .kind = pm::sdk::Kind::Field,
+                                                        .confidence = pm::sdk::Confidence::Decompiled,
+                                                        .owner = "ErrorManager", .type = "UIButton"};
+
 /// Shows the popup with the next message of the game's error queue. The queue's own class, whose name is obfuscated, shows
 /// it the same way as a message is added, on any paper of the corkboard (sdk/systems/menus.md). Decompiled.
 inline constexpr pm::sdk::EntryDesc ErrorManager_ShowErrors{
@@ -123,6 +135,10 @@ struct ErrorManager {
   static constexpr pm::api::Type<pm::map::ErrorManager> type{};
   /// The popup, a GameObject: errorParent.get(manager). Unresolved: null.
   static constexpr pm::api::Field<pm::map::ErrorManager_errorParent, pm::api::Ref<pm::map::GameObject>> errorParent{};
+  /// The message text, a TextMeshProUGUI under the popup: message.get(manager). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::ErrorManager_message, pm::api::Object> message{};
+  /// The popup's button, a UIButton under the popup: button.get(manager). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::ErrorManager_button, pm::api::Object> button{};
 };
 
 /// The Create Lobby paper. `paper` below is the CreateLobby.
