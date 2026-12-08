@@ -12,6 +12,7 @@
 #include "Camera.h"
 #include "ClosetZone.h"
 #include "Equipment.h"
+#include "FinalIK.h"
 #include "GhostSenses.h"
 #include "Input.h"
 #include "JournalController.h"
@@ -1365,13 +1366,11 @@ inline constexpr pm::sdk::EntryDesc PCLook{.key = "PCLook", .name = "PCLook", .a
 inline constexpr pm::sdk::EntryDesc VRPlayer{.key = "VRPlayer", .name = "VRPlayer", .assembly = "Assembly-CSharp",
                                             .ns = "", .base = &Player};
 
-/// The left hand's IK target, a Transform that follows the left controller. Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc VRPlayer_leftHandIK{.key = "VRPlayer.leftHandIK", .kind = pm::sdk::Kind::Field,
-                                                        .owner = "VRPlayer", .name = "leftHandIK"};
-
-/// The right hand's IK target, a Transform that follows the right controller. Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc VRPlayer_rightHandIK{.key = "VRPlayer.rightHandIK", .kind = pm::sdk::Kind::Field,
-                                                         .owner = "VRPlayer", .name = "rightHandIK"};
+/// The VR body's IK (a VRIK): VRPlayer's one field of that type. Each arm's target (IKSolverVR.leftArm,
+/// IKSolverVRArm.target) is the Transform that hand reaches for. Build 26953584 removed the PlayStation VR hand code
+/// and the fields VRPlayer kept for it, leftHandIK and rightHandIK. Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc VRPlayer_vrik{.key = "VRPlayer.vrik", .kind = pm::sdk::Kind::Field,
+                                                  .owner = "VRPlayer", .type = "VRIK"};
 
 }  // namespace pm::map
 
@@ -1696,10 +1695,8 @@ struct PCLook {
 struct VRPlayer {
   /// The type: is(player). Unresolved: false.
   static constexpr pm::api::Type<pm::map::VRPlayer> type{};
-  /// The left hand's IK target, a Transform: leftHandIK.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VRPlayer_leftHandIK, pm::api::Object> leftHandIK{};
-  /// The right hand's IK target, a Transform: rightHandIK.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VRPlayer_rightHandIK, pm::api::Object> rightHandIK{};
+  /// The VR body's IK, a VRIK: vrik.get(player). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::VRPlayer_vrik, pm::api::Ref<pm::map::VRIK>> vrik{};
   /// Teleport(player, &point): moves the local VR rig there, on this client. Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::VRPlayer_Teleport, void(pm::api::Ref<pm::map::VRPlayer>, const Vector3*)> Teleport{};
 };

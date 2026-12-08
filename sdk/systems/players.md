@@ -286,8 +286,9 @@ What a mod needs to animate an investigator's own body, as the Emotes mod does (
 - **How the body turns.** On PC the game's MouseLook turns the player's root by the mouse's sideways movement and the
   head camera (`LocalPlayer.camera`) by its up and down movement; `PCLook`, in LateUpdate, then bends the spine and head
   toward where the camera looks. The body's facing reaches other clients with the root's rotation.
-- **VR.** A VR player's investigator is a `VRPlayer`. Its `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK` are the IK
-  targets that follow the controllers.
+- **VR.** A VR player's investigator is a `VRPlayer`. Its body's IK is `VRPlayer.vrik`, Final IK's VR solver: each
+  arm's target (`IKSolverVR.leftArm` or `IKSolverVR.rightArm`, then `IKSolverVRArm.target`) is the Transform that hand
+  reaches for (inferred). Build 26953584 removed `VRPlayer.leftHandIK` and `rightHandIK` with its PlayStation VR code.
 
 ### Head-mounted gear
 

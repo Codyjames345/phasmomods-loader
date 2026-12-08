@@ -26,7 +26,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   `DifficultyOption.SetValueText`, and the voice recognition's `SpeechRecognitionController`,
   `SpeechRecognitionController.OnVoskPhraseRecognized`, `SpeechRecognitionController.OnPhraseRecognized` and
   `EVPRecorder.OnPhraseRecognized`, and the ghost's interaction after a pulse, `GhostActivity.PulseInteraction`,
-  `GhostActivity.InteractWithARandomDoor` and `GhostActivity.TryInteractWithLightSwitch`.
+  `GhostActivity.InteractWithARandomDoor` and `GhostActivity.TryInteractWithLightSwitch`, and Final IK's VR solver,
+  `VRIK`, `VRIK.solver`, `IKSolverVR`, `IKSolverVR.leftArm`, `IKSolverVR.rightArm`, `IKSolverVRArm`,
+  `IKSolverVRArm.target`, with `VRPlayer.vrik`.
 - An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
 - `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
   against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
@@ -75,6 +77,8 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
 - `GhostActivity.doorChance` and `GhostActivity.lightChance`: the game rolls its door and light chances inside the
   interaction after a pulse now. Hook `GhostActivity.PulseInteraction` for the whole interaction, or
   `GhostActivity.TryInteractWithLightSwitch` and `GhostActivity.GetDoorToOpen` for the light and door it takes.
+- `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK`: the game removed them with its PlayStation VR code. A hand's IK
+  target is now read through `VRPlayer.vrik` ([players](systems/players.md)).
 
 ## [2.7] - Unreleased
 
