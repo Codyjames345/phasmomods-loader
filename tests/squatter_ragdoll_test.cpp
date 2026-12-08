@@ -1,6 +1,7 @@
 // Offline tests for the Squatter's ragdoll (mods/custom_ghosts/squatter_ragdoll.cpp) over the fake backend: the table
 // laid out as Unity's Ragdoll Wizard lays it out, the parts it adds to the figure's bones, kinematic on the DeadPlayer
 // layer until a fall, and nothing left behind when it or the figure goes. Run: build\squatter_ragdoll_test.exe
+#include <cstring>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -33,9 +34,18 @@ namespace ragdoll = pm::custom::squatter::ragdoll;
 using ragdoll::kRagdollBones;
 
 // A fake managed object: its class pointer first, as a real one's.
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x38;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x40]{};
+  Obj() { be_native(); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
+  void be_native() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
 };
 
 // A component the ragdoll added, with what it was told.
@@ -153,6 +163,7 @@ void destroy_immediate(void* obj, bool) {
 
 void start(bool withLayer = true) {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   g_comps.clear();
   g_destroyed.clear();
   g_layers.assign(ragdoll::kPartCount, -1);

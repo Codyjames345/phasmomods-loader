@@ -80,7 +80,7 @@ A stale obfuscated name never decides.
 
 Moved here from [Ghost AI](../systems/ghost-ai.md), which says what each entry does. The hunt state
 (`sdk/map/GhostHuntState.h`) is a class whose name and members are all obfuscated. It is found by its
-field types: a GhostAI, a NavMeshAgent, a ClosetZone, the ghost's type and two lists of players.
+field types: a GhostAI, a NavMeshAgent, the hideout interface (IPlayerHideout; a ClosetZone before build 26953584), the ghost's type and two lists of players.
 
 ### Its speed
 
@@ -120,14 +120,14 @@ their dependencies):
 | `GhostHuntState.Hears` | `bool(Player)`, the voice test | `Calls PlayerAudio.IsTalkingLoudly` |
 | `GhostHuntState.SensesGear` | `bool(Player)`, the electronics test | `Compares GhostType.Deogen`, `Calls Object.op_Implicit` |
 | `GhostHuntState.Listen` | `bool()`: sends the hunt to a player it hears or senses | `Calls Hears` (its only caller) |
-| `GhostHuntState.SetCloset` | `void(ClosetZone)` | `CalledBy Listen` (six look-alikes differ only in the flags they store) |
+| `GhostHuntState.SetCloset` | `void(IPlayerHideout)` | `CalledBy Listen` (on 26953584 one look-alike with the same body, called only by look-alikes; on 25811160 six that differed only in the flags they stored) |
 | `GhostHuntState.SetTarget` | `void(Player)` | `Calls SetCloset` (its look-alikes call a look-alike of SetCloset) |
 | `GhostHuntState.Started` | `bool()`, the gate Execute runs first | `Calls GhostAI.ChangeState`, `Calls GhostAI.Appear` |
 | `GhostHuntState.Exit` | `void()`, the hunt's end | `Calls GameController.ResetHuntEffects`, `Calls SetCloset` |
 | `GhostHuntState.ctor` | constructor | name |
 | `lastPlayer` | private Player | `Stores Listen`, `Loads UpdateSpeed` negated |
 | `seen`, `killed` | the two List<Player> | `seen`: `Loads Exit`; `killed`: `Loads Sees`, `Loads Exit` negated |
-| `searchCloset` | the one ClosetZone | shape |
+| `searchCloset` | the one IPlayerHideout (a ClosetZone before 26953584) | shape |
 | `startDelay` | float | `Stores Started` |
 | `killReach`, `slowKillReach` | float | `StoresConst ctor` 1.1 and 1.5 |
 
@@ -167,7 +167,9 @@ others by what they do.
 A player's walk reads the state it replaces (`mods/playable_ghost/walk_state.cpp`). `GhostState.wander` makes a
 `GhostWanderState` and `GhostState.dots` a `GhostDotsState`, whose constructors set their radius to 3 and 2. Each has
 `radius`, `hasDestination` and `destination`, and its reach is the radius or, while it has a point, the distance to that
-point when that is further (`tether::reach_of`). In a hunt, `GhostHuntState.target` empty with `GhostHuntState.searchTarget`
+point when that is further (`tether::reach_of`). Build 26953584 rewrote the D.O.T.S. walk without those three fields
+(its class now holds the GhostAI, the NavMeshAgent, two floats and two bools, and picks its points through helpers not
+mapped yet), so on that build a player's walk gets no reach from it. In a hunt, `GhostHuntState.target` empty with `GhostHuntState.searchTarget`
 alive means it searches.
 
 - **The wander state.** `GhostAI.ChangeState` case 1 (`GhostState.wander`) makes a new state object of the
@@ -336,7 +338,7 @@ numbers are in the gitignored `re/dump`.
     `searchTarget` hiding in the closet being searched; and a step that kills players it hears, which runs
     for the Kormos's `ghostType` alone. Two other callers are uncalled look-alikes.
   - Every live writer of `target` and `searchTarget` sets one of these: the player `SetTarget` is given by
-    `GhostHuntState.TargetPick`; the player `Listen` or a door step picks, both gated by
+    `GhostHuntState.TargetPick`; the player `Listen` or the door pick (`GhostHuntState.DoorPick`) picks, both gated by
     `GhostHuntState.TargetAllows`; the hunt's kept player (`StartPick`, then `KeepNearest`); or a copy of one
     of the two fields. A Kormos-only step sets the search target from what it hears. The rest clear them.
   - So for the Banshee's `ghostType`, while its target is alive, in the house and not killed, `TargetAllows`

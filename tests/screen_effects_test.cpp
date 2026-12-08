@@ -2,6 +2,7 @@
 // the mod's own on a layer the player's camera takes volumes from, with a Gaussian depth of field and a vignette set to
 // the strengths asked for, and nothing left behind when both go to 0. The game's side is in sdk/systems/media.md.
 // Run: build\screen_effects_test.exe
+#include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -30,9 +31,18 @@ namespace fx = pm::api::fx;
 namespace map = pm::map;
 namespace fake = pm::fake;
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x88;
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x90]{};
+  Obj() { be_native(); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
+  void be_native() {
+    Obj* self = this;
+    std::memcpy(reinterpret_cast<unsigned char*>(this) + kCachedPtr, &self, sizeof self);
+  }
 };
 template <class T>
 T& at(void* o, int32_t offset) {
@@ -102,6 +112,7 @@ void fake_destroy(void* o, float) {
 
 void give() {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   for (Obj* o : g_made) delete o;
   g_made.clear();
   g_destroyed.clear();

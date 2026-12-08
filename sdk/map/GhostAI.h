@@ -14,6 +14,7 @@
 #include "Door.h"
 #include "Equipment.h"
 #include "GhostInfo.h"
+#include "LightSwitch.h"
 #include "Photon.h"
 #include "Props.h"
 #include "Sensor.h"
@@ -451,7 +452,6 @@ inline constexpr pm::sdk::EntryDesc GhostState_ignite{.key = "GhostState.ignite"
 
 inline constexpr const char* GhostAI_GetNearestPlayer_params[] = {"out Player"};
 
-// Mapped for GhostDotsState.GoToNearest's fact.
 /// Gives the living player nearest the ghost, and whether there is one. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI_GetNearestPlayer{
     .key = "GhostAI.GetNearestPlayer", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
@@ -656,27 +656,23 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_UpdateElectronics{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "UpdateElectronics"};
 
 inline constexpr const char* GhostActivity_bool[] = {"bool"};
-// GhostActivity's private bool(bool) methods roll its interactions. Two that are called compare the
-// behaviour type with the Mare's (the second roll keeps the Mare from flickering); only the light chance
-// calls GhostAI.ChangeState, its look-alike look-alikes of it.
-inline constexpr pm::sdk::Fact GhostActivity_lightChance_facts[] = {
-    {.is = pm::sdk::Fact::Is::Compares, .method = "GhostType.Mare"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostAI.ChangeState"}};
+inline constexpr const char* GhostActivity_TryInteractWithLightSwitch_params[] = {"LightSwitch", "bool"};
 
-/// The ghost's light chance, run from its sensor's pulse handlers: its first draw is a roll of
-/// Random.RandomRangeInt(0, 100) against 25, or 10 for the Deildegast; past it, it takes a light switch its
-/// sensor detects, and a second draw (0 to 4) chooses GhostState.light or, unless a Mare, GhostState.flicker.
+/// The light half of the ghost's interaction, TryInteractWithLightSwitch(switch, force): false at once for a null or
+/// destroyed switch; otherwise a draw of 0 to 4 chooses GhostState.flicker above 2 (but GhostState.light for the Mare
+/// (6)) and GhostState.light otherwise, and it runs GhostAI.ChangeState with that state and the switch's
+/// PhotonObjectInteract, passing `force`. True when it did. PulseInteraction calls it after its light roll.
 /// Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostActivity_lightChance{.key = "GhostActivity.lightChance",
-                                                              .kind = pm::sdk::Kind::Method,
-                                                              .confidence = pm::sdk::Confidence::Decompiled,
-                                                              .owner = "GhostActivity",
-                                                              .type = "bool", .params = GhostActivity_bool,
-                                                              .facts = GhostActivity_lightChance_facts};
+inline constexpr pm::sdk::EntryDesc GhostActivity_TryInteractWithLightSwitch{
+    .key = "GhostActivity.TryInteractWithLightSwitch", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "TryInteractWithLightSwitch",
+    .params = GhostActivity_TryInteractWithLightSwitch_params};
 
-/// The ghost's prop chance: with props in its sensor, its first draw is a roll of
-/// Random.RandomRangeInt(0, 100) against 100 (20 for the Poltergeist, 85 for the Deildegast); past it the
-/// Poltergeist throws one and other types interact with one. True when it did. Decompiled.
+/// The ghost's prop chance, InteractWithARandomProp(force): with props in its interaction sensor, a roll of
+/// Random.RandomRangeInt(0, 100) against 100 (85 for the Deildegast (30)); past it the Poltergeist (3) draws again
+/// and above 49 throws a prop (GetPropToThrow, GhostState.throwing), and otherwise, as other types always do, the
+/// ghost interacts with one of the props it detects. True when it acted. PulseInteraction calls it last.
+/// Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomProp{
     .key = "GhostActivity.InteractWithARandomProp", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomProp",
@@ -698,27 +694,46 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_NormalInteraction{
     .params = GhostActivity_bool};
 
 /// A door the ghost's door sensor (interactionSensor) detects now, at random, never the front door (in a
-/// hunt only one marked as a hunt door), or null. Its callers are the idle door chance (doorChance) and
-/// the hunt state. Decompiled.
+/// hunt only one marked as a hunt door), or null. Its callers are the pulse's door roll (PulseInteraction),
+/// InteractWithARandomDoor and the hunt state. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_GetDoorToOpen{.key = "GhostActivity.GetDoorToOpen",
                                                                 .kind = pm::sdk::Kind::Method,
                                                                 .confidence = pm::sdk::Confidence::Decompiled,
                                                                 .owner = "GhostActivity", .name = "GetDoorToOpen",
                                                                 .type = "@Door"};
 
-// GhostActivity's private bool() methods roll its interactions. Two call GetDoorToOpen or a twin of it:
-// the door chance, which the sensor's pulse handlers call, and an uncalled copy of it.
-inline constexpr pm::sdk::Fact GhostActivity_doorChance_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.GetDoorToOpen"}, {.is = pm::sdk::Fact::Is::Called}};
+/// A door chance on its own, InteractWithARandomDoor(): a roll of 0 to 100 against 25 (30 for the Deogen (22) and the
+/// Thaye (23), 10 for the Deildegast (30)) and, past it, GetDoorToOpen and GhostAI.ChangeState(GhostState.door) on
+/// the door's PhotonObjectInteract. True when it did. On build 26953584 only the voice command that closes a door
+/// calls it; the ghost's own door roll is PulseInteraction's. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomDoor{
+    .key = "GhostActivity.InteractWithARandomDoor", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomDoor",
+    .type = "bool"};
 
-/// The ghost's idle door chance, run from its sensor's pulse handlers after TryInteract: by a roll and the
-/// ghost's type it asks GetDoorToOpen for a door and, when one is found, runs GhostAI.ChangeState(door) on
-/// the door's PhotonObjectInteract. True when it did. Decompiled.
-inline constexpr pm::sdk::EntryDesc GhostActivity_doorChance{.key = "GhostActivity.doorChance",
-                                                             .kind = pm::sdk::Kind::Method,
-                                                             .confidence = pm::sdk::Confidence::Decompiled,
-                                                             .owner = "GhostActivity",
-                                                             .type = "bool", .facts = GhostActivity_doorChance_facts};
+// The one void() method of the class that calls the door pick itself and the prop chance; its look-alikes call
+// the door pick's look-alike.
+inline constexpr pm::sdk::Fact GhostActivity_PulseInteraction_facts[] = {
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.GetDoorToOpen"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.InteractWithARandomProp"}};
+
+/// The ghost's interaction after each pulse of its interaction sensor (the sensor's RangeSensor.onPulsed handler, so
+/// it runs inside NormalInteraction and TryInteract's pulse). It does nothing while a flag of the activity is set,
+/// while the ghost hunts (GhostAI.isHunting) or while it is in GhostState.GhostAbility. With nothing detected, or
+/// for the Shade (8) while a player is in the ghost's room (LevelController.currentGhostRoom,
+/// LevelRoom.AnyPlayersInRoom), it runs GhostAI.ChangeState(GhostState.favouriteRoom). Otherwise, in order, each
+/// step ending it when it acts: the Poltergeist (3) rolls 0 to 100 against 20 to throw a prop (GetPropToThrow,
+/// GhostState.throwing); a door roll of Random.RandomRangeInt(0, 100) against 25 (30 for the Deogen (22) and the
+/// Thaye (23), 10 for the Deildegast (30)) takes GetDoorToOpen's door (GhostState.door); a light roll against 25
+/// (10 for the Deildegast) takes a light switch the sensor detects (TryInteractWithLightSwitch); then the prop
+/// chance (InteractWithARandomProp); else GhostState.favouriteRoom. The throw, door, light and prop steps pass the
+/// force NormalInteraction kept. The Poltergeist's throw roll calls the engine's random function directly, so a
+/// hook on Random.RandomRangeInt does not see it. On build 25811160 the door and light rolls were methods of their
+/// own. Name obfuscated. Decompiled.
+inline constexpr pm::sdk::EntryDesc GhostActivity_PulseInteraction{
+    .key = "GhostActivity.PulseInteraction", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .type = "void",
+    .facts = GhostActivity_PulseInteraction_facts};
 
 /// The ghost's interaction sensor, a RangeSensor: GhostActivity's one public RangeSensor (the other,
 /// electronicsSensor, is private). TryInteract pulses it where the ghost stands; GetDoorToOpen and the
@@ -987,8 +1002,15 @@ struct GhostModel {
 
 /// The ghost's interactions. `activity` below is the GhostActivity.
 struct GhostActivity {
-  /// The light chance: lightChance(activity, force). A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_lightChance, bool(pm::api::Ref<pm::map::GhostActivity>, bool)> lightChance{};
+  /// The ghost's interaction after a pulse of its sensor: PulseInteraction(activity), its door, light and prop
+  /// chances (map note). A mod usually hooks it. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::GhostActivity_PulseInteraction, void(pm::api::Ref<pm::map::GhostActivity>)>
+      PulseInteraction{};
+  /// TryInteractWithLightSwitch(activity, lightSwitch, force): the light or flicker on that switch. True when it
+  /// acted. A mod usually hooks it. Unresolved: false.
+  static constexpr pm::api::Method<pm::map::GhostActivity_TryInteractWithLightSwitch,
+                                   bool(pm::api::Ref<pm::map::GhostActivity>, pm::api::Ref<pm::map::LightSwitch>, bool)>
+      TryInteractWithLightSwitch{};
   /// The prop chance: InteractWithARandomProp(activity, force). A mod usually hooks it. Unresolved: false.
   static constexpr pm::api::Method<pm::map::GhostActivity_InteractWithARandomProp, bool(pm::api::Ref<pm::map::GhostActivity>, bool)>
       InteractWithARandomProp{};
@@ -1006,8 +1028,9 @@ struct GhostActivity {
   static constexpr pm::api::Method<pm::map::GhostActivity_NormalInteraction, void(pm::api::Ref<pm::map::GhostActivity>, bool)> NormalInteraction{};
   /// GetDoorToOpen(activity): a door, or null. A mod usually hooks it. Unresolved: null.
   static constexpr pm::api::Method<pm::map::GhostActivity_GetDoorToOpen, pm::api::Ref<pm::map::Door>(pm::api::Ref<pm::map::GhostActivity>)> GetDoorToOpen{};
-  /// The idle door chance: doorChance(activity). A mod usually hooks it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::GhostActivity_doorChance, bool(pm::api::Ref<pm::map::GhostActivity>)> doorChance{};
+  /// A door chance on its own: InteractWithARandomDoor(activity). True when it acted. Unresolved: false.
+  static constexpr pm::api::Method<pm::map::GhostActivity_InteractWithARandomDoor, bool(pm::api::Ref<pm::map::GhostActivity>)>
+      InteractWithARandomDoor{};
   /// Its interaction sensor, a RangeSensor: interactionSensor.get(activity). Unresolved: null.
   static constexpr pm::api::Field<pm::map::GhostActivity_interactionSensor, pm::api::Ref<pm::map::RangeSensor>> interactionSensor{};
   /// The sensor's box half extents: sensorBox.get(activity). Unresolved: zeros.

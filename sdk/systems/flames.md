@@ -24,6 +24,13 @@ candelabra candles, and the level's other candles (a summoning circle's, an alta
   master.
 - Each blow-out by the ghost runs `FireSource.CountGhostBlowOut`, which counts the Onryo's blow-outs
   toward its hunt ([the vanilla ghosts](vanilla-ghosts.md), "Onryo").
+- The ghost blows flames out on its own through each flame's wait (`FireSource.blowOutWait`). While the
+  flame burns and the level has a ghost, the flame's update counts the wait down. When it runs out the
+  update draws a new one, 20 to 80 seconds (`FireSource.ResetBlowOutWait`), and blows the flame out as
+  the ghost's doing if `FireSource.RollGhostBlowOut` passes: on the master only, once the main door has
+  opened, within 5 of the ghost's head and on the floor of the ghost's room, then two times in three.
+  The Shade never passes while a player is in the ghost's room, and dead players change the Onryo's
+  numbers ([the vanilla ghosts](vanilla-ghosts.md), "Onryo").
 - A `Candle` is an `Equipment`. Its `candleObjects` are its flames, each a `CandleObject` with its
   `fireSource` and its wax renderers (`candleRend`). Only the tier 3 lantern has separate truck, held
   and world models, and the game switches between them when it is put down and picked up; every other

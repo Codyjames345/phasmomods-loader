@@ -227,7 +227,7 @@ void apply(bool open, bool pause) {
   set_raycaster(open && !g.spreadOn);  // the game's step leaves it off for a journal that is not ours
   if (open != wasOpen) play(open);
   if (open && pause) refresh_players();
-  JournalRigController::HideJournal(g.rig, !open);
+  JournalRigController::HideJournal(g.rig, !open, false);
   // As LocalJournalController.OpenCloseJournal does after opening or closing (it is on the investigator
   // rig, which is switched off for the ghost player): the pages canvas goes to the PlayerView layer
   // while open, so the game's HUD passes draw it after the book (also PlayerView), and back to UI.

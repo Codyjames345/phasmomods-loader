@@ -61,6 +61,11 @@ enum EntryFlags : uint32_t {
   // game's own code fixes, such as GamepadButton's Xbox and PS5 icon sets, which its code takes in turn. Never both.
   kFirstOfShape = 256,
   kLastOfShape = 512,
+  // On a NativeSite only: the entry names not the matched site but the function the call at patternOffset
+  // jumps to. The pattern pins the call's E8 at patternOffset, and the entry's rva is read from the matched
+  // bytes: the call's address + 5 + its rel32. Neither address is a constant in the map; the resolver
+  // refuses the entry when that target falls outside the searched code.
+  kCallTarget = 1024,
 };
 
 // A member's accessibility as C# declares it, numbered as ECMA-335's FieldAccess mask (II.23.1.5);
@@ -79,9 +84,9 @@ enum class Visibility : uint8_t {
 // method: the candidate is called (or jumped to) directly from another method of its own type, which
 // the obfuscator's uncalled decoys never are. `Compares` names an EnumValue entry, not a method: the
 // candidate method's own code compares something with that value's number (a cmp with it as an
-// immediate), as a handler that acts for one ghost type tests the type it acts for. `IsNot` names a
-// Field entry of the same owner, not a method: the candidate is not the field that entry resolved to, so
-// a cross-type fact that matches several fields can be narrowed by the ones already told apart. While
+// immediate), as a handler that acts for one ghost type tests the type it acts for. `IsNot` names an
+// entry of the same kind (Field or Method) and owner: the candidate is not the member that entry resolved to, so
+// a fact that matches several members can be narrowed by the ones already told apart. While
 // that entry is unresolved this one is Blocked, as for any entry a fact names. `MovesConst` names no method: the
 // candidate method's own code moves the number `value` into a register or a place, for look-alikes that differ only in
 // their constants.
@@ -112,8 +117,10 @@ struct EntryDesc {
   // no fields to go by).
   const char* type = nullptr;
   // A method's parameter types. Empty means the method is matched by name alone, at any arity, so
-  // overloads make it Ambiguous. An icall's are never matched (the runtime has no metadata for one);
-  // like a method's, they fix the number of arguments its wrapper takes (sdk/api/game_api.h).
+  // overloads make it Ambiguous. An icall's are those of the managed extern its owner declares, matched
+  // exactly (a build that stripped the extern cannot prove them: Result::undeclared); they fix the number
+  // of arguments its wrapper takes and how each one passes (sdk/api/game_api.h, Icall). An icall's `type`,
+  // when given, is the extern's return type, matched too.
   std::span<const char* const> params{};
   std::span<const char* const> fieldTypes{};  // a Type found by shape: field types it must have
   std::span<const char* const> values{};      // an enum Type found by shape: value names it must have

@@ -191,7 +191,7 @@ void detour_idle_execute(api::Original<phasmo::GhostIdleState::Execute> original
 int detour_random_range_int(api::Original<phasmo::Random::RandomRangeInt> original, int min, int max) {
   const int r = original(min, max);
   if (g_inIdleRoll) g_idle.draw(min, max, r, g_inChangeState > 0);
-  return chances::draw(min, max, r, g_inAim);
+  return chances::draw(min, max, r, g_inAim, g_inChangeState > 0);
 }
 
 void detour_change_state(api::Original<GhostAI::ChangeState> original, void* ghost, int state, void* interact, bool flag) {

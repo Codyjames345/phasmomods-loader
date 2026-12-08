@@ -30,6 +30,7 @@
 #include "content_acting.h"
 #include "content_registry.h"
 #include "entry.h"
+#include "icall_bridge.h"  // the engine calls' bridge icall() publishes, and the wrapper types a test's engine stand-in takes
 #include "mod_api.h"
 
 namespace pm::fake {
@@ -46,7 +47,7 @@ void reset();
 /// only) and refuse a detour already hooked on that method, as the host's hook table does,
 /// set_reference stores the reference and counts the write (see barrier_writes), and
 /// inside_entry answers what set_inside says, else 0. The runtime services of version 2.1 work on the fake's memory:
-/// string_new and string_utf8 convert between UTF-8 and UTF-16 as the host does; string_utf8,
+/// string_new and string_utf8 convert between UTF-8 and UTF-16 as the host does;
 /// array_length, array_data, list_count and list_items check that they were given a fake string,
 /// array or list, and answer 0 or null otherwise, logged once per kind until reset; type_object gives
 /// one fake System.Type per class; object_new gives a zeroed object of 0x200 bytes and array_new an
@@ -86,8 +87,14 @@ void field(const sdk::EntryDesc& d, int32_t offset);
 /// The static field entry `d` resolves to `size` bytes at `storage`, which the test keeps alive.
 /// With `reference`, a store through static_set counts as a GC write barrier (see barrier_writes).
 void static_field(const sdk::EntryDesc& d, void* storage, size_t size, bool reference = false);
-/// The icall entry `d` resolves to `fn`, called as fn(args...) with no MethodInfo.
+/// The icall entry `d` of the map resolves to the engine function `fn`, with Unity 6's shape (the entry's params),
+/// reached as the host publishes it: through the engine calls' bridge where the entry needs one (host/icall_bridge.h),
+/// which reads a Unity object's engine object from its Object.m_CachedPtr (the offset given to that field entry), a
+/// string's characters or any array's elements, any list's storage, and engine_handle's handles. A mod calls it with
+/// the managed extern's arguments. For an entry outside the map that needs a bridge, give icall_code the bridge.
 void icall(const sdk::EntryDesc& d, void* fn);
+/// The icall entry `d` resolves to `code` as it is, such as pm::icall::bridge<D>(fn) for a test's own entry D.
+void icall_code(const sdk::EntryDesc& d, void* code);
 /// The enum value entry `d` resolves to the number `v`.
 void value(const sdk::EntryDesc& d, int64_t v);
 /// The type entry `d` resolves to `klass`, which the fake compares with an object's first pointer.
@@ -177,8 +184,15 @@ void* collection(int32_t count);
 void* struct_list(size_t elementSize, size_t count);
 /// A new fake System.Collections.Generic.List holding `items`, freed by reset.
 void* list(const std::vector<void*>& items);
+/// What a Unity 6 engine function returns for `object` (an IntPtr GC handle), as the engine calls' bridge reads it
+/// back: the address of a slot holding the object, or with `tagged` a handle with bit 0 set, as the runtime's
+/// own GC handles are. 0 for null. Valid until reset.
+intptr_t engine_handle(void* object, bool tagged = false);
 /// A new fake List of 32-bit values (a List<GhostType>, say) holding `values`, freed by reset.
 void* value_list(const std::vector<int32_t>& values);
+/// Makes `object`, one object_new made, an empty fake List of 32-bit values, as a List<UInt32> constructor would: the
+/// list services, list_add_value and list_values then take it. Its class becomes the fake's List class.
+void be_value_list(void* object);
 /// What a value_list holds now, in order (empty for any other list).
 std::vector<int32_t> list_values(const void* list);
 /// What a list of references holds now, in order (empty for a value_list).

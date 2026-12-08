@@ -12,6 +12,7 @@
 #include "Camera.h"
 #include "ClosetZone.h"
 #include "Equipment.h"
+#include "FinalIK.h"
 #include "GhostSenses.h"
 #include "Input.h"
 #include "JournalController.h"
@@ -141,13 +142,14 @@ inline constexpr pm::sdk::EntryDesc Player_wished{.key = "Player.wished", .kind 
 inline constexpr pm::sdk::EntryDesc Player_stamina{.key = "Player.stamina", .kind = pm::sdk::Kind::Field,
                                                    .owner = "Player", .type = "NetworkedStamina"};
 
-/// The closet the investigator hides in, a ClosetZone, or null: Player's one field of that type. The
-/// closet's trigger sets it as a living player's body enters and clears it as the body leaves (ClosetZone's
-/// OnTriggerEnter and OnTriggerExit, on each client its physics runs on), and the hunt's closet search,
-/// which runs on the master, reads it of the player it targets. Decompiled.
+/// The hiding place the investigator is in, a ClosetZone or a HidingSpot (an IPlayerHideout), or null: Player's one
+/// field of that type. The place's trigger sets it as a living player's body enters and clears it as the body leaves
+/// (PlayerHideoutBase's OnTriggerEnter and OnTriggerExit, on each client its physics runs on), and the hunt, which runs
+/// on the master, reads it of the player it targets. Decompiled on 26953584; on 25811160 it held a ClosetZone only, and
+/// a HidingSpot had a field of its own.
 inline constexpr pm::sdk::EntryDesc Player_closet{.key = "Player.closet", .kind = pm::sdk::Kind::Field,
                                                   .confidence = pm::sdk::Confidence::Decompiled, .owner = "Player",
-                                                  .type = "@ClosetZone"};
+                                                  .type = "@IPlayerHideout"};
 
 /// The room the investigator is in, a LevelRoom: Player's one field of that type, on every client. It is
 /// the last room whose trigger the player's camera collider entered (LevelRoom.OnTriggerEnter sets it;
@@ -387,30 +389,40 @@ inline constexpr pm::sdk::EntryDesc PlayerSpot_prestige{.key = "PlayerSpot.prest
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "PlayerSpot", .name = "prestige"};
 
-inline constexpr const char* PhraseListenerController_OnPhraseRecognized_params[] = {"string"};
+inline constexpr const char* SpeechRecognitionController_OnVoskPhraseRecognized_params[] = {"Result"};
+inline constexpr const char* SpeechRecognitionController_OnPhraseRecognized_params[] = {"string"};
 
-/// The voice recognition's handler of a recognised phrase (Assembly-CSharp, global namespace), on
-/// each client for its own player. Decompiled.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController{.key = "PhraseListenerController",
-                                                             .confidence = pm::sdk::Confidence::Decompiled,
-                                                             .name = "PhraseListenerController",
-                                                             .assembly = "Assembly-CSharp", .ns = "",
-                                                             .base = &MonoBehaviour};
+/// The game's voice recognition on this client, for its own player (Assembly-CSharp, global namespace). It hands each
+/// phrase it recognises to the spirit boxes, the Monkey Paw, the ghost voice commands and the Ouija board. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController{.key = "SpeechRecognitionController",
+                                                                .confidence = pm::sdk::Confidence::Decompiled,
+                                                                .name = "SpeechRecognitionController",
+                                                                .assembly = "Assembly-CSharp", .ns = "",
+                                                                .base = &MonoBehaviour};
 
-/// The ghost's reaction to its name, on the client that runs the ghost. Inferred: from its name and
-/// Playable Ghost's use since it was built.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController_NetworkedReaction{
-    .key = "PhraseListenerController.NetworkedReaction", .kind = pm::sdk::Kind::Method,
-    .owner = "PhraseListenerController", .name = "NetworkedReaction"};
+/// The offline recogniser's result: unless the controller is shutting down or destroyed, it passes the result's text to
+/// OnPhraseRecognized. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController_OnVoskPhraseRecognized{
+    .key = "SpeechRecognitionController.OnVoskPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "SpeechRecognitionController",
+    .name = "OnVoskPhraseRecognized", .params = SpeechRecognitionController_OnVoskPhraseRecognized_params};
 
-/// A phrase this client's voice recognition recognised: its only caller is SpeechRecognitionController, and it runs for every
-/// phrase, in a hunt or not. In a contract the game's handling returns at once unless the ghost hunts (GhostAI.isHunting); only then
-/// does it compare the phrase with the ghost's name (GhostInfo.name) and its other phrases and the ghost's type name. So a hook sees
-/// phrases outside a hunt that the game itself ignores. Decompiled.
-inline constexpr pm::sdk::EntryDesc PhraseListenerController_OnPhraseRecognized{
-    .key = "PhraseListenerController.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
-    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PhraseListenerController", .name = "OnPhraseRecognized",
-    .params = PhraseListenerController_OnPhraseRecognized_params};
+// The one method the offline result calls; its look-alike calls the spirit box's look-alike handler instead.
+inline constexpr pm::sdk::Fact SpeechRecognitionController_OnPhraseRecognized_facts[] = {
+    {.is = pm::sdk::Fact::Is::CalledBy, .method = "SpeechRecognitionController.OnVoskPhraseRecognized"},
+    {.is = pm::sdk::Fact::Is::Calls, .method = "EVPRecorder.OnPhraseRecognized"}};
+
+/// A phrase this client's voice recognition recognised, `phrase` a System.String: every recogniser's result comes through
+/// here, in a hunt or not. Unless the phrase holds a word of the recogniser's vocabulary it goes only to the Ouija board.
+/// It can then return at once on checks of LevelValues, a game-wide flag and the local player (Player.isDead). Otherwise
+/// it hands the phrase to each spirit box (EVPRecorder.OnPhraseRecognized), the Monkey Paw, the ghost voice commands and the Ouija
+/// board. Since build 26953584 nothing compares it with the ghost's name (GhostInfo.name). So a hook sees phrases the game
+/// itself ignores. Decompiled.
+inline constexpr pm::sdk::EntryDesc SpeechRecognitionController_OnPhraseRecognized{
+    .key = "SpeechRecognitionController.OnPhraseRecognized", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "SpeechRecognitionController", .type = "void",
+    .params = SpeechRecognitionController_OnPhraseRecognized_params,
+    .facts = SpeechRecognitionController_OnPhraseRecognized_facts};
 
 /// This client's investigator, the game's Player: Network's one Player field. The game's own code reads
 /// the local player through it (ExitLevel.Exit, LightSwitch.UseLightSwitch); null while this client
@@ -928,16 +940,18 @@ inline constexpr pm::sdk::EntryDesc MultiplayerController_spawnPoints{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "MultiplayerController", .hint = "spawnPoints",
     .type = "List<Transform>"};
 
-inline constexpr const char* LocalPlayer_TeleportPlayer_params[] = {"Vector3"};
+inline constexpr const char* LocalPlayer_SetPlayerPosition_params[] = {"Vector3"};
 
-/// TeleportPlayer(position): the game's own move of the local investigator, which PCPlayer.Teleport (the PC body of
-/// the abstract Player.Teleport) runs, as does the training room's hunt (TrainingHuntRoom). Decompiled: it raises a flag of the rig's, switches the rig's
-/// PhysicsCharacterController off, sets the rig's own transform (the root the prefab was made at) to the position,
-/// and switches the controller back on, so it also undoes a mod's switching that controller off. Local; it sends
+/// SetPlayerPosition(position): the game's own move of the local investigator on PC, which PCPlayer.Teleport (the PC
+/// body of the abstract Player.Teleport) runs through the rig's virtual table. It puts the rig's movement controller
+/// (`characterController`) at the position: the controller's Rigidbody, its interpolation's last two positions and
+/// its own transform, all at once. It does not move the rig's root or switch the controller on or off. On build
+/// 26953584 it replaced TeleportPlayer, which set the rig's root with the controller switched off. Local; it sends
 /// nothing. Decompiled.
-inline constexpr pm::sdk::EntryDesc LocalPlayer_TeleportPlayer{
-    .key = "LocalPlayer.TeleportPlayer", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
-    .owner = "LocalPlayer", .name = "TeleportPlayer", .type = "void", .params = LocalPlayer_TeleportPlayer_params};
+inline constexpr pm::sdk::EntryDesc LocalPlayer_SetPlayerPosition{
+    .key = "LocalPlayer.SetPlayerPosition", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "LocalPlayer", .name = "SetPlayerPosition",
+    .type = "void", .params = LocalPlayer_SetPlayerPosition_params};
 
 /// The Winter's Jest seasonal event (Assembly-CSharp, global namespace). Decompiled.
 inline constexpr pm::sdk::EntryDesc WintersJestManager{.key = "WintersJestManager", .confidence = pm::sdk::Confidence::Decompiled, .name = "WintersJestManager",
@@ -1252,7 +1266,7 @@ inline constexpr pm::sdk::EntryDesc NetworkedHeadMountedSocket_CanMount{
     .type = "bool"};
 
 /// Moves the local VR rig to a point, on this client only: it sets the position of the player's own LocalPlayer (the
-/// rig's transform, as LocalPlayer.TeleportPlayer does on PC, without switching the controller off). No RPC.
+/// rig's transform; on PC the game moves the rig's controller instead, LocalPlayer.SetPlayerPosition). No RPC.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc VRPlayer_Teleport{.key = "VRPlayer.Teleport", .kind = pm::sdk::Kind::Method,
                                                       .confidence = pm::sdk::Confidence::Decompiled,
@@ -1260,7 +1274,7 @@ inline constexpr pm::sdk::EntryDesc VRPlayer_Teleport{.key = "VRPlayer.Teleport"
                                                       .params = Player_Vector3};
 
 /// The rig's movement controller, a PhysicsCharacterController: LocalPlayer's one field of that type, which
-/// LocalPlayer.TeleportPlayer switches off for the move. Decompiled.
+/// LocalPlayer.SetPlayerPosition puts at the point of the move. Decompiled.
 inline constexpr pm::sdk::EntryDesc LocalPlayer_characterController{
     .key = "LocalPlayer.characterController", .kind = pm::sdk::Kind::Field,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "LocalPlayer", .type = "@PhysicsCharacterController"};
@@ -1352,13 +1366,11 @@ inline constexpr pm::sdk::EntryDesc PCLook{.key = "PCLook", .name = "PCLook", .a
 inline constexpr pm::sdk::EntryDesc VRPlayer{.key = "VRPlayer", .name = "VRPlayer", .assembly = "Assembly-CSharp",
                                             .ns = "", .base = &Player};
 
-/// The left hand's IK target, a Transform that follows the left controller. Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc VRPlayer_leftHandIK{.key = "VRPlayer.leftHandIK", .kind = pm::sdk::Kind::Field,
-                                                        .owner = "VRPlayer", .name = "leftHandIK"};
-
-/// The right hand's IK target, a Transform that follows the right controller. Inferred: from the class dump.
-inline constexpr pm::sdk::EntryDesc VRPlayer_rightHandIK{.key = "VRPlayer.rightHandIK", .kind = pm::sdk::Kind::Field,
-                                                         .owner = "VRPlayer", .name = "rightHandIK"};
+/// The VR body's IK (a VRIK): VRPlayer's one field of that type. Each arm's target (IKSolverVR.leftArm,
+/// IKSolverVRArm.target) is the Transform that hand reaches for. Build 26953584 removed the PlayStation VR hand code
+/// and the fields VRPlayer kept for it, leftHandIK and rightHandIK. Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc VRPlayer_vrik{.key = "VRPlayer.vrik", .kind = pm::sdk::Kind::Field,
+                                                  .owner = "VRPlayer", .type = "VRIK"};
 
 }  // namespace pm::map
 
@@ -1411,9 +1423,11 @@ struct MultiplayerController {
 
 /// This client's player rig. `rig` below is the LocalPlayer.
 struct LocalPlayer {
-  /// TeleportPlayer(rig, &position): the game's own move of the local investigator, by the rig's root; it switches
-  /// the rig's PhysicsCharacterController back on. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::LocalPlayer_TeleportPlayer, void(pm::api::Ref<pm::map::LocalPlayer>, const Vector3*)> TeleportPlayer{};
+  /// SetPlayerPosition(rig, &position): the game's own move of the local investigator on PC, by the rig's movement
+  /// controller (characterController), not its root; it leaves the controller's switches alone. Unresolved: does
+  /// nothing.
+  static constexpr pm::api::Method<pm::map::LocalPlayer_SetPlayerPosition, void(pm::api::Ref<pm::map::LocalPlayer>, const Vector3*)>
+      SetPlayerPosition{};
   /// Its networked investigator, a Player: player.get(rig). A write goes through the GC write barrier.
   /// Unresolved: null, writes nothing.
   static constexpr pm::api::Field<pm::map::LocalPlayer_player, pm::api::Object> player{};
@@ -1491,8 +1505,10 @@ struct Player {
   static constexpr pm::api::Field<pm::map::Player_isDead, bool> isDead{};
   /// Whether a kill of it has started and not finished: dying.get(player). Unresolved: false.
   static constexpr pm::api::Field<pm::map::Player_dying, bool> dying{};
-  /// The closet it hides in, or null: closet.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::Player_closet, pm::api::Ref<pm::map::ClosetZone>> closet{};
+  /// The hiding place it is in, a ClosetZone or a HidingSpot, or null: closet.get(player); pm::api::as says which.
+  /// Unresolved: null.
+  /// @since SDK 2.8 any hiding place, as the game's field holds since build 26953584; before, a closet only.
+  static constexpr pm::api::Field<pm::map::Player_closet, pm::api::Ref<pm::map::IPlayerHideout>> closet{};
   /// Its body object, a GameObject: body.get(player). Unresolved: null.
   static constexpr pm::api::Field<pm::map::Player_body, pm::api::Ref<pm::map::GameObject>> body{};
   /// Whether a Monkey Paw wish marked it to be heard everywhere in hunts: wished.get(player).
@@ -1679,10 +1695,8 @@ struct PCLook {
 struct VRPlayer {
   /// The type: is(player). Unresolved: false.
   static constexpr pm::api::Type<pm::map::VRPlayer> type{};
-  /// The left hand's IK target, a Transform: leftHandIK.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VRPlayer_leftHandIK, pm::api::Object> leftHandIK{};
-  /// The right hand's IK target, a Transform: rightHandIK.get(player). Unresolved: null.
-  static constexpr pm::api::Field<pm::map::VRPlayer_rightHandIK, pm::api::Object> rightHandIK{};
+  /// The VR body's IK, a VRIK: vrik.get(player). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::VRPlayer_vrik, pm::api::Ref<pm::map::VRIK>> vrik{};
   /// Teleport(player, &point): moves the local VR rig there, on this client. Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::VRPlayer_Teleport, void(pm::api::Ref<pm::map::VRPlayer>, const Vector3*)> Teleport{};
 };
@@ -1737,15 +1751,13 @@ struct PlayerCharacter {
       ChangeHeadObjectsShadowCastingModeShadowsOnly{};
 };
 
-/// The voice recognition's phrase handler. `listener` below is the PhraseListenerController.
-struct PhraseListenerController {
-  /// OnPhraseRecognized(listener, phrase), `phrase` a System.String. A mod usually hooks it.
-  /// Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PhraseListenerController_OnPhraseRecognized, void(pm::api::Ref<pm::map::PhraseListenerController>, pm::api::Object)>
+/// The game's voice recognition. `speech` below is the SpeechRecognitionController.
+struct SpeechRecognitionController {
+  /// OnPhraseRecognized(speech, phrase), `phrase` a System.String: every phrase this client recognised (map note). A mod
+  /// usually hooks it. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::SpeechRecognitionController_OnPhraseRecognized,
+                                   void(pm::api::Ref<pm::map::SpeechRecognitionController>, pm::api::Object)>
       OnPhraseRecognized{};
-  /// NetworkedReaction(listener): the ghost reacts to its name. A mod hooks it. Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::PhraseListenerController_NetworkedReaction, void(pm::api::Ref<pm::map::PhraseListenerController>)>
-      NetworkedReaction{};
 };
 
 /// The PC player's input settings. `controls` below is the PCControls.

@@ -83,8 +83,8 @@ inline constexpr pm::sdk::EntryDesc MonoBehaviourPun{.key = "MonoBehaviourPun", 
                                                      .assembly = "PhotonUnityNetworking", .ns = "Photon.Pun",
                                                      .base = &MonoBehaviour};
 
-/// The PhotonView of the behaviour's GameObject: FireSource.BlowOutFire sends its RPC through it.
-/// Decompiled.
+/// The PhotonView of the behaviour's GameObject: FireSource.BlowOutFire sends its RPC through it, and
+/// it is a PhotonObjectInteract's view. Decompiled.
 inline constexpr pm::sdk::EntryDesc MonoBehaviourPun_get_photonView{
     .key = "MonoBehaviourPun.get_photonView", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "MonoBehaviourPun", .name = "get_photonView",

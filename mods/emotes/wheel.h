@@ -30,14 +30,14 @@ void show_glyphs(void* previousSprite, void* nextSprite, bool scroll);
 
 /// The page glyph a VR controller points at: -1 the previous page's, +1 the next page's, 0 neither (and 0 when the
 /// wheel is not open in VR or has one page).
-/// @param hand The pointing hand's Transform (VRPlayer.rightHandIK).
+/// @param hand The pointing hand's Transform (the right arm's IK target, IKSolverVRArm.target).
 int pointed_glyph(void* hand);
 
 /// Shows the wheel on screen, nothing picked, with the blur and vignette behind it. False when it cannot be built.
 bool open_screen();
 
 /// Shows the wheel over a VR player's left hand, nothing picked. False when it cannot be built.
-/// @param leftHand The left hand's Transform (VRPlayer.leftHandIK).
+/// @param leftHand The left hand's Transform (the left arm's IK target, IKSolverVRArm.target).
 bool open_vr(void* leftHand);
 
 /// Each frame while open in VR: turns the wheel to face the head.
@@ -48,7 +48,7 @@ void face(void* head);
 void show_pick(int segment);
 
 /// The segment a VR controller points at: its forward ray against the disc.
-/// @param hand The pointing hand's Transform (VRPlayer.rightHandIK).
+/// @param hand The pointing hand's Transform (the right arm's IK target, IKSolverVRArm.target).
 /// @return The segment, or -1 when it points at none, or when the wheel is not open in VR.
 int pointed(void* hand);
 

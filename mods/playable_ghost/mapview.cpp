@@ -53,6 +53,10 @@ int shown_floor_type() {
 // Every collider of a candidate room, as its world bounds.
 std::vector<Bounds> room_bounds(void* room) { return game::room_bounds(room); }
 
+// The camera's own eye (Camera.MonoOrStereoscopicEye.Mono), which Unity 6000.0's Camera.WorldToViewportPoint(Vector3)
+// passes (its IL, read 2026-12-07).
+constexpr int32_t kCameraEye = 2;
+
 // A favourite-room candidate's colliders on the shown floor, in the map image's 0..1 space.
 std::vector<ui::Rect> texture_outline(int index) {
   std::vector<ui::Rect> out;
@@ -63,8 +67,8 @@ std::vector<ui::Rect> texture_outline(int index) {
     float x0 = 1, y0 = 1, x1 = 0, y1 = 0;
     for (float sx : {-1.0f, 1.0f}) {
       for (float sz : {-1.0f, 1.0f}) {
-        const phasmo::Vector3 v = Camera::WorldToViewportPoint(
-            g.camera.get(), phasmo::Vector3{b.center.x + sx * b.extents.x, b.center.y, b.center.z + sz * b.extents.z});
+        phasmo::Vector3 corner{b.center.x + sx * b.extents.x, b.center.y, b.center.z + sz * b.extents.z}, v{};
+        Camera::WorldToViewportPoint(g.camera.get(), &corner, kCameraEye, &v);
         x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
       }
     }

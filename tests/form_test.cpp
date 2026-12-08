@@ -19,9 +19,15 @@ namespace {
 namespace fake = pm::fake;
 namespace map = pm::map;
 
+// Object.m_CachedPtr, past every other field: each fake object is its own engine object, so an icall gets the object.
+constexpr int32_t kCachedPtr = 0x18;
+void be_native(void* object) { std::memcpy(static_cast<unsigned char*>(object) + kCachedPtr, &object, sizeof object); }
 struct Obj {
   void* klass = nullptr;
   unsigned char bytes[0x20]{};
+  Obj() { be_native(this); }
+  Obj(const Obj&) = delete;
+  Obj& operator=(const Obj&) = delete;
 };
 Obj player, ghost, renderer, root, part, filter, material, meshClass;
 bool pending = false;
@@ -40,8 +46,11 @@ void bake(void* source, void* destination, bool useScale) {
   bakedMesh = destination;
   scaled = useScale;
 }
-/** Model the surviving Mesh constructor. */
-void construct(void*, const void*) { ++constructed; }
+/** Model the surviving Mesh constructor, which makes the mesh's engine object. */
+void construct(void* mesh, const void*) {
+  ++constructed;
+  be_native(mesh);
+}
 /** Expose a drawn body renderer. */
 bool enabled(void*, const void*) { return true; }
 /** Supply the original renderer's materials. */
@@ -66,6 +75,7 @@ void* add_component(void* object, void* type, const void*) {
 /** Gives every entry form.cpp uses, with the Mesh type's class `mesh` (null: it cannot make one). */
 void give_entries(void* mesh, bool withBake) {
   fake::reset();
+  fake::field(map::UnityObject_m_CachedPtr, kCachedPtr);
   static Obj skinnedClass, filterClass, rendererClass;
   fake::type(map::Mesh, mesh);
   fake::method(map::Mesh_ctor, reinterpret_cast<void*>(&construct));

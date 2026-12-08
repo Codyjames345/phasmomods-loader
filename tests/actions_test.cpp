@@ -401,7 +401,7 @@ std::atomic<int> g_inflight{0};
 }  // namespace pm::hooks
 namespace pm::chances {
 bool create_hooks() { return true; }
-int draw(int, int, int r, bool) { return r; }
+int draw(int, int, int r, bool, bool) { return r; }
 }  // namespace pm::chances
 namespace pm::round {
 bool ghost_in_favourite_room() { return false; }

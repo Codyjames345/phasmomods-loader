@@ -3,8 +3,8 @@
 #include <string_view>
 
 // Which of the game's draws of Random.RandomRangeInt belong to what, from the scopes they run in rather
-// than from where they are called. Read from the decompiled GhostIdleState.Execute, GhostActivity.doorChance,
-// GhostActivity.lightChance and GhostActivity.InteractWithARandomProp. Pure logic, tested offline.
+// than from where they are called. Read from the decompiled GhostIdleState.Execute,
+// GhostActivity.PulseInteraction and GhostActivity.InteractWithARandomProp. Pure logic, tested offline.
 namespace pm::roll {
 
 // The idle roll's own draws, in order: a coin (0 to 2), then on 1 either the hunt branch's final 1-in-3, 4
@@ -30,16 +30,19 @@ struct Idle {
   bool passed_without_hunting() const { return coin == 1 && !huntRolled; }
 };
 
-// A door, light or prop chance draws its roll of 0 to 100 before anything else in it that could draw one,
-// so the first such draw after it begins is its own (the rest are not: the door's state change may draw
-// more). Inside an aimed interaction that roll is answered 0 (the category chance becomes the
-// interaction's cost); every other draw is the game's.
+// A chance draws its roll of 0 to 100 before anything else in it that could draw one, so the first such draw
+// after it begins is its own (the prop chance, GhostActivity.InteractWithARandomProp). The ghost's interaction
+// after a pulse (GhostActivity.PulseInteraction) rolls its door and light chances itself, so there every draw of
+// 0 to 100 is a chance's roll (`every`). Neither counts a draw its state change makes. Inside an aimed
+// interaction a chance's roll is answered 0 (the category chance becomes the interaction's cost); every other
+// draw is the game's.
 struct Chance {
   bool due = false;
+  bool every = false;
 
-  int draw(int min, int max, int r, bool aimed) {
-    if (due && min == 0 && max == 100) {
-      due = false;
+  int draw(int min, int max, int r, bool aimed, bool inStateChange) {
+    if (due && !inStateChange && min == 0 && max == 100) {
+      if (!every) due = false;
       if (aimed) return 0;
     }
     return r;
@@ -50,14 +53,17 @@ struct Chance {
 // ends, whatever it ran or threw. A chance run inside another so leaves the outer one's state as it found it.
 class ChanceScope {
  public:
-  explicit ChanceScope(Chance& chance) : chance_(chance), outer_(chance.due) { chance.due = true; }
-  ~ChanceScope() { chance_.due = outer_; }
+  explicit ChanceScope(Chance& chance, bool every = false) : chance_(chance), outer_(chance) {
+    chance.due = true;
+    chance.every = every;
+  }
+  ~ChanceScope() { chance_ = outer_; }
   ChanceScope(const ChanceScope&) = delete;
   ChanceScope& operator=(const ChanceScope&) = delete;
 
  private:
   Chance& chance_;
-  bool outer_;
+  Chance outer_;
 };
 
 // Counts the calls running (GhostAI.ChangeState's, whose draws are not the idle roll's own) while alive,
@@ -83,9 +89,9 @@ enum class Aimed { Door, Light, Prop };
 inline float interaction_cost(std::string_view type, Aimed kind) {
   const bool deildegast = type == "vanilla.deildegast";
   switch (kind) {
-    case Aimed::Door:  // pm:not-game-data: literals in the door chance's code (GhostActivity.doorChance)
+    case Aimed::Door:  // pm:not-game-data: literals in the door roll's code (GhostActivity.PulseInteraction)
       return 25.0f / (type == "vanilla.deogen" || type == "vanilla.thaye" ? 30.0f : deildegast ? 10.0f : 25.0f);
-    case Aimed::Light:  // pm:not-game-data: literals in the light chance's code (GhostActivity.lightChance)
+    case Aimed::Light:  // pm:not-game-data: literals in the light roll's code (GhostActivity.PulseInteraction)
       return 25.0f / (deildegast ? 10.0f : 25.0f);
     case Aimed::Prop:  // pm:not-game-data: literals in the prop chance's code (GhostActivity.InteractWithARandomProp)
       return 100.0f / (type == "vanilla.poltergeist" ? 20.0f : deildegast ? 85.0f : 100.0f);

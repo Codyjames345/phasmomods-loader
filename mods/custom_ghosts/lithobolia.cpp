@@ -118,7 +118,7 @@ void* visible_target(void* ghost, int& actor, const char* why) {
 
 bool throwable(void* item) {
   if (!api::alive(item) || phasmo::PhotonObjectInteract::door.get(item)) return false;
-  return api::alive(phasmo::PhotonObjectInteract::body.get(item)) && phasmo::PhotonObjectInteract::view.get(item);
+  return api::alive(phasmo::PhotonObjectInteract::body.get(item)) && phasmo::MonoBehaviourPun::get_photonView(item);
 }
 
 void clear() { g = Throw{}; }
@@ -130,7 +130,7 @@ void launch(void* ghost) {
   // Readied as the game's throw readies it: freed (for every client while it is ours), then
   // synchronised. A velocity set on a kinematic Rigidbody does nothing, which is what 3f59df4..5a7bfc3 did.
   phasmo::PhotonObjectInteract::FreezeRigidbody(g.item, false, true);
-  phasmo::PhotonView::Synchronization.set(phasmo::PhotonObjectInteract::view.get(g.item),
+  phasmo::PhotonView::Synchronization.set(phasmo::MonoBehaviourPun::get_photonView(g.item),
                                           phasmo::ViewSynchronization::UnreliableOnChange());
   const Vec from = vec(game::position(game::transform_of(g.item)));
   const Vec aim = aim_velocity(from, chest_of(g.target));
@@ -161,7 +161,7 @@ void begin(void* prop, void* target, int actor) {
   g.item = prop;
   g.target = target;
   g.actor = actor;
-  void* view = phasmo::PhotonObjectInteract::view.get(prop);
+  void* view = phasmo::MonoBehaviourPun::get_photonView(prop);
   if (!phasmo::PhotonView::get_IsMine(view)) phasmo::PhotonView::RequestOwnership(view);  // moved once it is the host's
   g.deadline = GetTickCount64() + kOwnershipWaitMs;
 }
@@ -216,7 +216,7 @@ void tick(void* ghost, int type) {
   }
   const ULONGLONG now = GetTickCount64();
   if (!g.landed) {
-    if (phasmo::PhotonView::get_IsMine(phasmo::PhotonObjectInteract::view.get(g.item))) launch(ghost);
+    if (phasmo::PhotonView::get_IsMine(phasmo::MonoBehaviourPun::get_photonView(g.item))) launch(ghost);
     else if (now >= g.deadline) {
       PM_LOG("lithobolia: the object never became the host's; no throw");
       clear();

@@ -85,51 +85,61 @@ inline constexpr pm::sdk::EntryDesc AnimatorControllerParameter_m_Type{
     .key = "AnimatorControllerParameter.m_Type", .kind = pm::sdk::Kind::Field,
     .owner = "AnimatorControllerParameter", .name = "m_Type", .type = "@AnimatorControllerParameterType"};
 
-// The runtime has no metadata for an icall, so its params are never matched: they fix the arity of
-// its wrapper (sdk/api/game_api.h).
-inline constexpr const char* Animator_int[] = {"int"};
-inline constexpr const char* Animator_SetBoolID_params[] = {"int", "bool"};
-inline constexpr const char* Animator_SetFloatID_params[] = {"int", "float"};
-inline constexpr const char* Animator_SetIntegerID_params[] = {"int", "int"};
+// An icall's params are those of the managed extern behind it, as Unity 6's generated bindings declare it: the
+// Animator's native pointer first (IntPtr _unity_self), which the host's bridge reads from the Animator a mod passes
+// (sdk/api/game_api.h, Icall). The resolver matches them in the build's metadata where the build keeps the extern.
+inline constexpr const char* Animator_self[] = {"IntPtr"};
+inline constexpr const char* Animator_self_int[] = {"IntPtr", "int"};
+inline constexpr const char* Animator_SetBoolID_params[] = {"IntPtr", "int", "bool"};
+inline constexpr const char* Animator_SetFloatID_params[] = {"IntPtr", "int", "float"};
+inline constexpr const char* Animator_SetIntegerID_params[] = {"IntPtr", "int", "int"};
 
 /// Sets an Animator's bool parameter by its hashed id (Animator.StringToHash): the engine function
 /// behind UnityEngine.Animator.SetBool(int, bool), called as SetBoolID(animator, id, value). Custom
-/// Ghosts' apparition calls it by this name. Inferred: Unity's documented API.
+/// Ghosts' apparition calls it by this name. Inferred: Unity's documented API; the extern's shape is in the
+/// build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_SetBoolID{.key = "Animator.SetBoolID", .kind = pm::sdk::Kind::Icall,
-                                                       .name = "UnityEngine.Animator::SetBoolID",
+                                                       .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                       .name = "UnityEngine.Animator::SetBoolID_Injected",
                                                        .params = Animator_SetBoolID_params};
 
 /// An Animator's bool parameter by its hashed id: the engine function behind GetBool(int). Inferred:
-/// Unity's documented API.
+/// Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_GetBoolID{.key = "Animator.GetBoolID", .kind = pm::sdk::Kind::Icall,
-                                                       .name = "UnityEngine.Animator::GetBoolID",
-                                                       .params = Animator_int};
+                                                       .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                       .name = "UnityEngine.Animator::GetBoolID_Injected",
+                                                       .params = Animator_self_int};
 
 /// Sets an Animator's float parameter by its hashed id: the engine function behind SetFloat(int,
-/// float). Inferred: Unity's documented API.
+/// float). Inferred: Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_SetFloatID{.key = "Animator.SetFloatID", .kind = pm::sdk::Kind::Icall,
-                                                        .name = "UnityEngine.Animator::SetFloatID",
+                                                        .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                        .name = "UnityEngine.Animator::SetFloatID_Injected",
                                                         .params = Animator_SetFloatID_params};
 
 /// An Animator's float parameter by its hashed id: the engine function behind GetFloat(int). Inferred:
-/// Unity's documented API.
+/// Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_GetFloatID{.key = "Animator.GetFloatID", .kind = pm::sdk::Kind::Icall,
-                                                        .name = "UnityEngine.Animator::GetFloatID",
-                                                        .params = Animator_int};
+                                                        .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                        .name = "UnityEngine.Animator::GetFloatID_Injected",
+                                                        .type = "float", .params = Animator_self_int};
 
 /// Sets an Animator's integer parameter by its hashed id: the engine function behind SetInteger(int,
-/// int). Inferred: Unity's documented API.
+/// int). Inferred: Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_SetIntegerID{.key = "Animator.SetIntegerID",
-                                                          .kind = pm::sdk::Kind::Icall,
-                                                          .name = "UnityEngine.Animator::SetIntegerID",
+                                                          .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+                                                          .owner = "Animator",
+                                                          .name = "UnityEngine.Animator::SetIntegerID_Injected",
                                                           .params = Animator_SetIntegerID_params};
 
 /// An Animator's integer parameter by its hashed id: the engine function behind GetInteger(int).
-/// Inferred: Unity's documented API.
+/// Inferred: Unity's documented API. The build strips its extern; Unity 6000.0's own UnityEngine.AnimationModule
+/// declares GetIntegerID_Injected(IntPtr _unity_self, int id).
 inline constexpr pm::sdk::EntryDesc Animator_GetIntegerID{.key = "Animator.GetIntegerID",
-                                                          .kind = pm::sdk::Kind::Icall,
-                                                          .name = "UnityEngine.Animator::GetIntegerID",
-                                                          .params = Animator_int};
+                                                          .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+                                                          .owner = "Animator",
+                                                          .name = "UnityEngine.Animator::GetIntegerID_Injected",
+                                                          .params = Animator_self_int};
 
 inline constexpr const char* Animator_SetBool_params[] = {"string", "bool"};
 
@@ -154,7 +164,9 @@ inline constexpr const char* Animator_Play_params[] = {"int", "int", "float"};
 inline constexpr const char* Animator_HumanBodyBones[] = {"HumanBodyBones"};
 inline constexpr const char* Animator_bool[] = {"bool"};
 inline constexpr const char* Animator_AnimatorCullingMode[] = {"AnimatorCullingMode"};
-inline constexpr const char* Animator_HasState_params[] = {"int", "int"};
+inline constexpr const char* Animator_HasState_params[] = {"IntPtr", "int", "int"};
+inline constexpr const char* Animator_self_bool[] = {"IntPtr", "bool"};
+inline constexpr const char* Animator_self_float[] = {"IntPtr", "float"};
 
 /// Replaces the Animator's controller, which starts at its default state. Inferred: Unity's documented property
 /// setter; the Squatter's engine test set a bundle's controller with it in game (2026-11-05).
@@ -171,32 +183,40 @@ inline constexpr pm::sdk::EntryDesc Animator_Play{.key = "Animator.Play(int,int,
 
 /// Whether the Animator's controller has a state, by its hash, on a layer: the engine function of
 /// Animator.HasState(layerIndex, stateID). The answer is only good while the Animator is initialised (active, with a
-/// controller). Inferred: Unity's documented API.
+/// controller). Inferred: Unity's documented API. The build strips its extern; Unity 6000.0's own
+/// UnityEngine.AnimationModule declares HasState_Injected(IntPtr _unity_self, int layerIndex, int stateID).
 inline constexpr pm::sdk::EntryDesc Animator_HasState{.key = "Animator.HasState", .kind = pm::sdk::Kind::Icall,
-                                                      .name = "UnityEngine.Animator::HasState",
+                                                      .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                      .name = "UnityEngine.Animator::HasState_Injected",
                                                       .params = Animator_HasState_params};
 
 /// Whether the Animator is initialised: active, with a controller it has bound. Inferred: Unity's documented API.
-inline constexpr pm::sdk::EntryDesc Animator_get_isInitialized{.key = "Animator.get_isInitialized",
-                                                               .kind = pm::sdk::Kind::Icall,
-                                                               .name = "UnityEngine.Animator::get_isInitialized"};
+/// The build strips its extern; Unity 6000.0's own UnityEngine.AnimationModule declares
+/// get_isInitialized_Injected(IntPtr _unity_self).
+inline constexpr pm::sdk::EntryDesc Animator_get_isInitialized{
+    .key = "Animator.get_isInitialized", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "Animator", .name = "UnityEngine.Animator::get_isInitialized_Injected", .params = Animator_self};
 
 /// Rebinds the Animator to its model and controller: the engine function of Animator.Rebind(writeDefaultValues),
 /// whose managed method this build keeps private. An active Animator binds when it gets a controller; this binds one
-/// that did not. Inferred: Unity's documented API.
+/// that did not. Inferred: Unity's documented API; the extern's shape is in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_Rebind{.key = "Animator.Rebind", .kind = pm::sdk::Kind::Icall,
-                                                    .name = "UnityEngine.Animator::Rebind", .params = Animator_bool};
+                                                    .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                    .name = "UnityEngine.Animator::Rebind_Injected",
+                                                    .params = Animator_self_bool};
 
-inline constexpr const char* Animator_CrossFade_params[] = {"int", "float", "int", "float", "float"};
+inline constexpr const char* Animator_CrossFade_params[] = {"IntPtr", "int", "float", "int", "float", "float"};
 
-inline constexpr const char* Animator_out_Quaternion[] = {"out Quaternion"};
+inline constexpr const char* Animator_out_Quaternion[] = {"IntPtr", "out Quaternion"};
 
 /// The humanoid body's rotation in the world as the Animator last posed it, written to the Quaternion given: the engine
 /// function behind Animator.bodyRotation, whose managed body this build strips. Its forward is the way the body faces,
-/// whatever the clip turned it by. Inferred: Unity's documented API.
+/// whatever the clip turned it by. Inferred: Unity's documented API. The build strips its extern; Unity 6000.0's own
+/// UnityEngine.AnimationModule declares get_bodyRotationInternal_Injected(IntPtr _unity_self, out Quaternion ret).
 inline constexpr pm::sdk::EntryDesc Animator_get_bodyRotationInternal_Injected{
-    .key = "Animator.get_bodyRotationInternal_Injected", .kind = pm::sdk::Kind::Icall,
-    .name = "UnityEngine.Animator::get_bodyRotationInternal_Injected", .params = Animator_out_Quaternion};
+    .key = "Animator.get_bodyRotationInternal_Injected", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "Animator", .name = "UnityEngine.Animator::get_bodyRotationInternal_Injected",
+    .params = Animator_out_Quaternion};
 
 /// How far the Animator's clips turned the model's root over its last update (root motion): a turn-on-the-spot clip's
 /// own turn, when its root rotation is not baked into the pose. Only worked out while the Animator applies root motion
@@ -219,16 +239,21 @@ inline constexpr pm::sdk::EntryDesc Animator_get_deltaPosition{.key = "Animator.
 /// normalizedTransitionDuration, layer, normalizedTimeOffset, normalizedTransitionTime), the hash Animator.StringToHash of
 /// the state's name, the blend's length as a fraction of the playing state's length, the layer, where to start in the
 /// new state (0 to 1), and how far into the blend to begin (0). This build keeps only the hash overload's engine
-/// function; the fixed-time CrossFadeInFixedTime is stripped. Inferred: Unity's documented API.
+/// function; the fixed-time CrossFadeInFixedTime is stripped. Inferred: Unity's documented API; the extern's shape is
+/// in the build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_CrossFade{.key = "Animator.CrossFade", .kind = pm::sdk::Kind::Icall,
-                                                       .name = "UnityEngine.Animator::CrossFade",
+                                                       .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                       .name = "UnityEngine.Animator::CrossFade_Injected",
                                                        .params = Animator_CrossFade_params};
 
 /// Steps the Animator by a time in seconds now, outside the game's own update: the engine function of
 /// Animator.Update(deltaTime). With 0 it poses the model in the state it plays, without moving the state on, as
-/// Unity's documentation shows for sampling a pose. Inferred: Unity's documented API.
+/// Unity's documentation shows for sampling a pose. Inferred: Unity's documented API; the extern's shape is in the
+/// build's metadata.
 inline constexpr pm::sdk::EntryDesc Animator_Update{.key = "Animator.Update", .kind = pm::sdk::Kind::Icall,
-                                                    .name = "UnityEngine.Animator::Update", .params = Animator_float};
+                                                    .flags = pm::sdk::kStatic, .owner = "Animator",
+                                                    .name = "UnityEngine.Animator::Update_Injected",
+                                                    .params = Animator_self_float};
 
 /// The Transform of a humanoid bone of a humanoid Animator's model, or null when the avatar does not map it. Inferred:
 /// Unity's documented API.

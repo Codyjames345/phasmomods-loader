@@ -31,7 +31,7 @@ extern "C" {
 /// The host contract's minor version this header describes. Within a major version a host runs mods
 /// built for its own minor version or an older one.
 /// @since Contract 2.0
-#define PMMOD_API_MINOR 7u
+#define PMMOD_API_MINOR 8u
 /// Major in the high 16 bits, minor in the low 16. Version 1 (the first contract) had no minor.
 /// @since Contract 2.0
 #define PMMOD_API_VERSION ((PMMOD_API_MAJOR << 16) | PMMOD_API_MINOR)
@@ -380,6 +380,9 @@ struct PmHostApi {
   /// The game entry `key` names (its map key, e.g. "GhostAI.ChangeState"), or null when the map has
   /// no such entry, it did not resolve in this game build, or it is a GameAssembly export or a native
   /// site in UnityPlayer.dll (only the host may use one, so a mod that requires one is never started).
+  /// A PM_ENTRY_ICALL entry's code takes the arguments of the engine function's managed extern, a Unity
+  /// object, string, array or List as the managed one, in every contract: the host converts them to
+  /// what the running engine takes (sdk/api/game_api.h, Icall).
   /// @since Contract 2.0
   const PmGameEntry* (*game_entry)(const char* key);
   /// A MinHook detour on the method entry `key` names, not yet enabled (enable_hooks enables it).

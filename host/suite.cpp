@@ -32,6 +32,7 @@
 #include "game_map.h"
 #include "host_game.h"
 #include "hooks.h"
+#include "icall_bridge.h"
 #include "join_guard.h"
 #include "lobby_gate.h"
 #include "log.h"
@@ -685,7 +686,7 @@ void restart_mods_once(const std::vector<std::string>& ids) {
   steps.stopped = [] {
     steering::expire();
     hooks::rollback_to(g_modHooks);
-    steering::reset();  // the mods start afresh: a refused patch is tried once more
+    steering::reset();  // the mods start afresh: a refused detour is tried once more
     for (const mods::Mod& m : mods::installed())
       if (m.channel) hostnet::set_receiver(m.channel, nullptr);
     g_services.clear();
@@ -842,6 +843,13 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
     PM_LOG("suite: the local application-data folder is unavailable; set LOCALAPPDATA and restart the game");
     return false;
   }
+  // What the engine calls' bridges read a mod's managed arguments with (host/icall_bridge.h).
+  icall::Marshal marshal;
+  marshal.native_object = &gamemap::native_object;
+  marshal.span = &api_managed_span;
+  marshal.list = &api_managed_list;
+  marshal.unity_object = &api_unity_object;
+  icall::set_marshal(marshal);
   // Positional: a member added to PmHostApi after log_level fails this until it is given here too.
   static_assert(offsetof(PmHostApi, log_level) + sizeof(PmHostApi::log_level) == sizeof(PmHostApi),
                 "g_api lists every PmHostApi member");
@@ -944,7 +952,7 @@ void stop() {
   mods_panel::teardown();
   withdraw_content();
   if (g_agreed) mods::stop_all();
-  steering::expire();  // shutdown writes the site back from another thread, frames from now
+  steering::expire();  // shutdown takes the detour off with the other hooks; nothing steers from now
   g_agreed = false;
   g_content.clear();
   gamemap::forget_scene_facts();  // after the mods, which may still ask in their stop

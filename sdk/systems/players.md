@@ -75,15 +75,16 @@ Photon player. Methods marked *decoy* have no caller.
 | The Monkey Paw's wish (`MonkeyPaw.MakeWishNetworked`'s coroutine) | accepts a revive wish only while the count is above 0; otherwise the paw twitches and the use is kept |
 | `MonkeyPaw.ReviveWish` | revives the first dead player who is not the wisher |
 | `TarotCards.HighPriestess` | revives the first player dead and not dying; with none, sets its flag |
-| The Onryo's flames on `FireSource` | each dead player widens the master's roll in the flame's update by one, and lowers the bound of the flame's random wait by 20 |
+| The Onryo's flames on `FireSource` | each dead player widens the ghost's blow-out roll by one (`FireSource.RollGhostBlowOut`), so it passes more often, and takes 20 seconds off the top of the flame's random wait (`FireSource.ResetBlowOutWait`) |
 | `Player.RevivePlayer`'s coroutine | waits for its own player's mark, then revives them |
 
 `GameController.AmountOfDeadPlayers` has ten call sites, and three are live:
 
 - the wish's coroutine;
-- for the Onryo only, a roll in `FireSource`'s update on the master (`Random.Range(0, 3 + dead) != 0`). Which way
-  the roll's result turns the flame was not traced;
-- for the Onryo only, the flame's random wait, set from that update and from `FireSource.Extinguish`.
+- for the Onryo only, the ghost's blow-out roll on the master (`FireSource.RollGhostBlowOut`,
+  `Random.Range(0, 3 + dead) != 0`), which blows the flame out when it passes;
+- for the Onryo only, the flame's random wait (`FireSource.ResetBlowOutWait`), drawn from the flame's update, from
+  `FireSource.BlowOutFire` and from `FireSource.Extinguish`.
 
 The other seven sites are in decoys. A second dead count on `GameController`, which starts at the room's second
 spot, is reached only from decoys.
@@ -220,13 +221,12 @@ never sent: only the player's own client holds it. What every client does get is
 
 ## Moving the local player, and what blocks a player
 
-The game moves its own player with `LocalPlayer.TeleportPlayer` on PC (the training room's hunt does, and PCPlayer's
-`Teleport` calls it): it switches the rig's movement controller off (`LocalPlayer.characterController`, a
-`PhysicsCharacterController`), sets the rig's position and switches the controller on again. On VR, `VRPlayer.Teleport`
-sets the position of the player's own LocalPlayer, the same rig transform, without switching the controller off. The
-rig's transform need not be where the body stands, so a mod moving the body to a point moves the rig by the gap between
-them. Both act on this client only; no RPC is sent, and the position reaches other clients as any
-move does.
+The game moves its own player on PC with `LocalPlayer.SetPlayerPosition` (PCPlayer's `Teleport` calls it): it puts the
+rig's movement controller (`LocalPlayer.characterController`, a `PhysicsCharacterController`) at the point, its
+Rigidbody and its transform together, and leaves the controller switched as it was. On VR, `VRPlayer.Teleport` sets the
+position of the player's own LocalPlayer, the rig's transform. Neither need be where the body stands, so a mod moving the
+body to a point moves what the game's move sets by the gap between the body and that point (the controller on PC, the
+rig in VR). Both act on this client only; no RPC is sent, and the position reaches other clients as any move does.
 
 What blocks a player is the controller's own collision mask (`PhysicsCharacterController.collisionMask`), which its
 `Awake` works out from the Rigidbody's layer; what it stands on is `get_groundLayers`. Its capsule is
@@ -286,8 +286,9 @@ What a mod needs to animate an investigator's own body, as the Emotes mod does (
 - **How the body turns.** On PC the game's MouseLook turns the player's root by the mouse's sideways movement and the
   head camera (`LocalPlayer.camera`) by its up and down movement; `PCLook`, in LateUpdate, then bends the spine and head
   toward where the camera looks. The body's facing reaches other clients with the root's rotation.
-- **VR.** A VR player's investigator is a `VRPlayer`. Its `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK` are the IK
-  targets that follow the controllers.
+- **VR.** A VR player's investigator is a `VRPlayer`. Its body's IK is `VRPlayer.vrik`, Final IK's VR solver: each
+  arm's target (`IKSolverVR.leftArm` or `IKSolverVR.rightArm`, then `IKSolverVRArm.target`) is the Transform that hand
+  reaches for (inferred). Build 26953584 removed `VRPlayer.leftHandIK` and `rightHandIK` with its PlayStation VR code.
 
 ### Head-mounted gear
 

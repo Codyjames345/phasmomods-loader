@@ -223,7 +223,9 @@ class Resolver {
     Result& r = out_.results[i];
     if (index_.at(d.key) != i) return missing(r, "duplicate key");
     if (blocked(d, r)) return;
-    if (d.kind == Kind::Icall || d.kind == Kind::Export) return resolve_by_name_outside_metadata(d, r);
+    if ((d.flags & kCallTarget) && d.kind != Kind::NativeSite) return missing(r, "a call target is a native site rule");
+    if (d.kind == Kind::Icall) return resolve_icall_declaration(d, r);
+    if (d.kind == Kind::Export) return resolve_by_name_outside_metadata(d, r);
     if (d.kind == Kind::Scene || d.kind == Kind::Layer || d.kind == Kind::AnimatorParam ||
         d.kind == Kind::ShaderProperty)
       return check_scene_fact(d, r);
@@ -252,11 +254,11 @@ class Resolver {
         continue;
       }
       if (fact.is == Fact::Is::IsNot) {
-        if (d.kind != Kind::Field) return missing(r, "an IsNot fact applies to a field");
+        if (d.kind != Kind::Field && d.kind != Kind::Method)
+          return missing(r, "an IsNot fact applies to a field or a method");
         const EntryDesc* other = fact.method ? entries_[index_.at(fact.method)] : nullptr;
-        if (!other || other->kind != Kind::Field || !other->owner || !d.owner ||
-            std::string_view(other->owner) != d.owner)
-          return missing(r, "an IsNot fact names a field entry of the same owner");
+        if (!other || other->kind != d.kind || !other->owner || !d.owner || std::string_view(other->owner) != d.owner)
+          return missing(r, std::format("an IsNot fact names a {} entry of the same owner", kind_name(d.kind)));
         if (fact.negate) return missing(r, "a negated IsNot fact is not supported");
         continue;
       }
@@ -805,29 +807,44 @@ class Resolver {
       why = std::format("the code of {} could not be fully read for its {} fact", whose, fact_name(fact.is));
       return Verdict::Unread;
     };
-    // Called: a call or jump to the candidate in any other method of its type. One found decides;
-    // none found decides only when every other method of the type was read in full.
+    // Called: a call or jump to the candidate in any other method of its type or of a type nested in it (a
+    // coroutine's MoveNext, a lambda's closure). One found decides; none found decides only when every one of
+    // those methods was read in full.
     if (fact.is == Fact::Is::Called) {
       const uint64_t rva = type.methods[c.member].rva;
+      const auto within = [&](int t) {
+        for (int depth = 0; t >= 0 && depth < 16; t = model_.types[t].declaring, ++depth)
+          if (t == c.type) return true;
+        return false;
+      };
       std::string unread;
-      for (size_t m = 0; m < type.methods.size(); ++m) {
-        const uint64_t other = type.methods[m].rva;
-        if (static_cast<int>(m) == c.member || other == 0 || other == rva) continue;
-        const CodeFacts* code = readable(other) ? code_at(other) : leaf_at(other);
-        if (!code || !code->complete) {
-          if (unread.empty()) unread = type.methods[m].name;
-          continue;
+      for (size_t t = 0; t < model_.types.size(); ++t) {
+        if (!within(static_cast<int>(t))) continue;
+        const ModelType& owner = model_.types[t];
+        for (size_t m = 0; m < owner.methods.size(); ++m) {
+          const uint64_t other = owner.methods[m].rva;
+          if ((static_cast<int>(t) == c.type && static_cast<int>(m) == c.member) || other == 0 || other == rva)
+            continue;
+          const CodeFacts* code = readable(other) ? code_at(other) : leaf_at(other);
+          if (!code || !code->complete) {
+            if (unread.empty()) unread = owner.methods[m].name;
+            continue;
+          }
+          const std::vector<uint64_t>& targets = code->callTargets;
+          if (std::find(targets.begin(), targets.end(), rva) != targets.end()) return Verdict::Yes;
         }
-        const std::vector<uint64_t>& targets = code->callTargets;
-        if (std::find(targets.begin(), targets.end(), rva) != targets.end()) return Verdict::Yes;
       }
       return unread.empty() ? Verdict::No : unreadable(unread);
     }
-    // IsNot: the candidate is not the field the other entry resolved to. It reads no code. An entry that
-    // did not resolve blocks this one before any fact runs, as every entry a fact names does.
+    // IsNot: the candidate is not the field or method the other entry resolved to (a method by its code, so an
+    // alias at the same RVA is it too). It reads no code. An entry that did not resolve blocks this one before any
+    // fact runs, as every entry a fact names does.
     if (fact.is == Fact::Is::IsNot) {
       const Result& other = result_of(fact.method);
-      return other.type == c.type && other.member == c.member ? Verdict::No : Verdict::Yes;
+      if (other.type != c.type) return Verdict::Yes;
+      const bool method = entries_[index_.at(fact.method)]->kind == Kind::Method;
+      const bool same = other.member == c.member || (method && type.methods[c.member].rva == other.rva);
+      return same ? Verdict::No : Verdict::Yes;
     }
     // Compares: the candidate's own code, read in full, holds a cmp with the enum value's number.
     // A leaf the exception table does not list is read for its calls only, so it cannot decide.
@@ -1056,22 +1073,80 @@ class Resolver {
     r.rva = at;
   }
 
-  // An icall, through the running runtime, or an export, from the image's export table: found by
-  // its name alone, with no owner, shape or facts.
+  // An icall, "Namespace.Class::Method": the owner's metadata must declare the managed extern behind it, a method of
+  // that name, static or not as the entry is, with exactly the entry's params (none when it lists none) and the
+  // entry's return type when it names one. The
+  // engine's generated bindings change an icall's arguments under the same name (Unity 6 passes the object's native
+  // pointer, and a string as a span), so the declaration is what proves how it is called. Only the running runtime
+  // has the code: with `icalls` it is looked up here, and without, the entry waits for resolve_icall.
+  void resolve_icall_declaration(const EntryDesc& d, Result& r) {
+    if (!d.name) return missing(r, "an icall entry needs its name");
+    if (!d.facts.empty() || d.pattern || d.within)
+      return missing(r, "an icall entry is found by its owner's declaration alone");
+    const std::string_view full = d.name;
+    const size_t separator = full.find("::");
+    if (separator == std::string_view::npos || full.find('(') != std::string_view::npos)
+      return missing(r, "an icall's name is Namespace.Class::Method");
+    // A build can strip a whole engine class (this game's AssetBundle): such an icall has no owner to declare it.
+    if (!d.owner) return accept_icall(d, r, -1, -1, true);
+    if (entries_[index_.at(d.owner)]->kind != Kind::Type)
+      return missing(r, std::format("owner {} is not a type entry", d.owner));
+    const int owner = result_of(d.owner).type;
+    const ModelType& type = model_.types[owner];
+    const std::string qualified = type.ns.empty() ? type.name : type.ns + "." + type.name;
+    if (type.declaring >= 0 || full.substr(0, separator) != qualified)
+      return missing(r, std::format("the icall {} is not one of {}", d.name, qualified));
+    const std::string_view name = full.substr(separator + 2);
+    const bool wantStatic = (d.flags & kStatic) != 0;
+    std::vector<int> declared;
+    bool named = false;
+    for (size_t m = 0; m < type.methods.size(); ++m) {
+      const ModelMethod& method = type.methods[m];
+      if (method.name != name) continue;
+      named = true;
+      if (method.isStatic != wantStatic || method.params.size() != d.params.size()) continue;
+      Candidate c{.type = owner, .member = static_cast<int>(m)};
+      // A return type, where the entry names one: Unity 6 returns an engine object as an IntPtr GC handle.
+      bool same = !d.type || type_matches(d.type, method.ret, method.retIndex, c);
+      for (size_t p = 0; p < d.params.size() && same; ++p)
+        same = type_matches(d.params[p], method.params[p], p < method.paramIndex.size() ? method.paramIndex[p] : -1, c);
+      if (same && c.unsure.empty()) declared.push_back(static_cast<int>(m));
+    }
+    // A build strips the externs its own code never calls: with no declaration of the name at all, the shape is
+    // not provable here and the entry says so (Result::undeclared). Any declaration of the name must match.
+    if (named && declared.size() != 1) {
+      std::string params;
+      for (const char* p : d.params) params += (params.empty() ? "" : ", ") + std::string(p);
+      return missing(r, std::format("{} declares no {} {}{}({}){}", qualified, wantStatic ? "static" : "instance",
+                                    d.type ? std::string(d.type) + " " : std::string(), name, params,
+                                    declared.empty() ? "" : " that only one declaration matches"));
+    }
+    accept_icall(d, r, owner, named ? declared.front() : -1, !named);
+  }
+
+  // An icall whose declaration was proven (or cannot be, `undeclared`): its code from the running runtime when there
+  // is one, and otherwise it waits for resolve_icall.
+  void accept_icall(const EntryDesc& d, Result& r, int owner, int member, bool undeclared) const {
+    r.undeclared = undeclared;
+    r.type = owner;
+    r.member = member;
+    r.currentName = d.name;
+    if (!icalls_) return missing(r, std::string(kCheckedAtStartup));
+    const void* code = icalls_(d.name);
+    if (!code) return missing(r, std::format("the runtime has no icall {}", d.name));
+    r.address = reinterpret_cast<uintptr_t>(code);
+    r.status = Status::Resolved;
+    r.detail.clear();
+  }
+
+  // An export, from the image's export table: found by its name alone, with no owner, shape or facts.
   void resolve_by_name_outside_metadata(const EntryDesc& d, Result& r) const {
     if (!d.name) return missing(r, std::format("an {} entry needs its name", kind_name(d.kind)));
     if (d.owner || !d.facts.empty() || d.pattern)
       return missing(r, std::format("an {} entry is found by its name alone", kind_name(d.kind)));
-    if (d.kind == Kind::Icall) {
-      if (!icalls_) return missing(r, std::string(kCheckedAtStartup));
-      const void* code = icalls_(d.name);
-      if (!code) return missing(r, std::format("the runtime has no icall {}", d.name));
-      r.address = reinterpret_cast<uintptr_t>(code);
-    } else {
-      if (!image_) return missing(r, "no code image");
-      r.rva = image_->exported(d.name);
-      if (r.rva == 0) return missing(r, std::format("the image exports no {}", d.name));
-    }
+    if (!image_) return missing(r, "no code image");
+    r.rva = image_->exported(d.name);
+    if (r.rva == 0) return missing(r, std::format("the image exports no {}", d.name));
     r.status = Status::Resolved;
     r.currentName = d.name;
   }
@@ -1128,7 +1203,24 @@ class Resolver {
       return;
     }
     r.status = Status::Resolved;
-    r.rva = matches.front() + d.patternOffset;
+    if (!(d.flags & kCallTarget)) {
+      r.rva = matches.front() + d.patternOffset;
+      return;
+    }
+    // A call target: the entry is the function the call at patternOffset jumps to. The pattern pins the
+    // call's opcode at that offset, and its rel32 is read from the matched bytes, so neither the call's nor
+    // the function's address is a constant in the map.
+    const uint64_t call = matches.front() + static_cast<uint64_t>(d.patternOffset);
+    if ((*pattern)[static_cast<size_t>(d.patternOffset)] != 0xE8)
+      return missing(r, std::format("the call-target pattern holds no E8 at its offset {}", d.patternOffset));
+    if (static_cast<size_t>(d.patternOffset) + 5 > pattern->size())
+      return missing(r, std::format("the call at the pattern's offset {} does not fit inside the pattern", d.patternOffset));
+    int32_t rel32 = 0;
+    std::memcpy(&rel32, code.data() + (call + 1 - start), sizeof rel32);
+    const uint64_t target = call + 5 + static_cast<uint64_t>(static_cast<int64_t>(rel32));  // it may jump back
+    if (target < start || target >= start + code.size())
+      return missing(r, std::format("the call at {:#x} targets {:#x}, outside {}", call, target, within));
+    r.rva = target;
   }
 
   // A Scene, Layer, AnimatorParam or ShaderProperty entry: a fact of the scene and asset files, which
@@ -1330,6 +1422,20 @@ std::vector<std::string> present_assemblies(std::span<const EntryDesc* const> en
 Resolution resolve(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
                    const IcallLookup& icalls, const CodeImage* unityPlayer) {
   return Resolver(entries, model, image, icalls, unityPlayer).run();
+}
+
+Result resolve_icall(const Result& checked, const IcallLookup& icalls) {
+  Result r = checked;
+  if (!checked_at_startup(checked) || !icalls) return r;
+  const void* code = icalls(checked.desc->name);
+  if (!code) {
+    r.detail = std::format("the runtime has no icall {}", checked.desc->name);
+    return r;
+  }
+  r.address = reinterpret_cast<uintptr_t>(code);
+  r.status = Status::Resolved;
+  r.detail.clear();
+  return r;
 }
 
 }  // namespace pm::sdk

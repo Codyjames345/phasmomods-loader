@@ -77,6 +77,48 @@ size_t api_string_utf8(const void* str, char* out, size_t size) {
     return il2cpp::to_utf8(static_cast<const il2cpp::String*>(str), out, size);
   });
 }
+bool api_managed_span(const void* obj, const void** begin, int32_t* length) {
+  if (begin) *begin = nullptr;
+  if (length) *length = 0;
+  return host::contained("suite", "reading a span", false, [&] {
+    static std::atomic<bool> refused{false};
+    if (!obj) return true;
+    if (il2cpp::is_string(obj)) {
+      const auto* s = static_cast<const il2cpp::String*>(obj);
+      if (begin) *begin = s->chars;
+      if (length) *length = s->length;
+      return true;
+    }
+    if (!il2cpp::is_value_array(obj))
+      return refuse_once(refused, "managed_span", "a System.String or an array of a value type");
+    auto* a = static_cast<il2cpp::Array*>(const_cast<void*>(obj));
+    if (begin) *begin = a->data<char>();
+    if (length) *length = static_cast<int32_t>(a->max_length);
+    return true;
+  });
+}
+bool api_managed_list(const void* list, const void** data, int32_t* capacity, int32_t* count) {
+  if (data) *data = nullptr;
+  if (capacity) *capacity = 0;
+  if (count) *count = 0;
+  return host::contained("suite", "reading a list", false, [&] {
+    static std::atomic<bool> refused{false};
+    if (!list) return true;
+    const auto* l = il2cpp::is_list(list) ? static_cast<const il2cpp::List*>(list) : nullptr;
+    if (!l || !l->items || !il2cpp::is_value_array(l->items))
+      return refuse_once(refused, "managed_list", "a System.Collections.Generic.List of a value type");
+    // As the engine's own bindings fill a BlittableListWrapper (ParticleSystem.SetCustomParticleData, decompiled on
+    // 6000.0.71f1): the backing array's first element, or null when it is empty, its length, and the list's Count.
+    if (data) *data = l->items->max_length ? l->items->data<char>() : nullptr;
+    if (capacity) *capacity = static_cast<int32_t>(l->items->max_length);
+    if (count) *count = l->size;
+    return true;
+  });
+}
+void* api_unity_object(intptr_t handle) {
+  return host::contained("suite", "reading an engine object", static_cast<void*>(nullptr),
+                         [&] { return il2cpp::engine_object(handle); });
+}
 size_t api_array_length(const void* arr) {
   return host::contained("suite", "reading an array", size_t{0}, [&]() -> size_t {
     return arr && array_given(arr, "array_length") ? static_cast<const il2cpp::Array*>(arr)->max_length : 0;

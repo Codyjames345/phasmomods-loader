@@ -112,11 +112,6 @@ void detour_ouija(api::Original<phasmo::OuijaBoard::PlayMessageSequence> origina
   raise(std::move(a));
 }
 
-void detour_name(api::Original<phasmo::PhraseListenerController::NetworkedReaction> original, void* self) {
-  original(self);
-  raise_at(perceive::kName, nullptr);
-}
-
 void box(void* self) { raise_at(perceive::kSpiritBox, self); }
 void detour_box_location(api::Original<EVPRecorder::PlayLocationSound> original, void* self, int32_t a, int32_t b) {
   original(self, a, b);
@@ -132,8 +127,8 @@ void detour_box_difficulty(api::Original<EVPRecorder::PlayDifficultySound> origi
   box(self);
 }
 
-void detour_salt(api::Original<phasmo::SaltSpot::SyncSalt> original, void* self, void* info) {
-  original(self, info);
+void detour_salt(api::Original<phasmo::SaltSpot::SyncSalt> original, void* self, int32_t galluState, void* info) {
+  original(self, galluState, info);
   // The game's own checks (a Wraith never steps in salt) decide; the flattened pile shows it did.
   void* flat = self ? phasmo::SaltSpot::flatSalt.get(self) : nullptr;
   if (flat && game::alive(flat) && game::active_self(flat)) raise_at(perceive::kSalt, self);
@@ -175,7 +170,6 @@ bool create_hooks() {
          api::hook<phasmo::TarotCards::ChangeState>(&detour_tarot, nullptr, kCanonical) &&
          api::hook<phasmo::VoodooDoll::NetworkedUse>(&detour_voodoo, nullptr, kCanonical) &&
          api::hook<phasmo::MonkeyPaw::MakeWishNetworked>(&detour_wish, nullptr, kCanonical) &&
-         api::hook<phasmo::PhraseListenerController::NetworkedReaction>(&detour_name, nullptr, kCanonical) &&
          api::hook<EVPRecorder::PlayLocationSound>(&detour_box_location, nullptr, kCanonical) &&
          api::hook<EVPRecorder::PlayAboutSound>(&detour_box_about, nullptr, kCanonical) &&
          api::hook<EVPRecorder::PlayDifficultySound>(&detour_box_difficulty, nullptr, kCanonical) &&

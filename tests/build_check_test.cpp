@@ -137,24 +137,28 @@ void game_files(const fs::path& data, const std::string& engine, uint32_t magic,
 void engine_versions_read_from_the_game_files(const fs::path& root) {
   constexpr uint32_t kMagic = pm::engine::kMetadataMagic;
   const fs::path data = root / L"versions";
-  game_files(data, "2022.3.40f1", kMagic, 31);
+  game_files(data, "6000.0.71f1", kMagic, 31);
   pm::engine::Versions v = pm::engine::read(data);
-  CHECK(v.engine == "2022.3.40f1" && v.metadata == 31 && pm::engine::known(v));
+  CHECK(v.engine == "6000.0.71f1" && v.metadata == 31 && pm::engine::known(v));
+  game_files(data, "6000.0.23f1", kMagic, 31);  // another patch on the same branch keeps the layouts
+  CHECK(pm::engine::known(pm::engine::read(data)));
 
-  game_files(data, "6000.0.23f1", kMagic, 31);
+  game_files(data, "2022.3.40f1", kMagic, 31);  // the engine the game left
   v = pm::engine::read(data);
-  CHECK(v.engine == "6000.0.23f1" && !pm::engine::known(v));
-  game_files(data, "2022.3.40f1", kMagic, 32);
+  CHECK(v.engine == "2022.3.40f1" && !pm::engine::known(v));
+  game_files(data, "6000.1.2f1", kMagic, 31);
+  CHECK(!pm::engine::known(pm::engine::read(data)));
+  game_files(data, "6000.0.71f1", kMagic, 32);
   CHECK(!pm::engine::known(pm::engine::read(data)));
 
   // Another header's format, another file's magic, and a version that does not read as one.
-  game_files(data, "2022.3.40f1", kMagic, 31, 21);
+  game_files(data, "6000.0.71f1", kMagic, 31, 21);
   v = pm::engine::read(data);
   CHECK(v.engine.empty() && v.metadata == 31 && !pm::engine::known(v));
-  game_files(data, "2022.3.40f1", kMagic + 1, 31);
+  game_files(data, "6000.0.71f1", kMagic + 1, 31);
   v = pm::engine::read(data);
-  CHECK(v.engine == "2022.3.40f1" && v.metadata == -1 && !pm::engine::known(v));
-  game_files(data, "2022.3 <b>", kMagic, 31);
+  CHECK(v.engine == "6000.0.71f1" && v.metadata == -1 && !pm::engine::known(v));
+  game_files(data, "6000.0 <b>", kMagic, 31);
   CHECK(pm::engine::read(data).engine.empty());
   game_files(data, std::string(40, '2'), kMagic, 31);  // no end within what a version can be
   CHECK(pm::engine::read(data).engine.empty());
@@ -166,7 +170,7 @@ void engine_versions_read_from_the_game_files(const fs::path& root) {
   CHECK(v.engine.empty() && v.metadata == -1);
   v = pm::engine::read(root / L"no-such-folder");
   CHECK(v.engine.empty() && v.metadata == -1 && !pm::engine::known(v));
-  CHECK(pm::engine::known({"2022.3.40f1", 31}) && !pm::engine::known({}));
+  CHECK(pm::engine::known({"6000.0.71f1", 31}) && !pm::engine::known({"2022.3.40f1", 31}) && !pm::engine::known({}));
   // This test program has no data folder beside it: the host's own read answers unknown and throws nothing.
   CHECK(!pm::engine::known(pm::build::running_versions()));
 }

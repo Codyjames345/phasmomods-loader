@@ -726,11 +726,17 @@ inline constexpr pm::sdk::EntryDesc JournalRigController_SelectTab{
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "JournalRigController", .name = "SelectTab",
     .params = Journal_GameObject};
 
-/// Hides the book (true) or shows it, with its Animator's culling. Decompiled.
+inline constexpr const char* JournalRigController_HideJournal_params[] = {"bool", "bool"};
+
+/// Hides the book (`hidden` true) or shows it: it records the choice in the rig's second bool, sets its
+/// Animator's culling, switches `journalMeshObject` and the rig's journal and pause menu tab objects off
+/// or on, and when shown refreshes the tabs (UpdateJournalTabs). With its second bool (false by default in
+/// the game's declaration, added in build 26953584) it also switches the GameObject of the rig's
+/// JournalController off or on. Decompiled.
 inline constexpr pm::sdk::EntryDesc JournalRigController_HideJournal{
     .key = "JournalRigController.HideJournal", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "JournalRigController", .name = "HideJournal",
-    .params = Journal_bool};
+    .params = JournalRigController_HideJournal_params};
 
 /// The pause menu's list of the room's players (Assembly-CSharp, global namespace). Inferred: from the
 /// class dump.
@@ -888,8 +894,10 @@ struct JournalRigController {
       UpdateJournalTabs{};
   /// SelectTab(rig, tabGameObject). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::JournalRigController_SelectTab, void(pm::api::Ref<pm::map::JournalRigController>, pm::api::Ref<pm::map::GameObject>)> SelectTab{};
-  /// HideJournal(rig, hidden). Unresolved: does nothing.
-  static constexpr pm::api::Method<pm::map::JournalRigController_HideJournal, void(pm::api::Ref<pm::map::JournalRigController>, bool)> HideJournal{};
+  /// HideJournal(rig, hidden, alsoController): alsoController switches the rig's JournalController's
+  /// GameObject too; pass false for the book alone. Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::JournalRigController_HideJournal, void(pm::api::Ref<pm::map::JournalRigController>, bool, bool)>
+      HideJournal{};
 };
 
 /// The pause menu's player list. `list` below is the PlayersList.

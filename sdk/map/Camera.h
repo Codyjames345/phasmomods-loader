@@ -72,11 +72,20 @@ inline constexpr pm::sdk::EntryDesc Camera_ViewportPointToRay{
     .key = "Camera.ViewportPointToRay", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kOptional, .owner = "Camera",
     .name = "ViewportPointToRay", .params = Camera_Vector3};
 
-/// Where a world point lies in the camera's viewport: x and y 0 to 1 from the bottom left, z in metres
-/// in front of the camera. The overload without an eye. Optional. Inferred: Unity's documented API.
+inline constexpr const char* Camera_WorldToViewportPoint_params[] = {"IntPtr", "in Vector3", "MonoOrStereoscopicEye",
+                                                                    "out Vector3"};
+
+/// Where a world point lies in the camera's viewport, written to the Vector3 its last argument points at: x and y 0 to
+/// 1 from the bottom left, z in metres in front of the camera. The engine function behind Camera.WorldToViewportPoint,
+/// WorldToViewportPoint_Injected(IntPtr _unity_self, in Vector3 position, MonoOrStereoscopicEye eye, out Vector3 ret);
+/// the eye is 2 (Mono, the dump's Camera.MonoOrStereoscopicEye) for the camera's own eye, which Unity 6000.0's overload
+/// without one passes (its IL). Static. Optional. Inferred: Unity's documented API; Unity 6000.0's own
+/// UnityEngine.CoreModule declares it.
+/// Game build 26953584 strips the managed method, as its own code never calls it.
 inline constexpr pm::sdk::EntryDesc Camera_WorldToViewportPoint{
-    .key = "Camera.WorldToViewportPoint", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kOptional,
-    .owner = "Camera", .name = "WorldToViewportPoint", .params = Camera_Vector3};
+    .key = "Camera.WorldToViewportPoint", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic | pm::sdk::kOptional,
+    .owner = "Camera", .name = "UnityEngine.Camera::WorldToViewportPoint_Injected",
+    .params = Camera_WorldToViewportPoint_params};
 
 /// The camera's vertical field of view, in degrees. Inferred: Unity's documented property getter.
 inline constexpr pm::sdk::EntryDesc Camera_get_fieldOfView{
@@ -86,13 +95,16 @@ inline constexpr pm::sdk::EntryDesc Camera_get_fieldOfView{
 inline constexpr pm::sdk::EntryDesc Camera_get_aspect{.key = "Camera.get_aspect", .kind = pm::sdk::Kind::Method,
                                                       .owner = "Camera", .name = "get_aspect"};
 
-inline constexpr const char* Camera_Camera[] = {"Camera"};
+inline constexpr const char* Camera_CopyFrom_params[] = {"IntPtr", "IntPtr"};
 
 /// Copies every setting of another camera onto this one (field of view, clip planes, culling mask, depth, target,
 /// clear flags) and moves this one to the other's place: the engine function behind Camera.CopyFrom. Inferred: Unity's
-/// documented API.
+/// documented API. The build strips its extern; Unity 6000.0's own UnityEngine.CoreModule declares
+/// CopyFrom_Injected(IntPtr _unity_self, IntPtr other), both cameras by their native pointers.
 inline constexpr pm::sdk::EntryDesc Camera_CopyFrom{.key = "Camera.CopyFrom", .kind = pm::sdk::Kind::Icall,
-                                                    .name = "UnityEngine.Camera::CopyFrom", .params = Camera_Camera};
+                                                    .flags = pm::sdk::kStatic, .owner = "Camera",
+                                                    .name = "UnityEngine.Camera::CopyFrom_Injected",
+                                                    .params = Camera_CopyFrom_params};
 
 }  // namespace pm::map
 
@@ -143,9 +155,11 @@ struct Camera {
   static constexpr pm::api::Method<pm::map::Camera_get_targetTexture, pm::api::Ref<pm::map::RenderTexture>(pm::api::Ref<pm::map::Camera>)> get_targetTexture{};
   /// The ray through a viewport point: ViewportPointToRay(camera, point). Optional. Unresolved: all zero.
   static constexpr pm::api::Method<pm::map::Camera_ViewportPointToRay, Ray(pm::api::Ref<pm::map::Camera>, Vector3)> ViewportPointToRay{};
-  /// Where `world` lies in the viewport: WorldToViewportPoint(camera, world). Optional. Unresolved: all
-  /// zero.
-  static constexpr pm::api::Method<pm::map::Camera_WorldToViewportPoint, Vector3(pm::api::Ref<pm::map::Camera>, Vector3)>
+  /// Where `*world` lies in the viewport, written to `*out`: WorldToViewportPoint(camera, &world, 2, &out), where 2 is
+  /// the camera's own eye (Mono). Main thread. Optional. A null or destroyed camera, or unresolved: does nothing.
+  /// @since SDK 2.8 an icall taking the eye and writing the result; before, WorldToViewportPoint(camera, world)
+  ///   returned it.
+  static constexpr pm::api::Icall<pm::map::Camera_WorldToViewportPoint, void(pm::api::Object, Vector3*, int32_t, Vector3*)>
       WorldToViewportPoint{};
   /// get_fieldOfView(camera): its vertical field of view in degrees. Unresolved: 0.
   static constexpr pm::api::Method<pm::map::Camera_get_fieldOfView, float(pm::api::Ref<pm::map::Camera>)> get_fieldOfView{};

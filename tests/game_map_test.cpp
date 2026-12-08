@@ -256,34 +256,55 @@ void entry_without_code_has_no_address() {
 }
 
 // The worker never asks the runtime for an icall: its table is unlocked and the engine's registration
-// is not known to be done. At activation, on the main thread, each icall is resolved and published;
-// one the runtime does not answer then is logged as missing, once.
+// is not known to be done. At activation, on the main thread, each icall whose declaration the worker
+// proved (or that has no owner to declare it, as AssetBundle's) is resolved and published; one the
+// runtime does not answer then is logged as missing, once. This fake runtime has no classes, so only
+// the owner-less icalls wait: an owned one is missing with its owner (sdk_resolver_test proves them).
 void icall_resolves_at_activation() {
-  // Every icall entry of the map, in its order.
+  // Every icall entry of the map with no owner, in its order.
   std::vector<std::string> icalls;
   for (const EntryDesc* d : pm::map::kAllEntries)
-    if (d->kind == Kind::Icall) icalls.emplace_back(d->name);
+    if (d->kind == Kind::Icall && !d->owner) icalls.emplace_back(d->name);
+  CHECK(!icalls.empty());
   const std::string count = std::to_string(icalls.size());
+  const char* const key = pm::map::AssetBundle_LoadFromFile.key;
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
   CHECK(icallsAsked.empty());
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == nullptr);
-  CHECK(!logged("Animator.SetBoolID"));  // not final yet
+  CHECK(pm::gamemap::entry(key) == nullptr);
+  CHECK(!logged(key));  // not final yet
 
-  int setBoolID = 0;
-  icallAnswer = &setBoolID;
+  // This fake runtime has no Object.m_CachedPtr, so an icall whose bridge passes a Unity object stays missing: its call
+  // could never be made. The rest resolve.
+  size_t usable = 0;
+  const EntryDesc* needsObject = nullptr;
+  for (const EntryDesc* d : pm::map::kAllEntries) {
+    if (d->kind != Kind::Icall || d->owner) continue;
+    if (pm::icall::needs_bridge(*d) && pm::icall::takes_native_object(*d)) needsObject = d;
+    else ++usable;
+  }
+  int loadFromFile = 0;
+  icallAnswer = &loadFromFile;
   pm::gamemap::resolve_icalls();
   CHECK(icallsAsked == icalls);
-  const PmGameEntry* e = pm::gamemap::entry("Animator.SetBoolID");
-  CHECK(e && e->kind == PM_ENTRY_ICALL && e->code == &setBoolID && !e->method);
-  CHECK(pm::gamemap::result("Animator.SetBoolID")->status == Status::Resolved);
-  CHECK(logged(("game map: " + count + "/" + count + " icalls resolved on the main thread").c_str()));
+  const PmGameEntry* e = pm::gamemap::entry(key);
+  // LoadFromFile_Internal_Injected takes its path as a span and returns a GC handle: a mod calls its bridge.
+  CHECK(e && e->kind == PM_ENTRY_ICALL && !e->method);
+  CHECK(e && e->code && e->code != &loadFromFile);
+  CHECK(e && e->code == pm::icall::bridge<pm::map::AssetBundle_LoadFromFile>(&loadFromFile));
+  CHECK(pm::gamemap::result(key)->status == Status::Resolved);
+  CHECK(logged(("game map: " + std::to_string(usable) + "/" + count + " icalls resolved on the main thread").c_str()));
+  CHECK(needsObject);
+  if (needsObject) {
+    CHECK(pm::gamemap::entry(needsObject->key) == nullptr);
+    CHECK(logged((std::string("game map: MISSING ") + needsObject->key + " (Object.m_CachedPtr unresolved)").c_str()));
+  }
 
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
   pm::gamemap::resolve_icalls();  // the runtime does not answer
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == nullptr);
-  CHECK(count_logged("game map: MISSING Animator.SetBoolID") == 1);
+  CHECK(pm::gamemap::entry(key) == nullptr);
+  CHECK(count_logged((std::string("game map: MISSING ") + key).c_str()) == 1);
   CHECK(logged(("game map: 0/" + count + " icalls resolved on the main thread").c_str()));
 }
 
@@ -462,11 +483,13 @@ void within_field_is_published_and_read() {
 void publish_twice_is_refused() {
   reset();
   CHECK(pm::gamemap::resolve(module(), nullptr, nullptr, 60000));
-  int setBoolID = 0;
-  icallAnswer = &setBoolID;
+  int loadFromFile = 0;
+  icallAnswer = &loadFromFile;
   pm::gamemap::resolve_icalls();
-  const PmGameEntry* const kept = pm::gamemap::entry("Animator.SetBoolID");
-  CHECK(kept && kept->code == &setBoolID);
+  const char* const key = pm::map::AssetBundle_LoadFromFile.key;  // an icall this fake runtime can resolve
+  const PmGameEntry* const kept = pm::gamemap::entry(key);
+  void* const code = kept ? kept->code : nullptr;
+  CHECK(code != nullptr);
 
   messages.clear();
   icallAnswer = nullptr;
@@ -475,7 +498,7 @@ void publish_twice_is_refused() {
   CHECK(classesRead == 4600);  // nothing was read again
   CHECK(!pm::gamemap::publish(0x20000));
   CHECK(count_logged("game map: already published; a second publish is refused") == 1);
-  CHECK(pm::gamemap::entry("Animator.SetBoolID") == kept && kept->code == &setBoolID);
+  CHECK(kept && pm::gamemap::entry(key) == kept && kept->code == code);
 }
 
 // A scene engine whose NameToLayer knows one layer, `g_layerName` at 11, and whose PropertyToID gives a
@@ -604,7 +627,7 @@ std::vector<uint8_t> bytes_of(std::string_view pattern) {
 // native site stays missing, saying so.
 void native_sites_resolve_over_unity_player() {
   ImageBuilder b;
-  b.function(0x2000, bytes_of(pm::map::UnityPlayer_SteerSite.pattern));
+  b.function(0x2000, bytes_of(pm::map::UnityPlayer_SteerPositionField.pattern));
   b.function(0x3000, bytes_of(pm::map::UnityPlayer_GetInternalAgent.pattern));
   const std::vector<uint8_t> image = b.build();
   auto* const loaded =
@@ -616,22 +639,28 @@ void native_sites_resolve_over_unity_player() {
   CHECK(VirtualProtect(loaded, image.size(), PAGE_EXECUTE_READ, &old));
   reset();
   CHECK(pm::gamemap::resolve(module(), loaded, nullptr, 60000));
-  const PmGameEntry* steer = pm::gamemap::entry("UnityPlayer.SteerSite");
-  CHECK(steer && steer->kind == PM_ENTRY_NATIVE_SITE && steer->code == loaded + 0x2000);
-  CHECK(pm::api::host_only::game_entry("UnityPlayer.SteerSite") == steer);
+  // The call-target entry reads its own address from the matched bytes: with the rel32 wildcarded to 0
+  // the pinned call jumps to the byte after itself, still inside the image, so that is what resolves.
+  const PmGameEntry* lea = pm::gamemap::entry("UnityPlayer.SteerPositionField");
+  CHECK(lea && lea->kind == PM_ENTRY_NATIVE_SITE && lea->code == loaded + 0x2010);  // the lea, at patternOffset
+  const PmGameEntry* fn = pm::gamemap::entry("UnityPlayer.SteerDirectionCall");
+  CHECK(fn && fn->kind == PM_ENTRY_NATIVE_SITE && fn->code == loaded + 0x2021);  // the call at patternOffset, plus 5
+  CHECK(pm::api::host_only::game_entry("UnityPlayer.SteerDirectionCall") == fn);
   const PmGameEntry* agent = pm::gamemap::entry("UnityPlayer.NavMeshAgent.GetInternalAgent");
   CHECK(agent && agent->kind == PM_ENTRY_NATIVE_SITE && agent->code == loaded + 0x3000);
   // Only the host acts on a native site: the host contract never gives one to a mod, as with an export.
-  CHECK(pm::gamemap::mod_entry("UnityPlayer.SteerSite") == nullptr);
+  CHECK(pm::gamemap::mod_entry("UnityPlayer.SteerDirectionCall") == nullptr);
   CHECK(pm::gamemap::mod_entry("UnityPlayer.NavMeshAgent.GetInternalAgent") == nullptr);
-  CHECK(logged(std::format("game map: 2/{} resolved", std::size(pm::map::kAllEntries)).c_str()));
+  CHECK(logged(std::format("game map: 3/{} resolved", std::size(pm::map::kAllEntries)).c_str()));
 
   void* const unreadable[] = {nullptr, const_cast<uint8_t*>(image.data())};
   for (void* unityPlayer : unreadable) {
     reset();
     CHECK(pm::gamemap::resolve(module(), unityPlayer, nullptr, 60000));
-    CHECK(pm::gamemap::entry("UnityPlayer.SteerSite") == nullptr);
-    CHECK(logged("game map: MISSING UnityPlayer.SteerSite (no UnityPlayer image)"));
+    CHECK(pm::gamemap::entry("UnityPlayer.SteerDirectionCall") == nullptr);
+    CHECK(pm::gamemap::entry("UnityPlayer.SteerPositionField") == nullptr);
+    CHECK(logged("game map: MISSING UnityPlayer.SteerDirectionCall (no UnityPlayer image)"));
+    CHECK(logged("game map: MISSING UnityPlayer.SteerPositionField (no UnityPlayer image)"));
     CHECK(logged("game map: the loaded UnityPlayer cannot be read; every native site stays missing"));
   }
   VirtualFree(loaded, 0, MEM_RELEASE);

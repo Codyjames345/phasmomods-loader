@@ -1564,7 +1564,8 @@ struct Decoys {
   ModelBuilder m;
   Code code;
   int ai;
-  Decoys() {
+  // callerInType false: the type's own method calls nothing, for a caller elsewhere.
+  explicit Decoys(bool callerInType = true) {
     ai = m.type("Assembly-CSharp", "", "GhostAI");
     m.method(ai, "Helper", "int", {}, 0x1000);
     m.method(ai, "ദശ", "int", {}, 0x1100);  // the real one, called by 0x1300
@@ -1574,7 +1575,7 @@ struct Decoys {
     code.function(0x1000, kRet);
     code.function(0x1100, join({rel(0x1100, {0xE8}, 0x1000), kRet}));
     code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1000), kLoad40, kRet}));
-    code.function(0x1300, join({rel(0x1300, {0xE8}, 0x1100), kRet}));
+    code.function(0x1300, callerInType ? join({rel(0x1300, {0xE8}, 0x1100), kRet}) : kRet);
     code.b.code(0x1400, join({kLoad40, kRet}));
   }
   const Result* real(std::span<const Fact> facts) {
@@ -1656,8 +1657,10 @@ void field_fact_reads_a_leaf() {
   CHECK((run(join({stores, tailJump}), walk) == std::pair{Status::Resolved, int32_t{0x24}}));
   CHECK((run(join({stores, tailJump}), sprint) == std::pair{Status::Resolved, int32_t{0x28}}));
   CHECK(run(join({stores, kRet}), walk).first == Status::Resolved);
-  // A leaf that branches cannot be read in full: the fact cannot decide, so nothing is picked.
-  CHECK(run(join({stores, {0xEB, 0x00}, kRet}), walk).first == Status::Ambiguous);
+  // A leaf that branches back cannot be read in full: the fact cannot decide, so nothing is picked.
+  CHECK(run(join({stores, {0xEB, 0xFE}, kRet}), walk).first == Status::Ambiguous);  // jmp to itself
+  // A forward branch is read: both stores are still on the way to the ret.
+  CHECK(run(join({{0x74, 0x00}, stores, kRet}), walk).first == Status::Resolved);
   // Stores through rcx after the leaf wrote it are not through `this`: the fact cannot decide by them.
   const std::vector<uint8_t> reloaded{0x48, 0x8B, 0x49, 0x18};  // mov rcx, [rcx+0x18]
   CHECK(run(join({reloaded, stores, kRet}), walk).first == Status::Ambiguous);
@@ -1677,9 +1680,40 @@ void called_fact_fails_closed() {
   {
     Decoys g;
     g.m.method(g.ai, "ലള", "int", {}, 0x1480);
-    g.code.b.code(0x1480, join({{0x74, 0x01}, kRet, kRet}));  // je: not straight-line
+    g.code.b.code(0x1480, join({{0x74, 0xFE}, kRet}));  // je to itself: a branch back
     const Result* r = g.real(kCallsHelperAndCalled);
     CHECK(r && r->status == Status::Ambiguous);
+  }
+}
+
+// The type's own nested types are its code too: a coroutine's MoveNext that calls the method makes it called,
+// and one the reader cannot account for may hide the call.
+void called_fact_reads_nested_types() {
+  {
+    Decoys g(false);
+    const int routine = g.m.type("Assembly-CSharp", "", "<Run>d__1", g.ai);
+    g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+    g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Resolved && r->rva == 0x1100);
+  }
+  {
+    Decoys g;
+    const int routine = g.m.type("Assembly-CSharp", "", "<Run>d__1", g.ai);
+    g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+    g.code.function(0x1600, join({kVzeroupper, kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Ambiguous);
+    CHECK(r && r->detail.find("could not be fully read for its Called fact") != std::string::npos);
+  }
+  {
+    // Another type's method is not the type's code: its call does not count.
+    Decoys g(false);
+    const int other = g.m.type("Assembly-CSharp", "", "Other");
+    g.m.method(other, "Run", "void", {}, 0x1600);
+    g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+    const Result* r = g.real(kCallsHelperAndCalled);
+    CHECK(r && r->status == Status::Missing);
   }
 }
 
@@ -1802,6 +1836,60 @@ void is_not_fact_narrows_by_a_resolved_field() {
     Resolution results = code.run({&owner, &wrong}, m.build());
     const Result* r = results.find("GhostAI.Wrong");
     CHECK(r && r->status == Status::Missing);
+  }
+}
+
+// IsNot on a method, as GhostHuntState.KeepNearest uses it: the hunt's step calls two look-alikes, and the one
+// another entry told apart (by a caller only it has) is not the one meant. A negated call fact could not say this
+// (no call found is no proof), but a method another entry found is positively not this one. It fails closed as on a
+// field: blocked while that entry is unresolved, and it names only a method entry of the same owner.
+void is_not_fact_narrows_by_a_resolved_method() {
+  ModelBuilder m;
+  const int ai = m.type("Assembly-CSharp", "", "GhostAI");
+  m.method(ai, "Picker", "void", {}, 0x1100);
+  m.method(ai, "Hunting", "void", {}, 0x1200);
+  m.method(ai, "ദശ", "void", {}, 0x1300);
+  m.method(ai, "സറ", "void", {}, 0x1400);
+  m.field(ai, "ബഹ", "bool", 0x40);
+  Code code;
+  code.function(0x1100, join({rel(0x1100, {0xE8}, 0x1300), kRet}));
+  code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1300), rel(0x1205, {0xE8}, 0x1400), kRet}));
+  code.function(0x1300, join({kLoad40, kRet}));
+  code.function(0x1400, join({kLoad40, kLoad40, kRet}));  // not a twin of the other
+  static constexpr EntryDesc picker{.key = "GhostAI.Picker", .kind = Kind::Method, .owner = "GhostAI",
+                                    .name = "Picker"};
+  static constexpr Fact doorFacts[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"},
+                                       {.is = Fact::Is::CalledBy, .method = "GhostAI.Picker"}};
+  static constexpr EntryDesc door{.key = "GhostAI.Door", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                  .facts = doorFacts};
+  static constexpr Fact keepFacts[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"},
+                                       {.is = Fact::Is::IsNot, .method = "GhostAI.Door"}};
+  static constexpr EntryDesc keep{.key = "GhostAI.Keep", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                  .facts = keepFacts};
+  {
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &picker, &door, &keep}, m.build());
+    CHECK(r.find("GhostAI.Door")->status == Status::Resolved && r.find("GhostAI.Door")->rva == 0x1300);
+    CHECK(r.find("GhostAI.Keep")->status == Status::Resolved && r.find("GhostAI.Keep")->rva == 0x1400);
+  }
+  {  // Without it the step's two callees are both the entry.
+    static constexpr Fact calledBy[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"}};
+    static constexpr EntryDesc both{.key = "GhostAI.Keep", .kind = Kind::Method, .owner = "GhostAI", .type = "void",
+                                    .facts = calledBy};
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &both}, m.build());
+    CHECK(r.find("GhostAI.Keep")->status == Status::Ambiguous);
+  }
+  {  // The other entry did not resolve: nothing is accepted.
+    static constexpr EntryDesc gone{.key = "GhostAI.Door", .kind = Kind::Method, .owner = "GhostAI", .name = "നമ"};
+    const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &gone, &keep}, m.build());
+    CHECK(r.find("GhostAI.Keep")->status == Status::Blocked);
+  }
+  {  // A method's IsNot names a method entry of the same owner, never a field.
+    static constexpr EntryDesc known{.key = "GhostAI.Known", .kind = Kind::Field, .owner = "GhostAI", .name = "ബഹ"};
+    static constexpr Fact notField[] = {{.is = Fact::Is::IsNot, .method = "GhostAI.Known"}};
+    static constexpr EntryDesc wrong{.key = "GhostAI.Wrong", .kind = Kind::Method, .owner = "GhostAI",
+                                     .type = "void", .facts = notField};
+    const Resolution r = code.run({&kGhostAI, &known, &wrong}, m.build());
+    CHECK(r.find("GhostAI.Wrong")->status == Status::Missing);
   }
 }
 
@@ -2187,33 +2275,114 @@ void static_field_by_shape() {
 
 int g_setBoolID = 0;  // stands in for the engine function's code
 
-// An icall resolves through the running runtime, by the icall's name.
-void icall_resolves_by_name() {
-  constexpr EntryDesc setBool{.key = "Animator.SetBoolID", .kind = Kind::Icall,
-                              .name = "UnityEngine.Animator::SetBoolID"};
+// Unity's Animator as the metadata declares it on Unity 6: the managed extern behind an icall, with the object's
+// native pointer first ("SetBoolID_Injected(IntPtr _unity_self, int id, bool value)").
+GameModel animator_model(std::vector<std::string> params, bool isStatic = true, std::string name = "SetBoolID_Injected") {
+  GameModel m;
+  ModelType animator;
+  animator.assembly = "UnityEngine.AnimationModule";
+  animator.ns = "UnityEngine";
+  animator.name = "Animator";
+  ModelMethod injected;
+  injected.name = std::move(name);
+  injected.ret = "void";
+  injected.params = std::move(params);
+  injected.paramIndex.assign(injected.params.size(), -1);
+  injected.isStatic = isStatic;
+  animator.methods.push_back(injected);
+  m.types.push_back(animator);
+  return m;
+}
+
+constexpr EntryDesc kAnimator{.key = "Animator", .name = "Animator", .assembly = "UnityEngine.AnimationModule",
+                              .ns = "UnityEngine"};
+constexpr const char* kSetBoolParams[] = {"IntPtr", "int", "bool"};
+constexpr EntryDesc kSetBoolInjected{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                     .owner = "Animator", .name = "UnityEngine.Animator::SetBoolID_Injected",
+                                     .params = kSetBoolParams};
+
+// An icall is proven by its declaration: its owner's metadata declares the extern the icall's name ends in, static or
+// not as the entry is, with exactly the entry's params. Only then does it wait for the running game, which alone
+// has its code. Engines reshape icalls under the same name (Unity 6 gave PlayableGraph.Create_Injected a span
+// for its string), so a declaration that differs leaves the entry Missing for good, never asked of the runtime.
+void icall_is_proven_by_its_declaration() {
+  const Resolution ok = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}));
+  CHECK(checked_at_startup(*ok.find("Animator.SetBoolID")));
+
+  CHECK(!ok.find("Animator.SetBoolID")->undeclared);
+
+  for (const GameModel& differs : {animator_model({"object", "int", "bool"}),  // the 2022.3 shape: the object itself
+                                   animator_model({"IntPtr", "int"}),          // one param fewer
+                                   animator_model({"IntPtr", "int", "bool"}, false)}) {  // an instance method
+    const Resolution resolution = run({&kAnimator, &kSetBoolInjected}, differs);
+    const Result* r = resolution.find("Animator.SetBoolID");
+    CHECK(r->status == Status::Missing && !checked_at_startup(*r));
+    CHECK(r->detail.find("declares no") != std::string::npos);
+  }
+
+  // The icall's class must be its owner: the name says which class registered it.
+  constexpr EntryDesc elsewhere{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                .owner = "Animator", .name = "UnityEngine.Material::SetBoolID_Injected",
+                                .params = kSetBoolParams};
+  const Resolution other = run({&kAnimator, &elsewhere}, animator_model({"IntPtr", "int", "bool"}));
+  const Result* e = other.find("Animator.SetBoolID");
+  CHECK(e->status == Status::Missing && !checked_at_startup(*e));
+
+  // A build strips the externs its own code never calls (Unity 6's Cloth and AssetBundle icalls, in this game), so
+  // the metadata cannot prove those: the entry still waits for the running game, by its name, and says it was not
+  // proven, for the offline check to prove its shape from the engine's own assemblies.
+  const Resolution stripped = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}, true, "Other"));
+  const Result* s = stripped.find("Animator.SetBoolID");
+  CHECK(checked_at_startup(*s) && s->undeclared);
+
+  // A build can strip a whole engine class (this game's AssetBundle): an icall of it has no owner to declare it, so it
+  // is named alone and is undeclared too.
+  constexpr EntryDesc alone{.key = "AssetBundle.Unload", .kind = Kind::Icall, .flags = kStatic,
+                            .name = "UnityEngine.AssetBundle::Unload_Injected", .params = kSetBoolParams};
+  const Resolution lone = run({&alone}, GameModel{});
+  const Result* a = lone.find("AssetBundle.Unload");
+  CHECK(checked_at_startup(*a) && a->undeclared);
+
+  // An entry that names its return type is proven by it too: Unity 6 returns an engine object as an IntPtr (a GC
+  // handle to the managed object), where 2022.3 returned the object, so the wrapper must know which it gets.
+  constexpr EntryDesc returning{.key = "Animator.SetBoolID", .kind = Kind::Icall, .flags = kStatic,
+                                .owner = "Animator", .name = "UnityEngine.Animator::SetBoolID_Injected",
+                                .type = "IntPtr", .params = kSetBoolParams};
+  GameModel handle = animator_model({"IntPtr", "int", "bool"});
+  handle.types[0].methods[0].ret = "IntPtr";
+  const Resolution gives = run({&kAnimator, &returning}, handle);
+  CHECK(checked_at_startup(*gives.find("Animator.SetBoolID")));
+  const Resolution voids = run({&kAnimator, &returning}, animator_model({"IntPtr", "int", "bool"}));
+  const Result* v = voids.find("Animator.SetBoolID");
+  CHECK(v->status == Status::Missing && !checked_at_startup(*v));
+  CHECK(v->detail.find("declares no") != std::string::npos);
+}
+
+// The running game resolves a proven icall by its name, on the main thread once the engine registered it: the
+// declaration was checked when the map resolved, so the lookup is all that is left.
+void proven_icall_resolves_by_name() {
+  const Resolution proven = run({&kAnimator, &kSetBoolInjected}, animator_model({"IntPtr", "int", "bool"}));
+  const Result& checked = *proven.find("Animator.SetBoolID");
   std::vector<std::string> asked;
   const IcallLookup runtime = [&](const char* name) -> const void* {
     asked.emplace_back(name);
-    return std::string_view(name) == "UnityEngine.Animator::SetBoolID" ? &g_setBoolID : nullptr;
+    return std::string_view(name) == "UnityEngine.Animator::SetBoolID_Injected" ? &g_setBoolID : nullptr;
   };
-  const Resolution r = resolve(std::vector<const EntryDesc*>{&setBool}, GameModel{}, nullptr, runtime);
-  const Result* s = r.find("Animator.SetBoolID");
-  CHECK(s && s->status == Status::Resolved && s->address == reinterpret_cast<uintptr_t>(&g_setBoolID));
-  CHECK((asked == std::vector<std::string>{"UnityEngine.Animator::SetBoolID"}));
+  const Result live = resolve_icall(checked, runtime);
+  CHECK(live.status == Status::Resolved && live.address == reinterpret_cast<uintptr_t>(&g_setBoolID));
+  CHECK(live.currentName == "UnityEngine.Animator::SetBoolID_Injected");
+  CHECK((asked == std::vector<std::string>{"UnityEngine.Animator::SetBoolID_Injected"}));
 
-  constexpr EntryDesc gone{.key = "Animator.Gone", .kind = Kind::Icall, .name = "UnityEngine.Animator::Gone"};
-  const Resolution missing = resolve(std::vector<const EntryDesc*>{&gone}, GameModel{}, nullptr, runtime);
-  CHECK(missing.find("Animator.Gone")->status == Status::Missing);
-  CHECK(missing.find("Animator.Gone")->address == 0);
-}
+  // The engine registered nothing under the name: Missing, with no code.
+  const IcallLookup none = [](const char*) -> const void* { return nullptr; };
+  const Result gone = resolve_icall(checked, none);
+  CHECK(gone.status == Status::Missing && gone.address == 0);
 
-// Offline there is no runtime to ask: an icall stays unresolved, checked at startup only.
-void icall_without_runtime_is_checked_at_startup() {
-  constexpr EntryDesc setBool{.key = "Animator.SetBoolID", .kind = Kind::Icall,
-                              .name = "UnityEngine.Animator::SetBoolID"};
-  const Resolution r = run({&setBool}, GameModel{});
-  CHECK(r.find("Animator.SetBoolID")->status == Status::Missing);
-  CHECK(r.find("Animator.SetBoolID")->detail == "checked at startup only");
+  // A declaration that was not proven is never looked up.
+  const Resolution wrong = run({&kAnimator, &kSetBoolInjected}, animator_model({"object", "int", "bool"}));
+  asked.clear();
+  const Result refused = resolve_icall(*wrong.find("Animator.SetBoolID"), runtime);
+  CHECK(refused.status == Status::Missing && refused.address == 0 && asked.empty());
 }
 
 // A model of a wander and the interfaces it declares, for a type found as the one interface another declares.
@@ -2510,6 +2679,7 @@ int main() {
   field_fact_reads_a_leaf();
   called_fact_fails_closed();
   called_fact_must_fit();
+  called_fact_reads_nested_types();
   epilogue_restore_keeps_this();
   self_tail_jump_keeps_this();
   global_class_access_is_no_field();
@@ -2518,6 +2688,7 @@ int main() {
   moves_const_fact_fails_closed();
   moves_const_fact_must_fit();
   is_not_fact_narrows_by_a_resolved_field();
+  is_not_fact_narrows_by_a_resolved_method();
   is_not_narrows_a_loads_fact_over_code();
   compares_fact_fails_closed();
   compares_fact_must_fit();
@@ -2528,8 +2699,8 @@ int main() {
   assemblies_named_once_sorted();
   optional_assemblies_are_those_only_optional_types_name();
   static_field_by_shape();
-  icall_resolves_by_name();
-  icall_without_runtime_is_checked_at_startup();
+  icall_is_proven_by_its_declaration();
+  proven_icall_resolves_by_name();
   type_is_the_one_interface_another_declares();
   inflated_is_checked_at_startup_only();
   inflated_fails_closed_on_any_other_shape();

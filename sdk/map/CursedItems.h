@@ -87,8 +87,9 @@ inline constexpr const char* MonkeyPaw_ReviveWish_params[] = {"Player"};
 
 // Of the paw's void methods that take a Player, only the revive wish revives anyone. Its Player is Photon's (the
 // wisher), which the shape names only by its name: the model cannot tell Photon's Player from the game's.
+// On 26953584 five of the paw's void(Player) methods revive; only the wish the coroutine runs is called.
 inline constexpr pm::sdk::Fact MonkeyPaw_ReviveWish_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "Player.RevivePlayer"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "Player.RevivePlayer"}, {.is = pm::sdk::Fact::Is::Called}};
 
 /// The revive wish, given the wisher's Photon player; the wish's coroutine runs it on every client once the
 /// wish is accepted and its use spent. The coroutine accepts it only while GameController.AmountOfDeadPlayers
@@ -103,9 +104,10 @@ inline constexpr pm::sdk::EntryDesc MonkeyPaw_ReviveWish{
     .owner = "MonkeyPaw", .type = "void", .params = MonkeyPaw_ReviveWish_params,
     .facts = MonkeyPaw_ReviveWish_facts};
 
-// Of the paw's void methods that take a Player, only this wish unlocks a door (Door.UnlockDoor).
+// Of the paw's void methods that take a Player, only this wish unlocks a door (Door.UnlockDoor) and is called (on
+// 26953584 seven uncalled look-alikes unlock one too).
 inline constexpr pm::sdk::Fact MonkeyPaw_OpenExitsWish_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "Door.UnlockDoor"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "Door.UnlockDoor"}, {.is = pm::sdk::Fact::Is::Called}};
 
 /// The wish that opens every exit for good, given the wisher's Photon player; the wish's coroutine runs it on
 /// every client, once, on its own once-only flag. For each door of LevelController.huntingDoors it clears the

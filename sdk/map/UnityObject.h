@@ -98,26 +98,45 @@ inline constexpr pm::sdk::EntryDesc UnityObject_set_hideFlags{
     .key = "Object.set_hideFlags", .kind = pm::sdk::Kind::Method, .flags = pm::sdk::kOptional, .owner = "Object",
     .name = "set_hideFlags", .params = UnityObject_HideFlags};
 
-inline constexpr const char* UnityObject_Destroy_params[] = {"Object", "float"};
+// The Object icalls' params are those of their managed externs: the object's native pointer first (IntPtr), as Unity
+// 6000.0's own UnityEngine.CoreModule declares them (sdk/api/game_api.h, Icall, says how each passes).
+inline constexpr const char* UnityObject_Destroy_params[] = {"IntPtr", "float"};
 
 /// Destroys an engine object (a GameObject with its children, or a component) at the end of the
-/// frame, or after `t` seconds: the engine function behind Object.Destroy(Object, float), whose own
-/// body only resolves and calls it by this name. Decompiled.
+/// frame, or after `t` seconds: the engine function behind Object.Destroy(Object, float),
+/// Destroy_Injected(IntPtr obj, float t). Inferred: Unity 6000.0's own UnityEngine.CoreModule declares it; on Unity
+/// 2022.3 Object.Destroy's body only resolved and called its earlier shape by name (decompiled).
 inline constexpr pm::sdk::EntryDesc UnityObject_Destroy{
-    .key = "Object.Destroy", .kind = pm::sdk::Kind::Icall, .confidence = pm::sdk::Confidence::Decompiled,
-    .flags = pm::sdk::kStatic, .name = "UnityEngine.Object::Destroy(UnityEngine.Object,System.Single)",
-    .params = UnityObject_Destroy_params};
+    .key = "Object.Destroy", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Object",
+    .name = "UnityEngine.Object::Destroy_Injected", .params = UnityObject_Destroy_params};
 
-inline constexpr const char* UnityObject_DestroyImmediate_params[] = {"Object", "bool"};
+inline constexpr const char* UnityObject_DestroyImmediate_params[] = {"IntPtr", "bool"};
 
 /// Destroys an engine object now, before anything else can run on it (assets only when the second
-/// argument is true): the engine function behind Object.DestroyImmediate(Object, bool), whose own
-/// body only resolves and calls it by this name; DestroyImmediate(Object) calls it with false.
-/// Decompiled.
+/// argument is true): the engine function behind Object.DestroyImmediate(Object, bool),
+/// DestroyImmediate_Injected(IntPtr obj, bool allowDestroyingAssets); DestroyImmediate(Object) calls it with false.
+/// Inferred: Unity 6000.0's own UnityEngine.CoreModule declares it; on Unity 2022.3 Object.DestroyImmediate's body
+/// only resolved and called its earlier shape by name (decompiled).
 inline constexpr pm::sdk::EntryDesc UnityObject_DestroyImmediate{
-    .key = "Object.DestroyImmediate", .kind = pm::sdk::Kind::Icall, .confidence = pm::sdk::Confidence::Decompiled,
-    .flags = pm::sdk::kStatic, .name = "UnityEngine.Object::DestroyImmediate(UnityEngine.Object,System.Boolean)",
-    .params = UnityObject_DestroyImmediate_params};
+    .key = "Object.DestroyImmediate", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic, .owner = "Object",
+    .name = "UnityEngine.Object::DestroyImmediate_Injected", .params = UnityObject_DestroyImmediate_params};
+
+/// Unity's allocator for the memory its generated bindings pass to and from engine functions
+/// (UnityEngine.CoreModule, UnityEngine.Bindings). Inferred: Unity 6000.0's own UnityEngine.CoreModule declares it.
+inline constexpr pm::sdk::EntryDesc BindingsAllocator{.key = "BindingsAllocator", .name = "BindingsAllocator",
+                                                      .assembly = "UnityEngine.CoreModule",
+                                                      .ns = "UnityEngine.Bindings"};
+
+inline constexpr const char* BindingsAllocator_pointer[] = {"void*"};
+
+/// FreeNativeOwnedMemory(memory), static: frees memory an engine function allocated for an array it handed back
+/// (a BlittableArrayWrapper with updateFlags 3), after its elements are copied. pm::api::take_array calls it; a mod
+/// has no other use for it. Inferred: Unity 6000.0's own BlittableArrayWrapper.Unmarshal calls it so, and its
+/// UnityEngine.CoreModule declares it.
+inline constexpr pm::sdk::EntryDesc BindingsAllocator_FreeNativeOwnedMemory{
+    .key = "BindingsAllocator.FreeNativeOwnedMemory", .kind = pm::sdk::Kind::Icall, .flags = pm::sdk::kStatic,
+    .owner = "BindingsAllocator", .name = "UnityEngine.Bindings.BindingsAllocator::FreeNativeOwnedMemory",
+    .params = BindingsAllocator_pointer};
 
 /// Unity's scene object (UnityEngine.CoreModule). Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc GameObject{.key = "GameObject", .name = "GameObject",
@@ -270,9 +289,11 @@ struct Object {
   /// A copy under the Transform `parent` (never null): Instantiate(original, parent, worldPositionStays).
   /// Unresolved: null.
   static constexpr pm::api::Method<pm::map::UnityObject_Instantiate, pm::api::Object(pm::api::Object, pm::api::Object, bool)> Instantiate{};
-  /// Destroy(object, seconds): gone at the end of the frame (seconds 0). Unresolved: does nothing.
+  /// Destroy(object, seconds): gone at the end of the frame (seconds 0). Null or already destroyed: does nothing.
+  /// Unresolved: does nothing.
   static constexpr pm::api::Icall<pm::map::UnityObject_Destroy, void(pm::api::Ref<pm::map::UnityObject>, float)> Destroy{};
-  /// DestroyImmediate(object, allowDestroyingAssets): gone now. Unresolved: does nothing.
+  /// DestroyImmediate(object, allowDestroyingAssets): gone now. Null or already destroyed: does nothing. Unresolved:
+  /// does nothing.
   static constexpr pm::api::Icall<pm::map::UnityObject_DestroyImmediate, void(pm::api::Ref<pm::map::UnityObject>, bool)> DestroyImmediate{};
   /// The first loaded object of a System.Type, inactive ones too when asked:
   /// FindObjectOfType(type, includeInactive). It searches every loaded object, so call it sparingly.

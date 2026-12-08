@@ -1,8 +1,8 @@
 #pragma once
 
 // The hiding places players hide in during a hunt: closets and lockers (ClosetZone, with their doors and
-// the spot where a searcher stands) and the other spots (HidingSpot). Notes read from decompiled code are
-// from build 25811160.
+// the spot where a searcher stands) and the other spots (HidingSpot), both PlayerHideoutBase since build 26953584
+// (Unity 6). Notes read from decompiled code are from build 25811160 unless they name 26953584.
 
 #include "entry.h"
 #include "game_api.h"
@@ -10,11 +10,41 @@
 
 namespace pm::map {
 
-/// A closet or locker a player can hide in (Assembly-CSharp, global namespace). The hunt's closet
+/// What every hiding place is, a closet (ClosetZone) or another spot (HidingSpot) (Assembly-CSharp, global namespace,
+/// abstract, since build 26953584). Its trigger keeps the players hiding in it (PlayerHideoutBase.occupants) and each
+/// one's Player.closet, and it is the one class that declares the hideout interface (IPlayerHideout). Decompiled on
+/// 26953584.
+inline constexpr pm::sdk::EntryDesc PlayerHideoutBase{.key = "PlayerHideoutBase",
+                                                      .confidence = pm::sdk::Confidence::Decompiled,
+                                                      .name = "PlayerHideoutBase", .assembly = "Assembly-CSharp",
+                                                      .ns = "", .base = &MonoBehaviour};
+
+/// The hideout interface (Assembly-CSharp, global namespace, name obfuscated, since build 26953584): the one interface
+/// PlayerHideoutBase declares. It gives ArePlayersInside, Players, Name and SetObstaclesActive(bool), and it is the type
+/// of Player.closet and of the hunt's GhostHuntState.searchCloset, so either holds a ClosetZone or a HidingSpot: ask
+/// with pm::api::as which one. Decompiled on 26953584.
+inline constexpr pm::sdk::EntryDesc IPlayerHideout{.key = "IPlayerHideout", .confidence = pm::sdk::Confidence::Decompiled,
+                                                   .assembly = "Assembly-CSharp", .ns = "", .within = "PlayerHideoutBase"};
+
+/// The players hiding in the place, a List<Player>: the class's one list of them. Its trigger (PlayerHideoutBase's
+/// OnTriggerEnter, on each client its physics runs on) adds a living player whose body's non-trigger collider enters,
+/// once, and sets their Player.closet to the place; OnTriggerExit removes them and clears it. Decompiled on 26953584
+/// (on 25811160 ClosetZone and HidingSpot each kept their own).
+inline constexpr pm::sdk::EntryDesc PlayerHideoutBase_occupants{.key = "PlayerHideoutBase.occupants",
+                                                                .kind = pm::sdk::Kind::Field,
+                                                                .confidence = pm::sdk::Confidence::Decompiled,
+                                                                .owner = "PlayerHideoutBase", .type = "List<Player>"};
+
+/// Whether anyone hides in the place: true while PlayerHideoutBase.occupants is not empty. Decompiled on 26953584.
+inline constexpr pm::sdk::EntryDesc PlayerHideoutBase_ArePlayersInside{
+    .key = "PlayerHideoutBase.ArePlayersInside", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "PlayerHideoutBase", .name = "ArePlayersInside"};
+
+/// A closet or locker a player can hide in (Assembly-CSharp, global namespace), a PlayerHideoutBase. The hunt's closet
 /// search goes to its nav spot, checks it with CheckCloset, then kills whoever hides there. Decompiled.
 inline constexpr pm::sdk::EntryDesc ClosetZone{.key = "ClosetZone", .confidence = pm::sdk::Confidence::Decompiled,
                                                .name = "ClosetZone", .assembly = "Assembly-CSharp", .ns = "",
-                                               .base = &MonoBehaviour};
+                                               .base = &PlayerHideoutBase};
 
 /// The closet's left door, a Door. Inferred: from the field's name.
 inline constexpr pm::sdk::EntryDesc ClosetZone_leftClosetDoor{.key = "ClosetZone.leftClosetDoor",
@@ -46,19 +76,6 @@ inline constexpr pm::sdk::EntryDesc ClosetZone_CheckCloset{.key = "ClosetZone.Ch
 inline constexpr pm::sdk::EntryDesc ClosetZone_standOutsideEntrancePoint{
     .key = "ClosetZone.standOutsideEntrancePoint", .kind = pm::sdk::Kind::Field, .owner = "ClosetZone",
     .name = "standOutsideEntrancePoint"};
-
-/// The players hiding in the closet, a List<Player>: the closet's one list of them. Its trigger adds a living
-/// player whose body enters and sets their Player.closet, and removes them and clears it as they leave, on
-/// each client its physics runs on. Decompiled.
-inline constexpr pm::sdk::EntryDesc ClosetZone_occupants{.key = "ClosetZone.occupants", .kind = pm::sdk::Kind::Field,
-                                                         .confidence = pm::sdk::Confidence::Decompiled,
-                                                         .owner = "ClosetZone", .type = "List<Player>"};
-
-/// Whether anyone hides in the closet: true while ClosetZone.occupants is not empty. Decompiled.
-inline constexpr pm::sdk::EntryDesc ClosetZone_ArePlayersInside{.key = "ClosetZone.ArePlayersInside",
-                                                                .kind = pm::sdk::Kind::Method,
-                                                                .confidence = pm::sdk::Confidence::Decompiled,
-                                                                .owner = "ClosetZone", .name = "ArePlayersInside"};
 
 /// Forces the closet's doors as the ghost does (Door.GhostForceDoor on the left door, the force coroutine on
 /// the right): a ghost's interaction with the doors, which Door.GhostForceDoor sends to every client.
@@ -103,10 +120,11 @@ inline constexpr pm::sdk::EntryDesc ClosetZone_internalAreaObstacle{
     .key = "ClosetZone.internalAreaObstacle", .kind = pm::sdk::Kind::Field, .owner = "ClosetZone",
     .name = "internalAreaObstacle", .type = "@DynamicNavMeshObstacle"};
 
-/// A hiding place that is not a closet (Assembly-CSharp, global namespace): under a bed, behind a
-/// curtain. Inferred: from its name.
+/// A hiding place that is not a closet (Assembly-CSharp, global namespace), a PlayerHideoutBase: under a bed, behind a
+/// curtain. Its SetObstaclesActive sets DynamicNavMeshObstacle.targetActivity on each obstacle of its list (decompiled
+/// on 26953584). Inferred: what it is, from its name.
 inline constexpr pm::sdk::EntryDesc HidingSpot{.key = "HidingSpot", .name = "HidingSpot", .assembly = "Assembly-CSharp",
-                                               .ns = "", .base = &MonoBehaviour};
+                                               .ns = "", .base = &PlayerHideoutBase};
 
 }  // namespace pm::map
 
@@ -119,7 +137,17 @@ namespace phasmo {
 /// @addtogroup ghost
 /// @{
 
-/// A closet or locker. `closet` below is one.
+/// A hiding place of any kind, a closet or another spot. `place` below is one.
+struct PlayerHideoutBase {
+  /// The players hiding in it, a List<Player>: occupants.get(place), read as a pm::api::List. Unresolved: null.
+  /// @since SDK 2.8; before, ClosetZone::occupants (a closet's own list).
+  static constexpr pm::api::Field<pm::map::PlayerHideoutBase_occupants, pm::api::Object> occupants{};
+  /// ArePlayersInside(place): whether anyone hides in it. Unresolved: false.
+  /// @since SDK 2.8; before, ClosetZone::ArePlayersInside.
+  static constexpr pm::api::Method<pm::map::PlayerHideoutBase_ArePlayersInside, bool(pm::api::Ref<pm::map::PlayerHideoutBase>)> ArePlayersInside{};
+};
+
+/// A closet or locker, a PlayerHideoutBase. `closet` below is one.
 struct ClosetZone {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::ClosetZone> type{};
@@ -133,12 +161,12 @@ struct ClosetZone {
   /// Unresolved: null.
   static constexpr pm::api::Field<pm::map::ClosetZone_standOutsideEntrancePoint, pm::api::Object> standOutsideEntrancePoint{};
   /// The players hiding in it, a List<Player>: occupants.get(closet), read as a pm::api::List. Unresolved:
-  /// null.
-  static constexpr pm::api::Field<pm::map::ClosetZone_occupants, pm::api::Object> occupants{};
+  /// null. The same as PlayerHideoutBase::occupants.
+  static constexpr pm::api::Field<pm::map::PlayerHideoutBase_occupants, pm::api::Object> occupants{};
   /// CheckCloset(closet): the hunt's check, which moves its doors as a ghost does. Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::ClosetZone_CheckCloset, void(pm::api::Ref<pm::map::ClosetZone>)> CheckCloset{};
   /// ArePlayersInside(closet): whether anyone hides in it. Unresolved: false.
-  static constexpr pm::api::Method<pm::map::ClosetZone_ArePlayersInside, bool(pm::api::Ref<pm::map::ClosetZone>)> ArePlayersInside{};
+  static constexpr pm::api::Method<pm::map::PlayerHideoutBase_ArePlayersInside, bool(pm::api::Ref<pm::map::PlayerHideoutBase>)> ArePlayersInside{};
   /// OpenCloseClosetDoors(closet): forces its doors as a ghost does. A mod usually hooks it. Unresolved: does
   /// nothing.
   static constexpr pm::api::Method<pm::map::ClosetZone_OpenCloseClosetDoors, void(pm::api::Ref<pm::map::ClosetZone>)> OpenCloseClosetDoors{};
@@ -156,7 +184,7 @@ struct DynamicNavMeshObstacle {
   static constexpr pm::api::Field<pm::map::DynamicNavMeshObstacle_navMeshObstacle, pm::api::Object> navMeshObstacle{};
 };
 
-/// A hiding place that is not a closet.
+/// A hiding place that is not a closet, a PlayerHideoutBase.
 struct HidingSpot {
   /// The type: type_object() for Object.FindObjectsOfType. Unresolved: null.
   static constexpr pm::api::Type<pm::map::HidingSpot> type{};

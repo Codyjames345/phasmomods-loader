@@ -233,13 +233,13 @@ void the_idle_roll_tells_its_own_draws() {
 // A chance's own roll becomes 0 in an aimed interaction, and only that draw, however it continues.
 void a_chance_answers_only_its_own_roll() {
   pm::roll::Chance c;
-  CHECK(c.draw(0, 100, 57, true) == 57);  // no chance began: the game's own
+  CHECK(c.draw(0, 100, 57, true, false) == 57);  // no chance began: the game's own
   c.due = true;
-  CHECK(c.draw(0, 4, 3, true) == 3);       // another draw is the game's
-  CHECK(c.draw(0, 100, 57, true) == 0);    // its roll
-  CHECK(!c.due && c.draw(0, 100, 58, true) == 58);  // what it runs after that draws for itself
+  CHECK(c.draw(0, 4, 3, true, false) == 3);       // another draw is the game's
+  CHECK(c.draw(0, 100, 57, true, false) == 0);    // its roll
+  CHECK(!c.due && c.draw(0, 100, 58, true, false) == 58);  // what it runs after that draws for itself
   c.due = true;
-  CHECK(c.draw(0, 100, 57, false) == 57 && !c.due);  // not aimed: the roll stands, and is spent
+  CHECK(c.draw(0, 100, 57, false, false) == 57 && !c.due);  // not aimed: the roll stands, and is spent
 }
 
 // A chance's scope puts the roll back as it found it when the chance ends, whatever it threw, and a chance
@@ -253,14 +253,14 @@ void a_chances_scope_restores_on_unwind_and_nests() {
     CHECK(c.due);
     {
       ChanceScope inner{c};  // a chance run before the outer one drew its roll
-      CHECK(c.draw(0, 100, 40, true) == 0 && !c.due);
+      CHECK(c.draw(0, 100, 40, true, false) == 0 && !c.due);
     }
-    CHECK(c.due && c.draw(0, 100, 41, true) == 0);  // the outer one's roll is still its own
+    CHECK(c.due && c.draw(0, 100, 41, true, false) == 0);  // the outer one's roll is still its own
     {
       ChanceScope inner{c};  // a chance run after it drew
       CHECK(c.due);
     }
-    CHECK(!c.due && c.draw(0, 100, 42, true) == 42);
+    CHECK(!c.due && c.draw(0, 100, 42, true, false) == 42);
   }
   CHECK(!c.due);
   try {
@@ -279,6 +279,30 @@ void a_chances_scope_restores_on_unwind_and_nests() {
   } catch (int) {
   }
   CHECK(running == 0);
+}
+
+// The ghost's interaction after a pulse rolls its door and light chances itself (GhostActivity.PulseInteraction):
+// in an aimed interaction every roll of 0 to 100 it draws is answered 0, but none its state change draws, and a
+// chance it runs inside (the prop chance) still answers only its own roll.
+void a_pulse_answers_every_roll_outside_a_state_change() {
+  using pm::roll::Chance;
+  using pm::roll::ChanceScope;
+  Chance c;
+  {
+    ChanceScope pulse{c, true};
+    CHECK(c.draw(0, 100, 57, true, false) == 0);           // the door roll
+    CHECK(c.draw(0, 100, 61, true, false) == 0 && c.due);  // the light roll
+    CHECK(c.draw(0, 4, 3, true, false) == 3);               // the light or flicker draw is the game's
+    {
+      ChanceScope prop{c};
+      CHECK(c.draw(0, 100, 33, true, false) == 0 && !c.due);
+      CHECK(c.draw(0, 100, 34, true, false) == 34);
+    }
+    CHECK(c.due && c.every);
+    CHECK(c.draw(0, 100, 58, true, true) == 58);    // the state change's own draw
+    CHECK(c.draw(0, 100, 57, false, false) == 57);  // not aimed: the roll stands
+  }
+  CHECK(!c.due && !c.every);
 }
 
 // An aimed interaction costs the charge by how much rarer the type's own chance makes its kind.
@@ -301,6 +325,7 @@ int main() {
   the_idle_roll_tells_its_own_draws();
   a_chance_answers_only_its_own_roll();
   a_chances_scope_restores_on_unwind_and_nests();
+  a_pulse_answers_every_roll_outside_a_state_change();
   an_aimed_interaction_costs_by_the_types_chance();
   the_player_moves_the_ghost_only_where_a_vanilla_ghost_moves();
   a_favourite_room_roll_walks_the_ghost_home_natively();

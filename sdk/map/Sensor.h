@@ -56,7 +56,7 @@ inline constexpr pm::sdk::EntryDesc RangeSensor_SetBoxShape{.key = "RangeSensor.
 
 /// The sensor's OnPulsed delegate, an Action, invoked after every pulse: RangeSensor's one Action field
 /// (add_OnPulsed adds to it). GhostActivity.Start adds the ghost's whole interaction to the interaction
-/// sensor's (a handler: the door chance, a light switch, a prop, else ChangeState(favouriteRoom)) and
+/// sensor's (GhostActivity.PulseInteraction: a door, a light switch, a prop, else ChangeState(favouriteRoom)) and
 /// nothing else; OnDestroy removes it. Decompiled.
 inline constexpr pm::sdk::EntryDesc RangeSensor_onPulsed{.key = "RangeSensor.onPulsed", .kind = pm::sdk::Kind::Field,
                                                          .confidence = pm::sdk::Confidence::Decompiled,

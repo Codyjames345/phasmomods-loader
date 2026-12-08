@@ -1865,17 +1865,22 @@ bool on_mesh(Vector3 p, float reach, Vector3& out) {
 // Moves the rig so it stands over `floor` (a point of the navigation mesh) as high as it stands over the mesh
 // now, so the capsule lands on its feet wherever the rig's own origin sits. The next physical step starts from
 // the transform (PhysicsCharacterController's note).
-// The game's own move of the local investigator (LocalPlayer.TeleportPlayer, PCPlayer.Teleport's body): the rig's
-// root goes to `to`, with the physics controller off for the move. Moving the controller's own transform instead put
-// the investigator into the floor (the user's tests of 2026-11-13). The game's move switches the controller back on,
-// so noclip switches it off again afterwards. False without a rig or the entry.
+// The game's own move of the local investigator (LocalPlayer.SetPlayerPosition, PCPlayer.Teleport's body): it puts
+// the rig's movement controller (LocalPlayer.characterController) at the point, its Rigidbody and its transform
+// together. Moving only the controller's transform put the investigator into the floor (the user's tests of
+// 2026-11-13), which is why this goes through the game. `to` is where the rig's root should stand, so the controller
+// goes by the gap between it and the root. The move leaves the controller's switches alone, so noclip stays as it
+// is. False without a rig, its controller or the entry.
 bool teleport_rig(Vector3 to) {
   void* rig = game::local_player_component();
-  if (!rig || !entry_resolved<LocalPlayer::TeleportPlayer>()) return false;
-  const bool flying = g_switches.noclip;
-  if (flying) set_noclip(false);
-  LocalPlayer::TeleportPlayer(rig, &to);
-  if (flying) set_noclip(true);
+  if (!rig || !entry_resolved<LocalPlayer::SetPlayerPosition>()) return false;
+  void* controller = LocalPlayer::characterController.get(rig);
+  void* root = game::transform_of(rig);
+  void* own = controller && api::alive(controller) ? game::transform_of(controller) : nullptr;
+  if (!root || !own) return false;
+  const Vector3 at = game::position(root), from = game::position(own);
+  Vector3 dest{from.x + to.x - at.x, from.y + to.y - at.y, from.z + to.z - at.z};
+  LocalPlayer::SetPlayerPosition(rig, &dest);
   return true;
 }
 
@@ -1927,7 +1932,7 @@ bool me_to_ghost_room() {
 
 bool me_to_truck() {
   // Where the contract itself put the investigator: the first of MultiplayerController.spawnPoints, the truck's start
-  // places, reached by the game's own move (LocalPlayer.TeleportPlayer, the rig's root, as the contract made it there).
+  // places, where the contract put the rig's root, reached by the game's own move (LocalPlayer.SetPlayerPosition).
   // Placing the physics controller by the truck's trigger box put the investigator into the floor twice (the user's
   // tests of 2026-11-13), so the box is only the fallback for a scene without start places.
   {

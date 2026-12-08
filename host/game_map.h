@@ -40,8 +40,15 @@ const sdk::Result* result(std::string_view key);
 // Resolves the map's icall entries through the runtime and publishes them. On the main thread at
 // host activation, before any mod starts: the worker that runs resolve never asks for an icall,
 // since the runtime's icall table is not locked and the engine's registration may not be done.
-// Logs each icall that still did not resolve, and the count. Nothing thrown escapes.
+// Logs each icall that still did not resolve, and the count. Nothing thrown escapes. An icall's code is its engine
+// function, or the bridge to it where the engine takes other arguments than its managed extern (host/icall_bridge.h);
+// one whose bridge passes a Unity object stays missing while Object.m_CachedPtr is unresolved.
 void resolve_icalls();
+
+// The engine object behind the Unity object `obj`: its Object.m_CachedPtr, which the engine's own
+// MarshalledUnityObject.Marshal reads, and which is null once the engine object is destroyed. Null for a null `obj`
+// and while the field is unresolved. For the engine calls' bridge (icall::Marshal).
+void* native_object(const void* obj);
 
 // Makes the map's Inflated entries (a method of a generic instance) in the running game and publishes them. On the
 // main thread at host activation, after resolve_icalls and before any mod starts: it runs the game's managed

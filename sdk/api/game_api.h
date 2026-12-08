@@ -58,8 +58,10 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "entry.h"
 #include "held.h"
@@ -67,7 +69,25 @@
 #include "mod_api.h"
 #include "ref.h"
 
+namespace pm::map {
+// The engine function that frees an array an icall handed back in memory it owns (take_array below).
+extern const pm::sdk::EntryDesc BindingsAllocator_FreeNativeOwnedMemory;  // defined in UnityObject.h
+}  // namespace pm::map
+
 namespace pm::api {
+
+/// Unity's UnityEngine.Bindings.BlittableArrayWrapper: how an engine function hands back an array since Unity 6, as
+/// an `out` param (Cloth.get_vertices_Injected). Read it with take_array, which copies the elements and frees what
+/// the engine allocated. The fields, in this order and at these places, are what the engine writes and the engine's
+/// own BlittableArrayWrapper.Unmarshal reads (the 6000.0.71f1 player's UnityEngine.CoreModule).
+/// @since SDK 2.8
+struct BlittableArrayWrapper {
+  void* data = nullptr;     ///< the first element; with updateFlags 3, the engine's own memory (see updateFlags)
+  int32_t size = 0;         ///< the number of elements
+  int32_t updateFlags = 0;  ///< what the engine did: 0 nothing, 1 or 2 the elements at `data`, 3 memory the engine
+                            ///< owns at `data` whose first field points to the elements (freed by take_array), 4 an
+                            ///< empty array, 5 null
+};
 
 namespace detail {
 
@@ -100,9 +120,10 @@ struct Registration {
 
 // The number of arguments a wrapper of the entry D takes, or -1 when the map does not say: the
 // entry's params, after the object for an instance member. A method named without params is
-// matched at any arity, so its count is unknown; one found by shape without params takes none.
+// matched at any arity, so its count is unknown; one found by shape without params takes none. An
+// icall's params are its extern's exactly, so an icall without params takes none (but its `this`).
 constexpr int arity(const sdk::EntryDesc& d) {
-  if (d.params.empty() && d.name) return -1;
+  if (d.params.empty() && d.name && d.kind != sdk::Kind::Icall) return -1;
   return static_cast<int>(d.params.size()) + ((d.flags & sdk::kStatic) ? 0 : 1);
 }
 
@@ -213,6 +234,15 @@ bool animator_param(const char* key, const void* animator, int32_t* hash);
 bool steer_agent(void* agent, float dx, float dz);
 // The host contract's abandon_ghost_spawn (version 2.2), or nothing before bind.
 void abandon_ghost_spawn();
+
+// Whether the icall entry D's extern returns a Unity object (its `type` is "IntPtr", as Unity 6 declares one).
+constexpr bool icall_returns_object(const sdk::EntryDesc& d) {
+  return d.kind == sdk::Kind::Icall && d.type && std::string_view(d.type) == "IntPtr";
+}
+// The floating-point result the icall entry D's `type` names, as R must be: float, double, or neither.
+constexpr bool icall_returns(const sdk::EntryDesc& d, std::string_view type) {
+  return d.kind == sdk::Kind::Icall && d.type && std::string_view(d.type) == type;
+}
 
 }  // namespace detail
 
@@ -564,14 +594,24 @@ template <const sdk::EntryDesc& D, class Sig>
 struct Icall;
 
 /// A Unity engine function the runtime registered by its icall name (the map entry's name, such as
-/// "UnityEngine.Animator::SetBoolID"), called as R(A...). It is native code, so unlike a game method
-/// it takes no MethodInfo; an instance function's first parameter is the managed object. Where the
-/// entry gives its params, A... is one argument per param, after the object unless the entry is
-/// kStatic, or the wrapper does not compile; a struct parameter goes as for Method, by address, and
-/// the callee may modify it. R and any A may be the handles of ref.h where the map names a game
-/// object; the function is still called with the raw pointers, with the same transitional raw
-/// overload as Method (removed in part 5). A handle or void* it returns is a managed reference: do
-/// not keep it across frames. Main thread.
+/// "UnityEngine.Animator::SetBoolID_Injected"), called as R(A...). It is native code, so unlike a game
+/// method it takes no MethodInfo. A... is one argument per param the entry declares (after the object
+/// unless the entry is kStatic, which every Unity 6 icall is), or the wrapper does not compile; the
+/// params are those of the managed extern behind the icall, which the resolver proves in the build's
+/// metadata. Each argument is the managed value itself, as the extern's C# caller passes it: a Unity
+/// object, a string, an array or a List as its handle, a struct as for Method, by address (the callee
+/// may modify it; "out BlittableArrayWrapper" takes a BlittableArrayWrapper*: see take_array), and
+/// anything else as itself. A Unity object comes back as its handle. How the running engine takes them
+/// is the host's business (core/mod_api.h, game_entry): on Unity 6 the host passes an object's engine
+/// object, a string or array as a span and a List as a list wrapper, and does not call the function
+/// for a null or destroyed object, which answers R{} (the engine's own wrapper would throw). So a mod
+/// built against one engine version calls the same functions on the next.
+/// R is a float or a double only where the entry's `type` says so, and never a struct wider than 8
+/// bytes (an engine function hands one back through an out param). R and any A may be the handles of
+/// ref.h where the map names a game object; a returned handle or void* is a managed reference: do not
+/// keep it across frames. The transitional raw overload is as Method's (removed in part 5). Main
+/// thread.
+/// @since SDK 2.8 R must be a float or a double exactly where the entry's `type` says so.
 template <const sdk::EntryDesc& D, class R, class... A>
 struct Icall<D, R(A...)> {
   static_assert(D.kind == sdk::Kind::Icall, "Icall wraps a map entry of kind Icall");
@@ -590,17 +630,7 @@ struct Icall<D, R(A...)> {
   /// @return What the function returns; R{} when the entry did not resolve.
   template <int = 0>
   R operator()(A... a) const {
-    const PmGameEntry* e = use::entry();
-    if (!e || !e->code) {
-      if constexpr (std::is_void_v<R>) return;
-      else return R{};
-    }
-    if constexpr (std::is_void_v<R>) {
-      reinterpret_cast<void (*)(detail::raw_t<A>...)>(e->code)(detail::to_raw(a)...);
-    } else {
-      return detail::from_raw<R>(
-          reinterpret_cast<detail::raw_t<R> (*)(detail::raw_t<A>...)>(e->code)(detail::to_raw(a)...));
-    }
+    return call(a...);
   }
 
   /// transitional: removed in part 5. The same call as code that still holds raw void* makes it: each
@@ -625,7 +655,71 @@ struct Icall<D, R(A...)> {
   bool available() const {
     return use::resolved();
   }
+
+ private:
+  static_assert(!detail::icall_returns_object(D) || detail::is_handle_v<R>,
+                "an icall returning IntPtr gives a Unity object: its wrapper answers a handle");
+  static_assert(std::is_same_v<R, float> == detail::icall_returns(D, "float") &&
+                    std::is_same_v<R, double> == detail::icall_returns(D, "double"),
+                "an icall answers a float or a double exactly where its entry's type names one, so the host can "
+                "pass the result on");
+  static constexpr bool result_fits() {
+    if constexpr (std::is_void_v<R>) return true;
+    else return sizeof(detail::raw_t<R>) <= 8;
+  }
+  static_assert(result_fits(),
+                "an icall's result fits in 8 bytes: an engine function hands a wider struct back through an out param");
+
+  static R call(A... a) {
+    const PmGameEntry* e = use::entry();
+    if (!e || !e->code) {
+      if constexpr (std::is_void_v<R>) return;
+      else return R{};
+    }
+    using Code = detail::raw_t<R> (*)(detail::raw_t<A>...);
+    if constexpr (std::is_void_v<R>) {
+      reinterpret_cast<Code>(e->code)(detail::to_raw(a)...);
+    } else {
+      return detail::from_raw<R>(reinterpret_cast<Code>(e->code)(detail::to_raw(a)...));
+    }
+  }
 };
+
+/// The elements an engine function handed back in `array` (an Icall's "out BlittableArrayWrapper" param, such as
+/// Cloth.get_vertices'), copied, as the engine's own BlittableArrayWrapper.Unmarshal reads them: with updateFlags 1
+/// or 2 the `size` elements at `data`; with 3 the elements the engine's own memory at `data` points to, which is then
+/// freed through the engine's BindingsAllocator.FreeNativeOwnedMemory; with 0 (nothing written), 4 (an empty array)
+/// or 5 (null) none. `array` is emptied, so taking it again gives nothing and frees nothing. Memory the engine owns is
+/// not freed when BindingsAllocator.FreeNativeOwnedMemory did not resolve (logged once). Using it makes that entry
+/// required. Main thread, right after the call that filled `array`.
+/// @tparam T The element type, laid out as the engine's (phasmo::Vector3 for a Vector3[]).
+/// @param array What the engine function wrote.
+/// @return The elements; empty for none.
+/// @since SDK 2.8
+template <class T>
+std::vector<T> take_array(BlittableArrayWrapper& array) {
+  static_assert(std::is_trivially_copyable_v<T>, "an engine array's elements are blittable");
+  const BlittableArrayWrapper given = array;
+  array = {};
+  std::vector<T> out;
+  if (!given.data) return out;
+  const void* elements = nullptr;
+  if (given.updateFlags == 1 || given.updateFlags == 2) {
+    elements = given.data;
+  } else if (given.updateFlags == 3) {
+    // The engine's NativeOwnedMemory: its one field, `data`, points to the elements (BindingsAllocator's own
+    // GetNativeOwnedDataPointer reads it so).
+    std::memcpy(&elements, given.data, sizeof elements);
+  }
+  if (elements && given.size > 0) {
+    out.resize(static_cast<size_t>(given.size));
+    std::memcpy(out.data(), elements, out.size() * sizeof(T));
+  }
+  if (given.updateFlags == 3)
+    if (const PmGameEntry* e = Use<map::BindingsAllocator_FreeNativeOwnedMemory>::entry(); e && e->code)
+      reinterpret_cast<void (*)(void*)>(e->code)(given.data);
+  return out;
+}
 
 #ifdef PM_HOST
 namespace host_only {

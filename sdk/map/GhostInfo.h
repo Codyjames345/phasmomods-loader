@@ -109,8 +109,8 @@ inline constexpr pm::sdk::EntryDesc GhostInfo_SyncEvidence{.key = "GhostInfo.Syn
                                                            .owner = "GhostInfo", .name = "SyncEvidence"};
 
 /// The ghost's name, as the contract gives it: the one string of traits, placed in GhostInfo.
-/// PhraseListenerController.OnPhraseRecognized compares a recognised
-/// phrase with it. Decompiled.
+/// Before build 26953584 the game compared a phrase the voice recognition heard in a hunt with it; since
+/// then nothing that handles a phrase does (SpeechRecognitionController.OnPhraseRecognized). Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostInfo_name{.key = "GhostInfo.name", .kind = pm::sdk::Kind::Field,
                                                    .confidence = pm::sdk::Confidence::Decompiled,
                                                    .owner = "GhostInfo", .type = "string",

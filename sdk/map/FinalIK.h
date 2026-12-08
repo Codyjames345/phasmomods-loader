@@ -275,6 +275,32 @@ inline constexpr pm::sdk::EntryDesc AvatarIKGoal_RightHand{.key = "AvatarIKGoal.
                                                            .kind = pm::sdk::Kind::EnumValue, .owner = "AvatarIKGoal",
                                                            .name = "RightHand"};
 
+/// Final IK's body solver for a VR rig (RootMotion.FinalIK.VRIK): the head and hands reach for their targets and the
+/// body follows. VRPlayer.vrik is the VR investigator's. Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc VRIK{.key = "VRIK", .name = "VRIK", .assembly = "Assembly-CSharp-firstpass",
+                                         .ns = "RootMotion.FinalIK", .base = &FinalIK_IK};
+/// Its solver, an IKSolverVR. Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc VRIK_solver{.key = "VRIK.solver", .kind = pm::sdk::Kind::Field, .owner = "VRIK",
+                                                .name = "solver"};
+/// The VR body's solver (RootMotion.FinalIK.IKSolverVR). Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc IKSolverVR{.key = "IKSolverVR", .name = "IKSolverVR",
+                                               .assembly = "Assembly-CSharp-firstpass", .ns = "RootMotion.FinalIK",
+                                               .base = &IKSolver};
+/// The left arm, an IKSolverVRArm. Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc IKSolverVR_leftArm{.key = "IKSolverVR.leftArm", .kind = pm::sdk::Kind::Field,
+                                                       .owner = "IKSolverVR", .name = "leftArm"};
+/// The right arm, an IKSolverVRArm. Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc IKSolverVR_rightArm{.key = "IKSolverVR.rightArm", .kind = pm::sdk::Kind::Field,
+                                                        .owner = "IKSolverVR", .name = "rightArm"};
+/// One arm of the VR body's solver (IKSolverVR.Arm, a class nested in IKSolverVR). Inferred: Final IK's own
+/// documentation.
+inline constexpr pm::sdk::EntryDesc IKSolverVRArm{.key = "IKSolverVRArm", .owner = "IKSolverVR", .name = "Arm",
+                                                  .assembly = "Assembly-CSharp-firstpass"};
+/// The Transform the arm's hand reaches for, world space. On the VR investigator's rig it is where that hand is
+/// held. Inferred: Final IK's own documentation.
+inline constexpr pm::sdk::EntryDesc IKSolverVRArm_target{.key = "IKSolverVRArm.target", .kind = pm::sdk::Kind::Field,
+                                                         .owner = "IKSolverVRArm", .name = "target"};
+
 }  // namespace pm::map
 
 // The game API for Final IK (sdk/api/game_api.h). Main thread. An entry that did not resolve logs once and returns its
@@ -282,6 +308,26 @@ inline constexpr pm::sdk::EntryDesc AvatarIKGoal_RightHand{.key = "AvatarIKGoal.
 namespace phasmo {
 /// @addtogroup runtime
 /// @{
+
+/// Final IK's VR body solver component. `vrik` below is one.
+struct VRIK {
+  /// Its solver, an IKSolverVR: solver.get(vrik). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::VRIK_solver, pm::api::Ref<pm::map::IKSolverVR>> solver{};
+};
+
+/// The VR body's solver. `solver` below is one.
+struct IKSolverVR {
+  /// The left arm: leftArm.get(solver). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::IKSolverVR_leftArm, pm::api::Ref<pm::map::IKSolverVRArm>> leftArm{};
+  /// The right arm: rightArm.get(solver). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::IKSolverVR_rightArm, pm::api::Ref<pm::map::IKSolverVRArm>> rightArm{};
+};
+
+/// One arm of the VR body's solver. `arm` below is one.
+struct IKSolverVRArm {
+  /// The Transform its hand reaches for: target.get(arm). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::IKSolverVRArm_target, pm::api::Ref<pm::map::Transform>> target{};
+};
 
 /// Any Final IK solver. `solver` below is one.
 struct IKSolver {

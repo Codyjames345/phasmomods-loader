@@ -6,6 +6,87 @@ a host runs a mod built for the same major version and a minor no newer than its
 major version `PmHostApi` and every published struct only grow at the end, and every content struct begins with its
 `size`, so a mod built for an older minor keeps loading.
 
+## [2.8] - Unreleased
+
+The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on it.
+
+### Added
+
+- `pm::api::take_array<T>` reads an array an engine function hands back through a `BlittableArrayWrapper`, and frees
+  the engine's copy when it made one (`BindingsAllocator.FreeNativeOwnedMemory`).
+- Map entries: `Shader`, `BindingsAllocator`, `BindingsAllocator.FreeNativeOwnedMemory`, `Motion`, `PlayableGraph`,
+  `PlayableHandle`, `PlayableOutputHandle`, `AnimationPlayableGraphExtensions`, `AnimationPlayableOutput`,
+  `AnimationPlayableOutputExtensions`, `AnimationClipPlayable`, `AnimationMixerPlayable`, and the game's new hiding
+  place classes `PlayerHideoutBase`, `IPlayerHideout`, `PlayerHideoutBase.occupants` and
+  `PlayerHideoutBase.ArePlayersInside`, `GhostHuntState.DoorPick`, and the ghost's own blow-outs of a flame,
+  `FireSource.blowOutWait`, `FireSource.ResetBlowOutWait` and `FireSource.RollGhostBlowOut`, and
+  `DifficultyOption.SetValueText`, and the voice recognition's `SpeechRecognitionController`,
+  `SpeechRecognitionController.OnVoskPhraseRecognized`, `SpeechRecognitionController.OnPhraseRecognized` and
+  `EVPRecorder.OnPhraseRecognized`, and the ghost's interaction after a pulse, `GhostActivity.PulseInteraction`,
+  `GhostActivity.InteractWithARandomDoor` and `GhostActivity.TryInteractWithLightSwitch`, and Final IK's VR solver,
+  `VRIK`, `VRIK.solver`, `IKSolverVR`, `IKSolverVR.leftArm`, `IKSolverVR.rightArm`, `IKSolverVRArm`,
+  `IKSolverVRArm.target`, with `VRPlayer.vrik`.
+- An `IsNot` fact on a method entry: the candidate is not the method another entry of the same owner found.
+- `tools/engine_externs.ps1` and `gamecheck --engine-externs`: the offline check proves the icalls a game build strips
+  against the engine's own assemblies for the build's Unity version (`PM_UNITY`).
+
+### Changed
+
+- **Every icall entry names its Unity 6 engine function** (`X_Injected` where Unity renamed it) with that function's
+  parameters. A mod still calls it with the managed extern's arguments, a Unity object, string, array or List as the
+  managed one, as before: the host converts them to what the running engine takes (an object's native pointer, a
+  span, a list wrapper) and converts a returned object back. A null or destroyed object is not passed: the function is
+  not called and the wrapper returns its type's default. So a mod built for an earlier contract calls the same engine
+  functions on Unity 6 with no rebuild, and the next engine change needs only a loader update. The contract's table is
+  unchanged.
+- An icall wrapper answers a `float` or a `double` exactly where its entry's `type` names one (it does not compile
+  otherwise), and never a struct wider than 8 bytes. `Animator.GetFloatID`, `AnimationClip.get_length`,
+  `NavMeshAgent.get_angularSpeed` and `PlayableHandle.GetTime_Injected` name theirs.
+- The resolver counts a field access through a register that holds `this` on every path to the access, not only
+  through one that holds it throughout the method ([mapping](internals/mapping.md)).
+- A `Called` fact also counts calls from the owner's nested types (its coroutines and lambdas), and the resolver reads
+  a leaf function that branches forward (a null check) or ends in a jump through a register (a virtual method's stub).
+- `phasmo::Cloth::get_vertices` and `get_normals` fill a `BlittableArrayWrapper`; read it with
+  `pm::api::take_array<phasmo::Vector3>`.
+- `phasmo::Camera::WorldToViewportPoint` is the engine function: `WorldToViewportPoint(camera, &world, 2, &out)`, 2
+  being the camera's own eye. The game build strips the managed method.
+- **Hiding places.** The game made closets and other hiding spots one kind, `PlayerHideoutBase`. `Player.closet`,
+  `GhostHuntState.searchCloset` and `GhostHuntState.SetCloset` hold any hiding place (`Ref<IPlayerHideout>`): ask
+  `pm::api::as<pm::map::ClosetZone>` for a closet. `ClosetZone.occupants` and `ClosetZone.ArePlayersInside` became
+  `PlayerHideoutBase.occupants` and `PlayerHideoutBase.ArePlayersInside`; `phasmo::ClosetZone::occupants` and
+  `ArePlayersInside` still compile and read them.
+- On build 26953584 the hunt's chase is part of its step: `GhostHuntState.Chase` is the step's update, so hooking it
+  hooks the whole step.
+- `Rigidbody.get_velocity` and `set_velocity` keep their keys and wrappers and call Unity 6's `get_linearVelocity` and
+  `set_linearVelocity`.
+- Game methods that gained a parameter on build 26953584: `SaltSpot.SyncSalt` takes the Gallu's rage first
+  (`SyncSalt(salt, galluState, &info)`, a hook's detour gets it too), `JournalRigController.HideJournal` takes a second
+  bool that also switches the rig's JournalController (pass false for the book alone), and `ObjectPooler.SpawnFromPool`
+  takes a last bool that switches the object on.
+- `phasmo::NavMeshAgent::steer` works on build 26953584 with no change to a mod. The host no longer patches the crowd's
+  steering loop: it detours the crowd's steer-direction function (`UnityPlayer.SteerDirectionCall`, found through its
+  one call in the loop) and replaces the answer for the asked agent only, reading the agent's position field from
+  `UnityPlayer.SteerPositionField`. `UnityPlayer.SteerSite` is gone. `NavMeshAgent::GetInternalAgent` was found again
+  in Unity 6's player.
+
+### Removed
+
+- `PhotonObjectInteract.view`: the game dropped the field, and PhotonObjectInteract is now a `MonoBehaviourPun`. Use
+  `phasmo::MonoBehaviourPun::get_photonView(interact)`.
+- `LocalPlayer.TeleportPlayer`: the game's PC move is now `LocalPlayer.SetPlayerPosition` (added), which places the rig's
+  movement controller (`LocalPlayer.characterController`) rather than the rig's root and leaves the controller switched
+  as it was. A mod that moved the rig by a gap now moves the controller by it ([players](systems/players.md)).
+- `PhraseListenerController`, its `OnPhraseRecognized` and `NetworkedReaction`: the game removed the class. Every
+  phrase this client recognises now comes through `SpeechRecognitionController.OnPhraseRecognized` (same parameters).
+  The ghost's reaction to its name is gone from the game; its voice commands replaced it ([voice](systems/voice.md)).
+- `GhostActivity.doorChance` and `GhostActivity.lightChance`: the game rolls its door and light chances inside the
+  interaction after a pulse now. Hook `GhostActivity.PulseInteraction` for the whole interaction, or
+  `GhostActivity.TryInteractWithLightSwitch` and `GhostActivity.GetDoorToOpen` for the light and door it takes.
+- `VRPlayer.leftHandIK` and `VRPlayer.rightHandIK`: the game removed them with its PlayStation VR code. A hand's IK
+  target is now read through `VRPlayer.vrik` ([players](systems/players.md)).
+- `GhostDotsState.GoToNearest`, `.radius`, `.destination` and `.hasDestination`: the game rewrote the D.O.T.S. walk
+  without them. `GhostDotsState` itself is found by its new shape.
+
 ## [2.7] - Unreleased
 
 ### Added
