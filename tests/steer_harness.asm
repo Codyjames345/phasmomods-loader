@@ -1,12 +1,12 @@
 ; Runs the host's steering stub the way UnityPlayer's crowd update reaches it, for tests/movement_test.cpp: RBX the
-; agent, XMM14, XMM15 and a slot of the frame the direction, and the code at the patched site runs from its first
+; agent, two slots of the frame and XMM15 the direction, and the code at the patched site runs from its first
 ; byte, so through the host's jump to the stub and its jump back. After that has run it hands back what the code
 ; following the site would read.
 ;
-; void pm_steer_run(void* site, void* agent, float* x, float* y, float* z, float* speed, int frameSlot)
+; void pm_steer_run(void* site, void* agent, float* x, float* y, float* z, float* speed, int xSlot, int ySlot)
 ;
-; `frameSlot` is the slot's offset from RSP at the site, which CALL's return address puts 8 below this
-; frame's RSP. It is a byte, and the frame has room for it.
+; `xSlot` and `ySlot` are the slots' offsets from RSP at the site, which CALL's return address puts 8 below
+; this frame's RSP. Each is a byte, and the frame has room for it.
 
 PUBLIC pm_steer_run
 
@@ -31,23 +31,29 @@ pm_steer_run PROC FRAME
     mov     rbx, rdx                          ; the agent
     mov     rsi, r8                           ; x
     mov     rdi, r9                           ; y
+    mov     r10d, dword ptr [rsp+180h+18h+38h] ; X's frame slot, from RSP at the site
+    sub     r10, 8                            ; from RSP here
+    movss   xmm0, dword ptr [rsi]
+    movss   dword ptr [rsp+r10], xmm0
+    mov     r10d, dword ptr [rsp+180h+18h+40h] ; Y's frame slot
+    sub     r10, 8
+    movss   xmm0, dword ptr [rdi]
+    movss   dword ptr [rsp+r10], xmm0
     mov     r10, qword ptr [rsp+180h+18h+28h] ; z
-    mov     r11d, dword ptr [rsp+180h+18h+38h] ; the frame slot, from RSP at the site
-    sub     r11, 8                            ; from RSP here
-    movss   xmm14, dword ptr [rsi]
-    movss   xmm15, dword ptr [rdi]
-    movss   xmm0, dword ptr [r10]
-    movss   dword ptr [rsp+r11], xmm0
+    movss   xmm15, dword ptr [r10]
     xorps   xmm0, xmm0
     call    rax
 
-    movss   dword ptr [rsi], xmm14
-    movss   dword ptr [rdi], xmm15
     mov     r10, qword ptr [rsp+180h+18h+28h]
-    mov     r11d, dword ptr [rsp+180h+18h+38h]
-    sub     r11, 8
-    movss   xmm1, dword ptr [rsp+r11]
-    movss   dword ptr [r10], xmm1
+    movss   dword ptr [r10], xmm15
+    mov     r10d, dword ptr [rsp+180h+18h+38h]
+    sub     r10, 8
+    movss   xmm1, dword ptr [rsp+r10]
+    movss   dword ptr [rsi], xmm1
+    mov     r10d, dword ptr [rsp+180h+18h+40h]
+    sub     r10, 8
+    movss   xmm1, dword ptr [rsp+r10]
+    movss   dword ptr [rdi], xmm1
     mov     r10, qword ptr [rsp+180h+18h+30h] ; speed
     movss   dword ptr [r10], xmm0
 

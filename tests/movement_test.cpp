@@ -22,7 +22,8 @@
 #include "steering.h"
 #include "walk_state.h"
 
-extern "C" void pm_steer_run(void* site, void* agent, float* x, float* y, float* z, float* speed, int frameSlot);
+extern "C" void pm_steer_run(void* site, void* agent, float* x, float* y, float* z, float* speed, int xSlot,
+                             int ySlot);
 extern "C" unsigned char pm_steer_begin[], pm_steer_end[];
 
 namespace {
@@ -150,7 +151,7 @@ struct Read {
 // the agent.
 Read crowd_update(void* agent) {
   Read r{1, 2, 3, 0};
-  pm_steer_run(site(), agent, &r.x, &r.y, &r.z, &r.speed, steering::kDirectionZ);
+  pm_steer_run(site(), agent, &r.x, &r.y, &r.z, &r.speed, steering::kDirectionX, steering::kDirectionY);
   return r;
 }
 
@@ -164,14 +165,16 @@ std::vector<int> pattern_bytes() {
   return out;
 }
 
-// The bytes the host patches and the frame slot its stub writes are the map's pattern's own: its first 8 bytes, and its
-// byte 17, the third instruction's displacement. The static_asserts in steering.h hold the instructions' forms.
+// The bytes the host patches and the frame slots its stub writes are the map's pattern's own: its first 8 bytes, and its
+// bytes 17 and 27, the third and fifth instructions' displacements. The static_asserts in steering.h hold the instructions' forms.
 void the_patch_reads_its_bytes_from_the_map() {
   const std::vector<int> pattern = pattern_bytes();
-  CHECK(pattern.size() > 17);
-  if (pattern.size() <= 17) return;
+  CHECK(pattern.size() > 27);
+  if (pattern.size() <= 27) return;
   for (size_t i = 0; i < steering::kReplaced.size(); ++i) CHECK(steering::kReplaced[i] == pattern[i]);
-  CHECK(steering::kDirectionZ == pattern[17]);
+  CHECK(steering::kDirectionX == pattern[17]);
+  CHECK(steering::kDirectionY == pattern[27]);
+  CHECK(steering::kDirectionX != steering::kDirectionY);
 }
 
 // Asking puts the jump over the site. With nobody steering, the stub runs the replaced instruction and goes back, so the

@@ -12,7 +12,7 @@
 #include "runtime.h"
 
 extern "C" {
-extern unsigned char pm_steer_begin[], pm_steer_end[], pm_steer_replaced[], pm_steer_replaced_end[];
+extern unsigned char pm_steer_begin[], pm_steer_end[], pm_steer_x_end[], pm_steer_replaced[], pm_steer_replaced_end[];
 extern unsigned char pm_steer_target[], pm_steer_active[], pm_steer_dx[], pm_steer_dz[];
 }
 
@@ -46,11 +46,12 @@ bool install() {
     PM_LOG("steering: the stub has no room for the instruction it replaces; steering unavailable");
     return false;
   }
-  // The stub as the game's build wants it: the map's frame slot and the instruction the jump replaces.
+  // The stub as the game's build wants it: the map's frame slots and the instruction the jump replaces.
   std::vector<unsigned char> stub(pm_steer_begin, pm_steer_end);
   const size_t at = static_cast<size_t>(pm_steer_replaced - pm_steer_begin);
   std::memcpy(stub.data() + at, kReplaced.data(), kReplaced.size());
-  stub[at - 1] = kDirectionZ;
+  stub[static_cast<size_t>(pm_steer_x_end - pm_steer_begin) - 1] = kDirectionX;
+  stub[at - 1] = kDirectionY;
   void* page = nullptr;
   if (!hooks::patch_site(site()->code, kReplaced.data(), kReplaced.size(), stub.data(), stub.size(), &page,
                          pm::map::UnityPlayer_SteerSite.key)) {

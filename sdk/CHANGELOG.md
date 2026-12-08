@@ -63,6 +63,9 @@ The game moved to Unity 6000.0.71f1 (Steam build 26953584). This version runs on
   (`SyncSalt(salt, galluState, &info)`, a hook's detour gets it too), `JournalRigController.HideJournal` takes a second
   bool that also switches the rig's JournalController (pass false for the book alone), and `ObjectPooler.SpawnFromPool`
   takes a last bool that switches the object on.
+- `phasmo::NavMeshAgent::steer` works on build 26953584 with no change to a mod: the host found the crowd's steering
+  site and `NavMeshAgent::GetInternalAgent` again in Unity 6's player, which keeps the agent's direction in other
+  places, and its stub follows them.
 
 ### Removed
 

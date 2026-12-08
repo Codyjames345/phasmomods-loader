@@ -16,29 +16,32 @@
 namespace pm::map {
 
 /// The crowd update's read of a CrowdAgent's desired speed into XMM0, an 8-byte instruction, where steering
-/// replaces the agent's direction: RBX is the CrowdAgent, XMM14 and XMM15 hold its normalised direction's X
-/// and Y and a slot of the stack frame its Z, and the next instructions scale all three by the speed. The
-/// pattern covers those uses through the three multiplies. Live: the steering stub at this site steered
-/// the ghost in game, 2026-10-17.
+/// replaces the agent's direction: RBX is the CrowdAgent, two slots of the stack frame hold its normalised
+/// direction's X and Y and XMM15 its Z, and the next instructions load X and Y and scale all three by the speed.
+/// The pattern covers those loads and uses through the three multiplies. Build 26953584 (Unity 6) moved the
+/// direction: build 25811160 held X and Y in XMM14 and XMM15 and Z in a frame slot. Decompiled from the
+/// disassembly: the crowd update stores the direction its path gives in those places just before, and zeroes
+/// them for an agent with no path. Live on build 25811160, 2026-10-17; build 26953584 waits on a live check.
 inline constexpr pm::sdk::EntryDesc UnityPlayer_SteerSite{
-    .key = "UnityPlayer.SteerSite", .kind = pm::sdk::Kind::NativeSite, .confidence = pm::sdk::Confidence::Live,
+    .key = "UnityPlayer.SteerSite", .kind = pm::sdk::Kind::NativeSite, .confidence = pm::sdk::Confidence::Decompiled,
     .assembly = "UnityPlayer",
-    .pattern = "F3 0F 10 83 90 02 00 00 45 0F 28 D3 F3 0F 10 4C 24 24 41 0F 28 E4 F3 44 0F 10 8B 48 01 00 00 "
-               "41 0F 28 EC F3 44 0F 59 0D ?? ?? ?? ?? 4C 8B FE 4C 63 B3 E0 01 00 00 F3 44 0F 59 F0 F3 44 0F "
-               "59 F8 F3 0F 59 C8",
+    .pattern = "F3 0F 10 83 90 02 00 00 45 0F 28 D3 F3 0F 10 5C 24 28 41 0F 28 EC F3 0F 10 64 24 2C 45 0F 28 F4 "
+               "F3 44 0F 10 8B 48 01 00 00 4C 8B FD F3 44 0F 59 0D ?? ?? ?? ?? 4C 63 B3 E0 01 00 00 F3 44 0F 59 "
+               "F8 F3 0F 59 D8 F3 0F 59 E0",
     .within = ".text"};
 
 /// NavMeshAgent::GetInternalAgent: from a native NavMeshAgent (a managed one's Object.m_CachedPtr), the
 /// CrowdAgent the crowd steers, or null. It reads the agent's handle and returns the entry that handle names
-/// in the crowd's agent array. A look-alike reads the same handle but returns another table's entry, so the
-/// pattern runs through the array's stride. It begins a function. Live: steering called it for the agent
-/// it steered in game, 2026-10-17.
+/// in the crowd's agent array, or null when the handle is stale (its generation no longer matches the
+/// entry's). A look-alike reads the same handle but returns another table's entry, so the pattern runs
+/// through the array's stride and the add that ends it. It begins a function. Decompiled for build 26953584,
+/// which added the generation check and moved the handle; live on build 25811160, 2026-10-17.
 inline constexpr pm::sdk::EntryDesc UnityPlayer_GetInternalAgent{
     .key = "UnityPlayer.NavMeshAgent.GetInternalAgent", .kind = pm::sdk::Kind::NativeSite,
-    .confidence = pm::sdk::Confidence::Live, .assembly = "UnityPlayer",
-    .pattern = "48 8B 51 60 48 8B 05 ?? ?? ?? ?? 48 8B CA 48 C1 E9 04 4C 8B 80 90 00 00 00 8B C2 24 0F 3C 01 "
-               "74 05 33 D2 8B C2 C3 41 3B 88 80 00 00 00 73 F2 8B C1 48 69 C8 C0 02 00 00 49 8B 80 A0 00 00 "
-               "00 48 03 C1",
+    .confidence = pm::sdk::Confidence::Decompiled, .assembly = "UnityPlayer",
+    .pattern = "48 8B 05 ?? ?? ?? ?? 4C 8B 51 50 4D 8B C2 49 C1 E8 04 4C 8B 88 90 00 00 00 41 8B C2 24 0F 3C 01 "
+               "74 03 33 C0 C3 45 3B 81 80 00 00 00 73 F4 49 8B 89 A0 00 00 00 41 8B C0 48 69 D0 C0 02 00 00 49 "
+               "C1 EA 24 41 0F B7 C2 3B 84 0A BC 02 00 00 75 D2 41 8B C0 48 69 C0 C0 02 00 00 48 03 C1",
     .within = ".text"};
 
 /// What the host's steering needs, its own required list (no mod names these): the site it patches, the function

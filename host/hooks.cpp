@@ -155,7 +155,7 @@ size_t remove_since(size_t start);
 
 // The other threads of the process, stopped while game code is written, as MinHook stops them when
 // it enables a hook: no atomic write covers a site that crosses a cache line (UnityPlayer.SteerSite
-// does). open() lists and opens them and allocates all it needs; while they are
+// did in build 25811160). open() lists and opens them and allocates all it needs; while they are
 // suspended nothing here allocates, logs or takes a lock another thread could hold.
 class Frozen {
  public:
