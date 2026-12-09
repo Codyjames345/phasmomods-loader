@@ -20,6 +20,14 @@ major version `PmHostApi` and every published struct only grow at the end, and e
   copies some methods up to 25 times, past the 8 the game API could hook before, which kept the Dev Menu off.
 - A mod key whose every default the game already binds still gets its keybinds row, with no key until the player
   picks one. Before, it had no action and no row on that device.
+- The map resolves on the game's update of 2026-12-08 (Steam build 27202339) with no entry pinned to it. Where the
+  facts leave several look-alike methods, the resolver keeps the one the game reaches, reading the build's
+  global-metadata.dat for the methods and classes code names through runtime-metadata slots (delegates, coroutines).
+  `CalledBy` facts also count the calls of a coroutine's state machine.
+- `GhostAI.FlashAppear` is optional: on build 27202339 `GhostAI.Update` holds a copy of its body and nothing calls it.
+- On build 27202339 the ghost's door step after a pulse is `GhostActivity.InteractWithARandomDoor`, which holds a
+  copy of `GhostActivity.GetDoorToOpen`'s pick, so a hook on `GetDoorToOpen` no longer sees the ghost's own idle door.
+  Hook `InteractWithARandomDoor`, or `GhostAI.ChangeState` with `GhostState.door` inside it, to change that door.
 
 ### Removed
 

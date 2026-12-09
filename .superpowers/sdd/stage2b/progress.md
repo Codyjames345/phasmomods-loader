@@ -1160,3 +1160,41 @@ Read with re/callers.mjs-style caller trees (scratchpad tree.mjs) and Ghidra dec
   new build. No red test: the file-following needs UnityPy and real asset files; the snapshot test is unchanged.
 - Proposed to the user: a liveness tie-break in the resolver (when facts leave several method candidates, keep
   those reached from a dispatched root), plus reading runtime-metadata slots for delegates and coroutines.
+
+### 2026-12-09 The map adapts to build 27202339 (resolver reach, metadata, door chance)
+
+User's choices (AskUserQuestion): "Full liveness" for the resolver; "Yes, move both" for the door change.
+- Resolver: when facts leave several method candidates that are not one behaviour, it keeps the one the game
+  reaches (sdk/internals/mapping.md, "What the game reaches"). Roots: ctor/cctor, Unity messages, explicit and
+  ancestor-named implementations (not for compiler-generated classes), direct calls from other families in any
+  executable section (GameAssembly's code is in "il2cpp", not .text: first version scanned .text only, caught in
+  self-review, test red then green). Propagates through calls and runtime-metadata slots (MethodDef: delegate
+  target; TypeInfo: every method of an allocated class). Any unreadable reached code blocks the pick.
+- New sdk/resolver/metadata.* reads global-metadata.dat v31 and the metadata registration (in .rdata on the real
+  build; first version scanned .data only, test added red then green). gamecheck takes --metadata (gamecheck.ps1
+  passes the copied file); the host reads <exe>_Data/il2cpp_data/Metadata/global-metadata.dat on the resolve thread
+  and logs and goes without when it cannot. ModelType/ModelMethod carry tokens (dump and runtime exports
+  il2cpp_class_get_type_token / il2cpp_method_get_token).
+- CalledBy also counts the calls of a class the fact method allocates (GhostController.Start is now a coroutine),
+  and no longer counts a call to a body several families share (the state machine's ctor calls Object's ctor,
+  which four empty GhostController methods share).
+- Map: GhostHuntState.Chase drops Calls Started (the chase is its own method again on 27202339, inlined on
+  26953584); PulseInteraction is Calls InteractWithARandomProp (the door step is now InteractWithARandomDoor, with
+  GetDoorToOpen's pick copied in, then a light step with TryInteractWithLightSwitch's body copied in, then the prop
+  chance; the Poltergeist's throw roll left the pulse and its prop roll is 20 again). FlashAppear optional
+  (inlined into Update). Notes and systems docs say which build does what. All decompiled on c87f.
+- Custom Ghosts: the Bogeyman closet-door rule hooks InteractWithARandomDoor and turns the target of its
+  GhostAI.ChangeState(door) to the closet door's Door.interact; GetDoorToOpen and PulseInteraction hooks gone.
+  restraint_test reworked (red with the turn removed). Playable Ghost: no code change. Its pulse scope covers the
+  door, light and prop rolls whatever is inlined; the game's rolls now go through a labelled random wrapper that
+  calls Random.RandomRangeInt and then lets a label-keyed table of fixed results replace the draw (empty in normal
+  play), so its RandomRangeInt hook still answers them. roll.h literals still match (door 25/30/10, light 25/10,
+  prop 100/85/20).
+- gamecheck -Expect on 27202339: 2139 entries, 2012 resolved, 4 missing (all optional), 0 ambiguous, 0 blocked;
+  exit 0. Eight picks by reach, each equal to the address read by hand in the decompiles. Expectations rewritten
+  from this resolution as at the Unity 6 port (509 lines); the 26953584 values are in re/dump/notes/expect-26953584/.
+  validate.ps1 116/116.
+- Not checked: the new map against the 26953584 dump (users are on 27202339); GhostIdleState's roll order
+  (roll.h Idle) on 27202339; the host's metadata read only runs in the game (no offline test of the exe path).
+SMOKE: Bogeyman idle doors are mostly closet doors; Playable Ghost aimed door/light/prop; hunts chase and kill;
+ghost spawns at contract start (SpawnGate through the coroutine); stamina out-of-breath sound.
