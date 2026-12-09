@@ -584,6 +584,19 @@ inline constexpr pm::sdk::EntryDesc TMP_Text_set_fontSharedMaterial{.key = "TMP_
                                                                     .owner = "TMP_Text",
                                                                     .name = "set_fontSharedMaterial"};
 
+/// TextMeshPro's base of a font asset (Unity.TextMeshPro, namespace TMPro): what TMP_Text.get_font gives is a
+/// TMP_FontAsset, one of these. Inferred: TextMeshPro's documented API.
+inline constexpr pm::sdk::EntryDesc TMP_Asset{.key = "TMP_Asset", .name = "TMP_Asset", .assembly = "Unity.TextMeshPro",
+                                              .ns = "TMPro"};
+
+/// The font's own material, whose main texture is the font's atlas. A text's shared material is set on its own and
+/// can be another font's: on build 27202339 the title of the ghost voice command panel under the local rig keeps the
+/// Arabic font's material (Amiri's atlas) under the Caveat font, so copying a text's font and its material together
+/// draws Caveat's glyphs from the Arabic atlas. Inferred: TextMeshPro's documented property getter.
+inline constexpr pm::sdk::EntryDesc TMP_Asset_get_material{.key = "TMP_Asset.get_material", .kind = pm::sdk::Kind::Method,
+                                                           .owner = "TMP_Asset", .name = "get_material",
+                                                           .type = "@Material"};
+
 /// How a TextMeshPro text is aligned (Unity.TextMeshPro, namespace TMPro). Inferred: TextMeshPro's
 /// documented API.
 inline constexpr pm::sdk::EntryDesc TextAlignmentOptions{.key = "TextAlignmentOptions", .name = "TextAlignmentOptions",
@@ -935,11 +948,19 @@ struct TMP_Text {
   static constexpr pm::api::Method<pm::map::TMP_Text_get_font, pm::api::Object(pm::api::Ref<pm::map::TMP_Text>)> get_font{};
   /// set_font(text, font). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::TMP_Text_set_font, void(pm::api::Ref<pm::map::TMP_Text>, pm::api::Object)> set_font{};
-  /// get_fontSharedMaterial(text): its font's shared material. Unresolved: null.
+  /// get_fontSharedMaterial(text): the material it draws with, which can be another font's (TMP_Asset::get_material
+  /// gives a font's own). Unresolved: null.
   static constexpr pm::api::Method<pm::map::TMP_Text_get_fontSharedMaterial, pm::api::Ref<pm::map::Material>(pm::api::Ref<pm::map::TMP_Text>)> get_fontSharedMaterial{};
   /// set_fontSharedMaterial(text, material). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::TMP_Text_set_fontSharedMaterial, void(pm::api::Ref<pm::map::TMP_Text>, pm::api::Object)>
       set_fontSharedMaterial{};
+};
+
+/// TextMeshPro's font asset. `font` below is one, as TMP_Text::get_font gives it.
+struct TMP_Asset {
+  /// get_material(font): the font's own material, drawn from its atlas. Give a text this with the font, not another
+  /// text's shared material, which can be another font's. Unresolved: null.
+  static constexpr pm::api::Method<pm::map::TMP_Asset_get_material, pm::api::Ref<pm::map::Material>(pm::api::Object)> get_material{};
 };
 
 /// How a TextMeshPro text is aligned. Unresolved: 0.

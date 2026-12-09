@@ -18,10 +18,10 @@ namespace {
 
 phasmo::Vector2 to_game(Vec2 v) { return {v.x, v.y}; }
 
-// A text the game itself made, to copy its font from. One under this client's own player rig comes first: the journal,
-// the HUD and the interact prompts are built from the game's UI font, and they are there whether or not they are on
-// screen. Which text the rest of the scene happens to hold is not something to depend on: an emote's name came out in
-// another font entirely (the user's report, 2026-11-10).
+// A text the game itself made, to copy its font from. One under this client's own player rig comes first: since build
+// 27202339 the rig holds the ghost voice command panel, whose texts use the game's UI font (Caveat, as the journal's do),
+// and they are there whether or not they are on screen. Which text the rest of the scene happens to hold is not
+// something to depend on: an emote's name came out in another font entirely (the user's report, 2026-11-10).
 void* game_text_sample() {
   void* type = phasmo::TextMeshProUGUI::type.type_object();  // a System.Type: raw by design
   if (!type) return nullptr;
@@ -32,13 +32,18 @@ void* game_text_sample() {
   return phasmo::Object::FindObjectOfType(type, false).raw();
 }
 
-// Copy the game's own UI font and material from a text the game already shows.
+// Give the text the game's own UI font, taken from a text the game made, and that font's own material. Never the
+// sample's material: a text's material is set apart from its font and can be another font's. The rig's first text on
+// build 27202339 draws Caveat with the Arabic font's material, which drew the mods' text from the Arabic atlas (the
+// user's report, 2026-12-09).
 void style_like_game(void* text) {
   const auto sample = api::Object::unchecked(game_text_sample());  // still a void* return until 3c
   if (!sample || sample.raw() == text || !game::alive(sample.raw())) return;
-  if (const auto font = phasmo::TMP_Text::get_font(sample)) phasmo::TMP_Text::set_font(text, font);
-  if (const auto material = phasmo::TMP_Text::get_fontSharedMaterial(sample))
-    phasmo::TMP_Text::set_fontSharedMaterial(text, material.raw());  // the still-void* text goes raw, so the material does too
+  const auto font = phasmo::TMP_Text::get_font(sample);
+  const auto material = font ? phasmo::TMP_Asset::get_material(font) : nullptr;
+  if (!font || !material) return;  // without the font's own material the font would draw from the wrong atlas
+  phasmo::TMP_Text::set_font(text, font);
+  phasmo::TMP_Text::set_fontSharedMaterial(text, material.raw());  // the still-void* text goes raw, so the material does too
 }
 
 void* child(void* parent, const char* name) {

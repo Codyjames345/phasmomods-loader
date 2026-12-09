@@ -79,8 +79,9 @@ constexpr float kSongVolume = 0.05f;
 constexpr const char* kVolumeSetting = "volume";
 constexpr float kHeadClearance = 0.3f;  // in VR, the head stays hidden while this close to the headset, in metres
 
-// The key's id and its defaults (the user's: B, D-pad down, a free left-controller button; each falls back when the
-// game binds it, keybinds.h), and the VR controllers' buttons the mod reads.
+// The key's id and its defaults (the user's: N, chosen 2026-12-09 as the game now binds both B and X; D-pad down; a free
+// left-controller button; each falls back when the game binds it, keybinds.h), and the VR controllers' buttons the mod
+// reads.
 constexpr const char* kWheelKey = "wheel";
 constexpr const char* kVrPickKey = "vr-pick";
 constexpr const char* kVrEndKeys[] = {"vr-left-grip", "vr-right-grip", "vr-left-trigger", "vr-right-trigger"};
@@ -1712,8 +1713,7 @@ bool start() {
   keys::ModKey wheel;
   wheel.id = kWheelKey;
   wheel.label = i18n::text(kKeyLabel);
-  wheel.paths = {"<Keyboard>/b", "<Gamepad>/dpad/down", "<XRController>{LeftHand}/{PrimaryButton}"};
-  wheel.fallbacks[0] = {"<Keyboard>/x"};
+  wheel.paths = {"<Keyboard>/n", "<Gamepad>/dpad/down", "<XRController>{LeftHand}/{PrimaryButton}"};
   wheel.fallbacks[1] = {"<Gamepad>/dpad/up"};
   keys::add_key(wheel);
   keys::ModKey pick;

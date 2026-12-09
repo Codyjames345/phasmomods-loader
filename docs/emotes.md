@@ -19,13 +19,14 @@ dance.
 
 | | Open the wheel | Pick | Play | Turn pages |
 | --- | --- | --- | --- | --- |
-| Keyboard and mouse | hold X | move the mouse toward a dance | let go of X | scroll the wheel |
+| Keyboard and mouse | hold N | move the mouse toward a dance | let go of N | scroll the wheel |
 | Gamepad | hold D-pad up | push the right stick toward a dance | let go of D-pad up | left and right bumpers |
 | VR | press X on the left controller | point the right controller at a dance | pull the right trigger | point beside the page number and pull the right trigger |
 
-The key's default is B on a keyboard and D-pad down on a gamepad, but the game already uses both (B is the walkie-talkie,
-D-pad down the torch), so the defaults fall back to X and D-pad up. Rebind it in the game's own keybinds menu, where it
-has a row of its own; the mod remembers the rebinding. Letting go with the mouse or stick at rest plays nothing. Pressing
+The key's default is N on a keyboard and D-pad down on a gamepad. The game already uses D-pad down for the torch, so the
+gamepad falls back to D-pad up. If a game update takes a default and its fallback, the key starts with no key on that
+device, and its row in the keybinds menu shows none until the player picks one. Rebind it in the game's own keybinds
+menu, where it has a row of its own; the mod remembers the rebinding. Letting go with the mouse or stick at rest plays nothing. Pressing
 the VR button again closes the wheel. The wheel stays shut while the journal or the pause screen is open.
 
 With more than eight dances the wheel turns pages. Scrolling down and the right bumper go to the next page, scrolling

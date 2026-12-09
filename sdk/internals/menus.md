@@ -111,6 +111,15 @@ whiteboards'. The row's object references were read from its serialized bytes (t
 call names `StartInteractiveRebind` on the row. The rebinding error was in the game's own log of the fifth run. The fourth in-game run showed why the list's size matters: the row was made, at the end of a list whose `Content` it
 did not grow, and could not be scrolled to.
 
+## A keybinds row with no key (2026-12-09)
+
+The user's live test showed the Emotes wheel's keyboard row, whose binding had no path (the game had taken both
+defaults), with the copied row's key, W. The row's refresh (`UpdateBindingDisplay`, readable in the dump) was
+decompiled: it reads the binding's display string, which gives a null device layout for an empty path, then passes that
+layout to `InputSystem.IsFirstLayoutBasedOnSecond` before it calls `TMP_Text.SetText` on `m_BindingText`. That method,
+decompiled too, throws `ArgumentNullException` for an empty first name. The SDK sets the text itself for a mod row with
+no key (`sdk/api/keybinds.cpp`).
+
 ## The audio page's lines (2026-11-10)
 
 The doubled lines the player saw on the audio page were read from the same `PCPlayer` prefab, again with UnityPy. Under

@@ -119,6 +119,7 @@ constexpr int32_t kBindingSize = 0x20;
 constexpr int32_t kAssetMaps = 0x08;                                                            // m_ActionMaps
 constexpr int32_t kLocalControls = 0x08, kControlsActions = 0x08;  // LocalPCPlayer.controls, PCControls.actions
 constexpr int32_t kRowAction = 0x08, kRowBindingId = 0x10, kRowLabel = 0x18;  // RebindActionUI's fields
+constexpr int32_t kRowBindingText = 0x40;  // RebindActionUI.m_BindingText, past the fake's own parts (0x20 to 0x38)
 constexpr int32_t kRefAction = 0x08;                                          // the fake reference's action
 
 Obj g_assetClass, g_mapClass, g_actionClass, g_rowClass, g_refClass, g_textClass;
@@ -270,6 +271,7 @@ void give_entries() {
   fake::field(map::RebindActionUI_m_Action, kRowAction);
   fake::field(map::RebindActionUI_m_BindingId, kRowBindingId);
   fake::field(map::RebindActionUI_m_ActionLabel, kRowLabel);
+  fake::field(map::RebindActionUI_m_BindingText, kRowBindingText);
   fake::method(map::InputActionReference_get_action, reinterpret_cast<void*>(&fake_get_action));
   fake::method(map::InputActionReference_Create, reinterpret_cast<void*>(&fake_create_ref));
   fake::method(map::RebindActionUI_set_actionReference, reinterpret_cast<void*>(&fake_set_ref));
@@ -588,7 +590,10 @@ void fake_destroy(void* o, float) {
   fake::destroy(o);
 }
 
-void a_mod_key_gets_a_row_beside_the_games() {
+// The keybinds menu with one game row, for the gamepad, whose key text shows the game's key.
+Obj g_gameKeyText;
+Obj* g_gameRef = nullptr;  // the game row's action reference
+void set_up_the_menu() {
   give_entries();
   g_copies.clear();
   g_destroyed.clear();
@@ -636,13 +641,15 @@ void a_mod_key_gets_a_row_beside_the_games() {
   pm::api::bind(fake::host(), missing);
   // The game's row for its Torch, on the gamepad: the game map's second binding.
   g_gameRow.klass = &g_rowClass;
-  Obj* gameRef = make_obj(&g_refClass);
+  Obj* gameRef = g_gameRef = make_obj(&g_refClass);
   Obj* gameAction = make_obj(&g_actionClass);
   at<void*>(gameAction, kActionMap) = &g_gameMap;
   at<void*>(gameRef, kRefAction) = gameAction;
   at<void*>(&g_gameRow, kRowAction) = gameRef;
   at<void*>(&g_gameRow, kRowBindingId) = pm::api::make_string("game-1");
   at<void*>(&g_gameRow, kRowLabel) = nullptr;  // as the game's rows: the name is ActionNameText, wired to nothing
+  g_gameKeyText.klass = &g_textClass;
+  at<void*>(&g_gameRow, kRowBindingText) = &g_gameKeyText;  // a copy's key text starts as the game's key
   at<void*>(&g_gameRow, kPartParent) = &g_list;
   at<int32_t>(&g_gameRow, kPartSibling) = 1;
   at<bool>(&g_gameRow, kPartActive) = true;
@@ -661,6 +668,10 @@ void a_mod_key_gets_a_row_beside_the_games() {
   g_boardRow.klass = &g_rowClass;
   at<void*>(&g_boardRow, kPartParent) = &g_board;
   g_rows = {&g_gameRow, &g_boardRow};
+}
+
+void a_mod_key_gets_a_row_beside_the_games() {
+  set_up_the_menu();
   keys::begin_keys("test.mod", "Test Mod", temp_file("pm_keys_row.txt"));
   keys::add_key(emote_key());
   keys::tick_keys();
@@ -685,12 +696,13 @@ void a_mod_key_gets_a_row_beside_the_games() {
   // Every copy's localiser is taken off, or it would write the game's words back when the menu wakes it.
   CHECK(!g_localiserOf[headingLabel] && !g_localiserOf[at<void*>(copy, kPartLabel)]);
   void* ref = at<void*>(copy, kRowAction);
-  CHECK(ref && ref != gameRef);
+  CHECK(ref && ref != g_gameRef);
   void* action = ref ? at<void*>(ref, kRefAction) : nullptr;
   CHECK(action && at<void*>(action, kActionMap) != &g_gameMap);  // the mod's own action
   CHECK(pm::api::to_utf8(at<void*>(copy, kRowBindingId)) == "id-emote.1");
   CHECK(g_texts[at<void*>(copy, kPartLabel)] == "Emote");
   CHECK(g_texts.count(&g_gameLabel) == 0);  // the game's row is untouched
+  CHECK(g_texts.count(&g_gameKeyText) == 0);  // a bound key's text is the game's own refresh's to write
   CHECK(at<bool>(copy, kPartActive));
   CHECK(at<bool>(g_kids[copy][1], kPartActive));  // a row keeps its buttons
   // While the menu is on screen the key's actions are off: Unity refuses to rebind an enabled action ("Cannot rebind
@@ -715,6 +727,38 @@ void a_mod_key_gets_a_row_beside_the_games() {
   CHECK(std::fabs(g_contentSize.y - 2575.0f) < 1e-3f);  // and the Content back to its size
 }
 
+// A key with no key on a device still gets its row, which shows no key. The game's row refresh throws for a binding
+// with no path before it writes the key text (RebindActionUI.m_BindingText), so the copy would keep the key of the row
+// it was copied from (the user's live test, 2026-12-08: the Emotes wheel's unbound keyboard row showed W). A Reset that
+// takes the player's choice off shows no key again.
+void a_row_with_no_key_shows_none() {
+  set_up_the_menu();
+  keys::begin_keys("test.mod", "Test Mod", temp_file("pm_keys_row_unbound.txt"));
+  keys::ModKey k = emote_key();
+  k.fallbacks[1] = {};  // D-pad down is the game's, with nothing to fall back on
+  CHECK(keys::add_key(k));
+  keys::tick_keys();
+  CHECK(keys::bound_path("emote", Device::Gamepad).empty());
+  CHECK(g_copies.size() == 4);
+  if (g_copies.size() != 4) return;
+  void* copy = g_copies[3];
+  // Instantiate copies the field, so the copy's key text is the game row's: the text the copy shows.
+  CHECK(at<void*>(copy, kRowBindingText) == &g_gameKeyText);
+  CHECK(g_texts.count(&g_gameKeyText) && g_texts[&g_gameKeyText].empty());
+  // The player picks a key; Reset takes it off, and the game's refresh again leaves the text as it was.
+  Obj* action = nullptr;
+  for (Obj* o : g_made)
+    if (o->klass == &g_actionClass && pm::api::to_utf8(at<void*>(o, kActionName)) == "emote.1") action = o;  // the gamepad's
+  CHECK(action != nullptr);
+  if (!action) return;
+  rebind(action, "<Gamepad>/buttonNorth");
+  g_texts[&g_gameKeyText] = "Y";  // the game's refresh after the rebind
+  call_hooked<WReset>(&g_page);
+  CHECK(keys::bound_path("emote", Device::Gamepad).empty());
+  CHECK(g_texts[&g_gameKeyText].empty());
+  keys::clear_keys();
+}
+
 }  // namespace
 
 int main() {
@@ -729,6 +773,7 @@ int main() {
   a_rebinding_counts_once_applied();
   a_key_the_game_leaves_no_default_still_gets_an_unbound_action();
   a_mod_key_gets_a_row_beside_the_games();
+  a_row_with_no_key_shows_none();
   std::printf("%s\n", g_failures ? "keybinds tests FAILED" : "keybinds tests passed");
   return g_failures ? 1 : 0;
 }

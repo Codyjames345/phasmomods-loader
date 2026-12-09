@@ -1221,3 +1221,22 @@ User: "Please fix the two things you noticed but didn't do" (the hard-coded UI p
 - validate.ps1 passed.
 SMOKE: the consent notice and lobby messages show their title; the Mods tape appears above News's place, keeps
 Training's look when the board is unfocused, and opens the panel.
+
+## 2026-12-09: mods' text drew from the Arabic atlas; the wheel's key showed W
+
+User: "The emote wheel text is in Arabic, and the default keybind was W. Please fix" and "The dev menu text is
+Arabic/messed up too". The user chose N for the wheel's keyboard default.
+- Read from resources.assets on 27202339 (UnityPy): LocalPCPlayer now holds GhostVoiceCommandTextUI, whose Title draws
+  Caveat-Variable with "Amiri-Regular SDF Material" (Amiri's atlas). core/ui's game_text_sample is the rig's first text,
+  and style_like_game copied its font and its shared material, so every mod text drew Caveat glyph boxes from the Arabic
+  atlas. Fix: the sample's font with the font's own material (TMP_Asset.material); nothing set when either is missing.
+- Decompiled RebindActionUI.UpdateBindingDisplay and InputSystem.IsFirstLayoutBasedOnSecond on c87f: for a binding with
+  no path the device layout is null, IsFirstLayoutBasedOnSecond throws ArgumentNullException, and SetText on
+  m_BindingText never runs. The copied row kept the template's key (W). keybinds empties the key text of a mod row with
+  no key, on making it and after the page's Reset.
+- The wheel's keyboard default is N (the game binds B and X); the X fallback is gone, as the game binds it too.
+- Map: TMP_Asset, TMP_Asset.get_material, RebindActionUI.m_BindingText. gamecheck -Expect exit 0; build record rewritten.
+- Tests: ui_font_test (new: the font's own material; nothing without it); keybinds a_row_with_no_key_shows_none (red
+  before the fix). All 118 pass; validate.ps1 passed.
+SMOKE: the emote wheel's and the dev menu's text read in the game's font; the wheel opens with N; the keybinds menu's
+Emotes row shows N, and a row with no key shows none.

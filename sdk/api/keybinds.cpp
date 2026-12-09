@@ -262,9 +262,20 @@ void detour_apply(Original<phasmo::ControlsManager::ApplyButton> original, void*
   original(page);
   if (g.ready) save_changes();
 }
+// A row whose binding has no key shows none. The row's own refresh (RebindActionUI.m_BindingText's note) throws for a
+// binding with no path before it writes the key text, so a copied row would keep the key of the row it was copied from,
+// and a row reset to no key would keep the key it had.
+void show_no_key(void* row, const Key& k, size_t d) {
+  if (!row || !alive(row) || !effective_path(k, d).empty()) return;
+  if (const auto text = phasmo::RebindActionUI::m_BindingText.get(row)) phasmo::TMP_Text::set_text(text, make_string(""));
+}
+
 void detour_reset(Original<phasmo::ControlsManager::ResetButton> original, void* page) {
   original(page);
-  if (g.ready && g.asset && alive(g.asset)) phasmo::InputActionRebindingExtensions::RemoveAllBindingOverrides(g.asset);
+  if (!g.ready || !g.asset || !alive(g.asset)) return;
+  phasmo::InputActionRebindingExtensions::RemoveAllBindingOverrides(g.asset);
+  for (const Key& k : g.keys)
+    for (size_t d = 0; d < kDevices; ++d) show_no_key(k.rows[d].get(), k, d);
 }
 void detour_closed(Original<phasmo::ControlsManager::OnDisable> original, void* page) {
   original(page);
@@ -357,6 +368,7 @@ void* make_row(void* templ, Key& k, size_t d) {
   const bool on = phasmo::GameObject::get_activeSelf(copyObject);
   phasmo::GameObject::SetActive(copyObject, false);
   phasmo::GameObject::SetActive(copyObject, on);
+  show_no_key(copy.raw(), k, d);
   return copy.raw();
 }
 

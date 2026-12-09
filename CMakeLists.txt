@@ -338,6 +338,9 @@ pm_test(menu_panel sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.c
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
 target_include_directories(menu_panel_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(notice)
+pm_test(ui_font sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
+  sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
+target_include_directories(ui_font_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(held)
 pm_test(held_scan)
 target_compile_definitions(held_scan_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

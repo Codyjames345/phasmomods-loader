@@ -679,6 +679,16 @@ inline constexpr pm::sdk::EntryDesc RebindActionUI_m_ActionLabel{.key = "RebindA
                                                                 .kind = pm::sdk::Kind::Field,
                                                                 .owner = "RebindActionUI", .name = "m_ActionLabel"};
 
+/// The row's key text, a TMP_Text, which shows the binding's current key. The row's refresh (the game's
+/// UpdateBindingDisplay, which it runs when the row wakes and when a rebind ends) asks the Input System about the
+/// binding's device, and for a binding with no path that question throws before the text is written. So a row whose
+/// binding has no key keeps whatever the text showed before: on a copied row, the key of the row it was copied from.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc RebindActionUI_m_BindingText{.key = "RebindActionUI.m_BindingText",
+                                                                .kind = pm::sdk::Kind::Field,
+                                                                .confidence = pm::sdk::Confidence::Decompiled,
+                                                                .owner = "RebindActionUI", .name = "m_BindingText"};
+
 inline constexpr const char* RebindActionUI_InputActionReference[] = {"InputActionReference"};
 inline constexpr const char* RebindActionUI_string[] = {"string"};
 
@@ -975,6 +985,8 @@ struct RebindActionUI {
   static constexpr pm::api::Field<pm::map::RebindActionUI_m_BindingId, pm::api::Object> m_BindingId{};
   /// Its label, a TMP_Text: m_ActionLabel.get(row). Unresolved: null.
   static constexpr pm::api::Field<pm::map::RebindActionUI_m_ActionLabel, pm::api::Object> m_ActionLabel{};
+  /// Its key text, a TMP_Text: m_BindingText.get(row). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::RebindActionUI_m_BindingText, pm::api::Object> m_BindingText{};
   /// set_actionReference(row, reference). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::RebindActionUI_set_actionReference, void(pm::api::Ref<pm::map::RebindActionUI>, pm::api::Ref<pm::map::InputActionReference>)>
       set_actionReference{};

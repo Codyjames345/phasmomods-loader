@@ -108,6 +108,12 @@ itself never writes the label: neither `RebindActionUI.set_actionReference` nor 
 refresh the binding's text. So a copied row keeps a new label only once its localiser is gone. A copy made while the
 menu is hidden wakes when the player opens it.
 
+The binding's text is `RebindActionUI.m_BindingText`. The row's refresh cannot show a binding with no path: it asks the
+Input System which device the binding is for, that question refuses an empty device name with an exception, and the
+refresh stops before it writes the text. So a row whose binding has no key keeps the text it showed before, on a copy
+the key of the row it was copied from. The game's own bindings always have a path; the SDK empties the text of a mod's
+row that has no key.
+
 **Where the menu is.** The keybinds menu is part of each player's journal, not of a scene: the `PCPlayer` prefab holds it
 under `NetworkedJournal/Journal_anim/Journal2.0Canvas/Content/Pause Menu/3 Options/Controls Settings`, with one list for
 the keyboard and mouse (`PC/_Keyboard and mouse`) and one for a controller (`PC/_Controller`). The menu scene spawns the
