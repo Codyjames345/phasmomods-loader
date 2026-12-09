@@ -1237,6 +1237,28 @@ Arabic/messed up too". The user chose N for the wheel's keyboard default.
 - The wheel's keyboard default is N (the game binds B and X); the X fallback is gone, as the game binds it too.
 - Map: TMP_Asset, TMP_Asset.get_material, RebindActionUI.m_BindingText. gamecheck -Expect exit 0; build record rewritten.
 - Tests: ui_font_test (new: the font's own material; nothing without it); keybinds a_row_with_no_key_shows_none (red
-  before the fix). All 118 pass; validate.ps1 passed.
+  before the fix). All 117 pass; validate.ps1 passed.
 SMOKE: the emote wheel's and the dev menu's text read in the game's font; the wheel opens with N; the keybinds menu's
 Emotes row shows N, and a row with no key shows none.
+
+## 2026-12-09: Unlock all opens the difficulties a level holds back
+
+User: "I'd like the dev menu unlock everything to also unlock difficulties that require a higher level. E.g. custom
+difficulty requires level 50".
+- Decompiled on c87f: DifficultyUIManager.ApplyDifficulty and the board's first apply compare the lobby difficulty's
+  requiredLevel (+0x30) with the level system's level at prestige 0 and fall back to the amateur (first apply: the
+  intermediate) preset; the board's display refresh shows lockedObject/lockedText from the shown difficulty's
+  requiredLevel against the saved level; Awake writes 50 into each custom preset. No method answers the gate.
+- Map: Difficulty.requiredLevel and the board's eight built-in preset fields (amateurDifficulty to goldDifficulty).
+  gamecheck -Expect exit 0, every new entry at the decompiled offset; build record rewritten.
+- Dev menu: once a second, while Unlock all applies in the sandbox and the save is frozen (difficulty_unlock_applies),
+  every difficulty the board holds plus the lobby's difficulty, its settled copy and LevelValues.difficulty get level
+  0; when it stops, LoweredLevels puts each back (a copy at 0 gets its preset number's level). The freeze is required
+  because ApplyDifficulty saves the difficulty, level included.
+- Behaviour difference from the store switches, recorded: the difficulty unlock needs the dev session (the menu opened
+  this run), the store switches only the sandbox.
+- Residual: a lowered copy saved as LastDifficulty stays at 0 in EasySave3's in-memory cache until the game closes.
+- Tests: dev_menu_test difficulties_unlock_only_with_the_save_frozen and lowered_levels_come_back. 117 pass;
+  validate.ps1 passed.
+SMOKE: with Unlock all on in single player, the Custom presets (and any preset above the player's level) show no lock
+and stay chosen after Save; switching Unlock all off brings the lock back.

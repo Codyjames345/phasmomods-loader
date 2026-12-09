@@ -98,6 +98,20 @@ inline constexpr pm::sdk::EntryDesc Difficulty_evidenceGiven{.key = "Difficulty.
                                                              .owner = "Difficulty", .name = "evidenceGiven",
                                                              .type = "int"};
 
+/// The player level the difficulty needs, an int; a player with a prestige is never held back. The menu's Awake sets
+/// it to 50 on each custom preset. While the board's chosen difficulty needs a level above the player's, at prestige
+/// 0, the board shows its lock with the level, and DifficultyUIManager.ApplyDifficulty (and the master's first apply,
+/// when the board is first shown) replaces the lobby's difficulty with the amateur preset (the first apply: the
+/// intermediate one), refreshes the board and switches its Save button off. The board compares it with the level in
+/// the save; the apply, with the level the game holds for the player. Both read this field of the difficulty itself,
+/// so it is the one place to change what a difficulty needs. EasySave3 saves it with the rest of the difficulty.
+/// Decompiled.
+inline constexpr pm::sdk::EntryDesc Difficulty_requiredLevel{.key = "Difficulty.requiredLevel",
+                                                             .kind = pm::sdk::Kind::Field,
+                                                             .confidence = pm::sdk::Confidence::Decompiled,
+                                                             .owner = "Difficulty", .name = "requiredLevel",
+                                                             .type = "int"};
+
 /// One option of the difficulty menu (Assembly-CSharp, global namespace), a MonoBehaviour with arrows.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc DifficultyOption{.key = "DifficultyOption",
@@ -159,6 +173,42 @@ inline constexpr pm::sdk::EntryDesc DifficultyUIManager_allGhostsData{.key = "Di
                                                                       .confidence = pm::sdk::Confidence::Decompiled,
                                                                       .owner = "DifficultyUIManager",
                                                                       .name = "allGhostsData"};
+
+/// The board's built-in presets, each a Difficulty set in the scene: amateur, intermediate, professional, nightmare
+/// and insanity, then the bronze, silver and gold challenges. The custom ones are DifficultyUIManager.presets. The
+/// level gate falls back to the amateur preset (Difficulty.requiredLevel). Inferred: from the class dump; the gate's
+/// use of the amateur and intermediate ones is decompiled.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_amateurDifficulty{
+    .key = "DifficultyUIManager.amateurDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "amateurDifficulty", .type = "@Difficulty"};
+/// The board's intermediate preset, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_intermediateDifficulty{
+    .key = "DifficultyUIManager.intermediateDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "intermediateDifficulty", .type = "@Difficulty"};
+/// The board's professional preset, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_professionalDifficulty{
+    .key = "DifficultyUIManager.professionalDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "professionalDifficulty", .type = "@Difficulty"};
+/// The board's nightmare preset, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_nightmareDifficulty{
+    .key = "DifficultyUIManager.nightmareDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "nightmareDifficulty", .type = "@Difficulty"};
+/// The board's insanity preset, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_insanityDifficulty{
+    .key = "DifficultyUIManager.insanityDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "insanityDifficulty", .type = "@Difficulty"};
+/// The board's bronze challenge, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_bronzeDifficulty{
+    .key = "DifficultyUIManager.bronzeDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "bronzeDifficulty", .type = "@Difficulty"};
+/// The board's silver challenge, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_silverDifficulty{
+    .key = "DifficultyUIManager.silverDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "silverDifficulty", .type = "@Difficulty"};
+/// The board's gold challenge, a Difficulty (DifficultyUIManager.amateurDifficulty). Inferred: from the class dump.
+inline constexpr pm::sdk::EntryDesc DifficultyUIManager_goldDifficulty{
+    .key = "DifficultyUIManager.goldDifficulty", .kind = pm::sdk::Kind::Field, .owner = "DifficultyUIManager",
+    .name = "goldDifficulty", .type = "@Difficulty"};
 
 /// The custom presets, a Difficulty[]: Awake makes it and loads each from the save (ES3.Load with an
 /// amateur copy for a preset never saved), numbering them 6 up. Decompiled.
@@ -704,6 +754,9 @@ struct Difficulty {
   static constexpr pm::api::Field<pm::map::Difficulty_ghostTypeOverride, int32_t> ghostTypeOverride{};
   /// How many evidence the ghost gives: evidenceGiven.get(d). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::Difficulty_evidenceGiven, int32_t> evidenceGiven{};
+  /// The player level it needs (none at prestige 1 and up): requiredLevel.get(d), .set(d, level). Unresolved: 0,
+  /// writes nothing.
+  static constexpr pm::api::Field<pm::map::Difficulty_requiredLevel, int32_t> requiredLevel{};
   /// Whether its ghost is friendly (hunts lock no doors): friendlyGhost.get(d), .set(d, v). Unresolved:
   /// false, writes nothing.
   static constexpr pm::api::Field<pm::map::Difficulty_friendlyGhost, bool> friendlyGhost{};
@@ -790,6 +843,22 @@ struct DifficultyUIManager {
   static constexpr pm::api::Field<pm::map::DifficultyUIManager_ghostType, pm::api::Object> ghostType{};
   /// The GhostCollection the option offers: allGhostsData.get(menu). Unresolved: null.
   static constexpr pm::api::Field<pm::map::DifficultyUIManager_allGhostsData, pm::api::Object> allGhostsData{};
+  /// The built-in amateur preset: amateurDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_amateurDifficulty, pm::api::Ref<pm::map::Difficulty>> amateurDifficulty{};
+  /// The built-in intermediate preset: intermediateDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_intermediateDifficulty, pm::api::Ref<pm::map::Difficulty>> intermediateDifficulty{};
+  /// The built-in professional preset: professionalDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_professionalDifficulty, pm::api::Ref<pm::map::Difficulty>> professionalDifficulty{};
+  /// The built-in nightmare preset: nightmareDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_nightmareDifficulty, pm::api::Ref<pm::map::Difficulty>> nightmareDifficulty{};
+  /// The built-in insanity preset: insanityDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_insanityDifficulty, pm::api::Ref<pm::map::Difficulty>> insanityDifficulty{};
+  /// The built-in bronze preset: bronzeDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_bronzeDifficulty, pm::api::Ref<pm::map::Difficulty>> bronzeDifficulty{};
+  /// The built-in silver preset: silverDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_silverDifficulty, pm::api::Ref<pm::map::Difficulty>> silverDifficulty{};
+  /// The built-in gold preset: goldDifficulty.get(menu). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::DifficultyUIManager_goldDifficulty, pm::api::Ref<pm::map::Difficulty>> goldDifficulty{};
   /// The custom presets, a Difficulty[]: presets.get(menu). Unresolved: null.
   static constexpr pm::api::Field<pm::map::DifficultyUIManager_presets, pm::api::Object> presets{};
   /// The lobby's difficulty, or null: current.get(menu). Unresolved: null.

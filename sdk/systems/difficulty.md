@@ -50,6 +50,21 @@ build 25811160; the map's entries find each member again on any build.
   `LevelValues.difficulty.ghostTypeOverride` when that is not None. `GetRewardMultiplier` gives 0 for a forced
   type.
 
+## The level a difficulty needs
+
+- `Difficulty.requiredLevel` is the player level a difficulty needs. The built-in presets carry theirs from the
+  scene (`DifficultyUIManager.amateurDifficulty` to `DifficultyUIManager.goldDifficulty`), and the menu's `Awake` sets
+  50 on each custom preset. A player with a prestige is never held back.
+- Two checks read it, both from the difficulty itself, with no method a mod could answer instead:
+  - the board's refresh shows its lock, with the level, while the shown difficulty needs a level above the one in
+    the save, at prestige 0;
+  - `DifficultyUIManager.ApplyDifficulty` replaces a lobby difficulty that needs a level above the player's, at
+    prestige 0, with the amateur preset, refreshes the board and switches its Save button off. The master's first
+    apply, when the board is first shown, does the same with the intermediate preset.
+- So a mod changes what a difficulty needs by writing `Difficulty.requiredLevel` on the presets before the player
+  picks one (a custom preset's pick copies it, level included). EasySave3 saves the field with the rest of the difficulty
+  on every apply, so a lowered level reaches the save unless it is put back first.
+
 ## The Ghost Type option
 
 - Its change handler is `DifficultyUIManager.GhostTypeChosen`. Index 0 writes None to the lobby difficulty's

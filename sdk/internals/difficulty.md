@@ -58,3 +58,15 @@ Random from the save, each registered under its saved reference), and the board'
 preset loop gave `presets[i]` its pick, which was the lobby's difficulty too, so the lobby's own check found no
 Random and nothing was sent: `LevelValues.difficulty` stayed Random and the spawn rolled. The host checks the
 lobby's difficulty and `LevelValues.difficulty` before the presets, and sends whenever either changes.
+
+## The level gate (2026-12-09)
+
+Read on build 27202339 for the Dev Menu's Unlock all. `ApplyDifficulty` was decompiled with the obfuscated apply the
+board's first-shown handler calls. Both compare the lobby difficulty's `requiredLevel` with the level of the level
+system that `Network` holds and fall back when it is higher and the prestige is 0: `ApplyDifficulty` to the amateur
+preset, the first apply to the intermediate one. The board's display refresh (obfuscated, it also shows the
+difficulty's name and description) reads `requiredLevel` of the difficulty it shows against an integer EasySave3
+loads with the default 1, and the prestige the same way with the default 0, to show `lockedObject` and fill
+`lockedText`. `Awake` writes 50 into each custom preset it loads. The board's preset fields keep their real names in
+the class dump. The Dev Menu lowers the level on every difficulty the board holds and on the lobby's copies, only
+while the save is frozen, and puts the levels back when Unlock all stops applying (`mods/dev_menu/actions.cpp`).

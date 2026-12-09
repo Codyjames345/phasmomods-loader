@@ -328,6 +328,35 @@ void the_store_is_free_only_in_the_sandbox_and_the_save_stays() {
   CHECK(refuse(Action::SetFreeShop, Can{}) == Why::NotOffline);
 }
 
+// Unlock all lowers the level a difficulty needs only in the sandbox and with the save frozen: the game saves the
+// lobby's difficulty, its level included, with every apply, so an unfrozen save would keep a preset unlocked after the
+// dev session (the user's ask, 2026-12-09: "unlock difficulties that require a higher level").
+void difficulties_unlock_only_with_the_save_frozen() {
+  CHECK(difficulty_unlock_applies(true, true, true));
+  CHECK(!difficulty_unlock_applies(true, true, false));
+  CHECK(!difficulty_unlock_applies(true, false, true));
+  CHECK(!difficulty_unlock_applies(false, true, true));
+}
+
+// Each difficulty Unlock all lowered gets its own level back; a copy the game made of a lowered one, at 0, gets the
+// level of its preset (Difficulty.difficulty); anything else is left as it is.
+void lowered_levels_come_back() {
+  int custom = 0, copy = 0, amateur = 0, other = 0;
+  LoweredLevels lowered;
+  CHECK(lowered.empty());
+  CHECK(lowered.lower(&custom, 6, 50) == 0);
+  CHECK(lowered.lower(&amateur, 0, 0) == 0);  // already 0: nothing to put back
+  CHECK(!lowered.empty());
+  CHECK(lowered.lower(&custom, 6, 0) == 0);  // lowered again: its first level is kept
+  CHECK(lowered.restored(&custom, 6, 0) == 50);
+  CHECK(lowered.restored(&copy, 6, 0) == 50);   // a copy made while lowered
+  CHECK(lowered.restored(&copy, 6, 12) == -1);  // a level of its own: left
+  CHECK(lowered.restored(&amateur, 0, 0) == -1);
+  CHECK(lowered.restored(&other, 3, 0) == -1);  // no preset of its number was lowered
+  lowered.clear();
+  CHECK(lowered.empty() && lowered.restored(&custom, 6, 0) == -1);
+}
+
 // The dummy: it is added beside the investigator in a contract, and every other dummy row needs it there. The
 // switches that share the plain answer are not caught by the dummy's tests (a fall-through once did that).
 void the_dummy_rows_need_a_contract_and_the_dummy() {
@@ -441,6 +470,8 @@ int main() {
   every_difficulty_option_needs_only_the_difficulty();
   the_hunt_line_rows_need_the_ghost_and_the_investigator();
   the_settings_read_back_what_was_written();
+  difficulties_unlock_only_with_the_save_frozen();
+  lowered_levels_come_back();
   CHECK(refuse(Action::PickMod, Can{.sandbox = true}) == Why::None);  // the Loader page reads, anywhere
   // The objectives, the spawned item and the switches of this round.
   CHECK(refuse(Action::CompleteObjective, Can{.sandbox = true}) == Why::NoContract);

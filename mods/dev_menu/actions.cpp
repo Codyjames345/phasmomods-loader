@@ -212,6 +212,83 @@ bool det_can_buy(api::Original<StoreEquipment::CanBuy> original, void* entry, in
   return original(entry, amount);
 }
 
+// Unlock all's difficulties. The game holds a difficulty back with no method to answer: the board's lock and the
+// apply's fall back to the amateur preset both compare the difficulty's own Difficulty.requiredLevel with the player's
+// level. So while Unlock all applies (menu_rule.h, difficulty_unlock_applies) each difficulty the board holds, and the
+// lobby's copies, needs no level, and when it stops each gets its level back (LoweredLevels). A copy the game made of a
+// lowered difficulty and saved (EasySave3 keeps the run's saves in memory, so the frozen save still reads it back)
+// stays at 0 until the game closes. A pass searches every loaded object for the board, so it runs once a second.
+void* difficulty();  // LevelValues.difficulty, below
+LoweredLevels g_lowered;
+std::vector<api::Held> g_loweredHeld;  // each lowered difficulty, kept alive until its level goes back
+uint64_t g_nextLevelPass = 0;
+
+void* difficulty_board() {
+  static api::Held found;
+  if (found && api::alive(found.get())) return found.get();
+  found = nullptr;
+  // Inactive ones too: the game keeps the board switched off unless the player is on it.
+  const auto board = Object::FindObjectOfType(DifficultyUIManager::type.type_object(), true);
+  if (!board || !api::alive(board.raw())) return nullptr;
+  found = board;
+  return board.raw();
+}
+
+// The difficulties a level can hold back: the board's presets, built in and custom, the lobby's difficulty and its
+// settled copy, and the one the next contract plays.
+std::vector<void*> level_gated() {
+  std::vector<void*> out;
+  const auto add = [&](void* d) {
+    if (d && api::alive(d) && std::find(out.begin(), out.end(), d) == out.end()) out.push_back(d);
+  };
+  add(difficulty());
+  void* board = difficulty_board();
+  if (!board) return out;
+  add(DifficultyUIManager::amateurDifficulty.get(board).raw());
+  add(DifficultyUIManager::intermediateDifficulty.get(board).raw());
+  add(DifficultyUIManager::professionalDifficulty.get(board).raw());
+  add(DifficultyUIManager::nightmareDifficulty.get(board).raw());
+  add(DifficultyUIManager::insanityDifficulty.get(board).raw());
+  add(DifficultyUIManager::bronzeDifficulty.get(board).raw());
+  add(DifficultyUIManager::silverDifficulty.get(board).raw());
+  add(DifficultyUIManager::goldDifficulty.get(board).raw());
+  const api::RefArray presets{DifficultyUIManager::presets.get(board).raw()};
+  for (size_t i = 0; i < presets.size(); ++i) add(presets[i]);
+  add(DifficultyUIManager::current.get(board).raw());
+  add(DifficultyUIManager::applied.get(board).raw());
+  return out;
+}
+
+void unlock_levels() {
+  const uint64_t now = now_ms();
+  if (now < g_nextLevelPass) return;
+  g_nextLevelPass = now + 1000;
+  const bool on = difficulty_unlock_applies(g_switches.unlockAll, can_open(), freeze_save(g_session));
+  if (!on && g_lowered.empty()) return;
+  std::vector<void*> targets = level_gated();
+  if (on) {
+    for (void* d : targets) {
+      const int32_t level = Difficulty::requiredLevel.get(d);
+      if (level == 0) continue;
+      g_lowered.lower(d, Difficulty::difficulty.get(d), level);
+      if (std::none_of(g_loweredHeld.begin(), g_loweredHeld.end(), [&](const api::Held& h) { return h.get() == d; }))
+        g_loweredHeld.emplace_back(d);
+      Difficulty::requiredLevel.set(d, 0);
+    }
+    return;
+  }
+  for (const api::Held& h : g_loweredHeld)
+    if (h && api::alive(h.get()) && std::find(targets.begin(), targets.end(), h.get()) == targets.end())
+      targets.push_back(h.get());
+  for (void* d : targets)
+    if (const int32_t back = g_lowered.restored(d, Difficulty::difficulty.get(d), Difficulty::requiredLevel.get(d));
+        back >= 0)
+      Difficulty::requiredLevel.set(d, back);
+  g_lowered.clear();
+  g_loweredHeld.clear();
+  PM_LOG("dev-menu: Unlock all no longer applies: the difficulties need their levels again");
+}
+
 // Noclip: while the rig's physical step is switched off, the walk the game asks for this frame moves the rig
 // along the camera instead, so looking up and walking forward climbs. The horizontal walk is split into the
 // part along the camera's facing, which follows the camera's pitch, and the part across it, which stays level;
@@ -466,6 +543,7 @@ int hunt_threshold() {
 
 void tick() {
   dummy::tick();
+  unlock_levels();
   ask_hunt_offset();
   end_contract_tick();
   keep_supplies();

@@ -5,10 +5,12 @@
 // is open, which actions a row may run right now and what the mod's three hooks refuse. Everything a row
 // *shows* is read from the game every frame (actions.cpp); only these rules decide.
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pm::devmenu {
 
@@ -123,6 +125,49 @@ inline bool freeze_save(bool devSessionOn) { return devSessionOn; }
 /** Whether a store switch answers for the game now: only while it is on and the sandbox gate holds, so an online
  *  lobby later in the same run sees the game's own answers. */
 inline bool store_switch_applies(bool switchOn, bool sandbox) { return switchOn && sandbox; }
+
+/** Whether Unlock all lowers the level a difficulty needs (Difficulty.requiredLevel) now (the user's ask, 2026-12-09):
+ *  as a store switch, and only once the save is frozen. The game saves the lobby's difficulty, its level included, with
+ *  every apply (DifficultyUIManager.ApplyDifficulty), so without the freeze a lowered level would reach the save and
+ *  keep a preset open after the dev session. */
+inline bool difficulty_unlock_applies(bool switchOn, bool sandbox, bool saveFrozen) {
+  return switchOn && sandbox && saveFrozen;
+}
+
+/** The levels Unlock all took off difficulties, to put back when it stops applying. Each difficulty is known by its
+ *  object (a key the rule never reads through) and its preset number (Difficulty.difficulty). */
+class LoweredLevels {
+ public:
+  /** Lowers a difficulty's level to 0, keeping its first level when it was above 0; returns the level to write. */
+  int32_t lower(const void* key, int32_t preset, int32_t level) {
+    if (level > 0 && !find(key)) entries_.push_back({key, preset, level});
+    return 0;
+  }
+  /** The level to write back: a lowered difficulty's own, or for one at 0 (a copy the game made of a lowered one) the
+   *  level of a lowered difficulty of its preset; -1 to leave it as it is. */
+  int32_t restored(const void* key, int32_t preset, int32_t level) const {
+    if (const Entry* e = find(key)) return e->level;
+    if (level != 0) return -1;
+    for (const Entry& e : entries_)
+      if (e.preset == preset) return e.level;
+    return -1;
+  }
+  void clear() { entries_.clear(); }
+  bool empty() const { return entries_.empty(); }
+
+ private:
+  struct Entry {
+    const void* key;
+    int32_t preset;
+    int32_t level;
+  };
+  const Entry* find(const void* key) const {
+    for (const Entry& e : entries_)
+      if (e.key == key) return &e;
+    return nullptr;
+  }
+  std::vector<Entry> entries_;
+};
 
 /** God mode: only the local investigator's kill is refused; a hunt of anybody else (a dummy, another
  *  player) runs. The kill's network body is never touched, and offline the kill decision is this client's. */
