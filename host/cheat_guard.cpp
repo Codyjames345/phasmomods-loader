@@ -5,6 +5,7 @@
 #include "GameController.h"
 #include "MainManager.h"
 #include "Rewards.h"
+#include "Steam.h"
 #include "game_api.h"
 #include "log.h"
 
@@ -77,6 +78,22 @@ void detour_reset_equipment(Original<phasmo::InventoryManager::ResetAllEquipment
   phasmo::InventoryManager::ReturnItemstoInventory(inventory);
 }
 
+// The save's Cloud Save backup reads the save from EasySave3's cache, the run's save as it is in memory, so the frozen
+// file is no shield for it: it is not sent, and the backup keeps the last copy a fair run sent. The caller gets a
+// finished Task, as from an async method with nothing to do.
+void* detour_backup(Original<phasmo::SaveFileController::CreateBackup> original, void* controller) {
+  if (!g_on) return original(controller).raw();
+  PM_LOG("cheat guard: the save's cloud backup is skipped: this run is a cheat run");
+  return phasmo::Task::get_CompletedTask().raw();
+}
+
+// Steam's achievements: every unlock the game makes reaches Steam only through SetAchievement (sdk/systems/
+// achievements.md). In a cheat run none is set, and the game is told Steam did not take it.
+bool detour_achievement(Original<phasmo::SteamUserStats::SetAchievement> original, void* name) {
+  if (!g_on) return original(name);
+  return false;
+}
+
 }  // namespace
 
 bool create_hooks() {
@@ -94,7 +111,9 @@ bool create_hooks() {
       hook<phasmo::ChallengesController::ChangeChallengeProgression>(
           &detour_challenge_progress, "cheat guard: no challenge progress", Twins::CanonicalOnly) &&
       hook<phasmo::SingleplayerProfile::AddXPAndFunds>(&detour_add_xp, "cheat guard: no experience pay") &&
-      hook<phasmo::InventoryManager::ResetAllEquipment>(&detour_reset_equipment, "cheat guard: equipment comes back");
+      hook<phasmo::InventoryManager::ResetAllEquipment>(&detour_reset_equipment, "cheat guard: equipment comes back") &&
+      hook<phasmo::SaveFileController::CreateBackup>(&detour_backup, "cheat guard: no cloud backup") &&
+      hook<phasmo::SteamUserStats::SetAchievement>(&detour_achievement, "cheat guard: no achievements");
   if (!g_ready) PM_LOG("cheat guard: its hooks could not be made: no mod whose manifest says cheats can start");
   return g_ready;
 }

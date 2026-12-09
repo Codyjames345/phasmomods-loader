@@ -1,7 +1,8 @@
 # Steam achievements
 
 How the game unlocks a Steam achievement. The loader leaves achievements alone: with mods on or off, they work as the
-game's own. The entries are in `sdk/map/Steam.h`; their `///` notes are the authority. Facts were read from decompiled
+game's own, except in a run where a mod whose manifest says `cheats` ran. There the loader's cheat guard answers
+`SteamUserStats.SetAchievement` false without asking Steam, so a cheat run unlocks nothing. The entries are in `sdk/map/Steam.h`; their `///` notes are the authority. Facts were read from decompiled
 code of Steam build 25811160 (`re/decomp.mjs <key>`), and this page names map keys, never addresses.
 
 ## The only way to Steam

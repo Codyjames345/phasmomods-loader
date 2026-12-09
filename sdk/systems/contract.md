@@ -70,6 +70,18 @@ alone, another with others), both checks, the journal's close while `Network.loc
 `Network.sceneChanging`, and the same coroutine as `LoadBackToMenu`. It has no stats sync, no objective counts and
 no path for `eventsBlocked`.
 
+## The save and its cloud backup
+
+- The game saves through EasySave3 into a cache in memory. A write reaches the save file on disk only through
+  `ES3IO.CommitBackup`; skipped, the file keeps what it had.
+- `SaveFileController.CreateBackup` sends the save to the player's Unity Cloud Save backup. It reads the cache, the
+  save as the run holds it in memory, not the file, so a run whose disk writes are skipped still reaches the backup
+  through it. The reward screen calls it after a contract, and so do the save's reset and the server's request for a
+  backup at startup. Skipped, the backup keeps the last copy it was sent; a caller that waits on its Task can be given
+  `Task.get_CompletedTask` instead.
+- The loader's cheat guard (`host/cheat_guard.h`, the manifest's `cheats`) skips both for the rest of a run in which a
+  cheat mod ran.
+
 ## Leaving and quitting
 
 - **`PauseMenuController.Leave`** silences the listener, writes the status, reads the local investigator, sets

@@ -1300,3 +1300,19 @@ then the menu opens there.
   manifest_says_whether_it_cheats. 118 pass; validate.ps1 passed.
 SMOKE: with the Dev Menu chosen, a contract's reward screen pays nothing and the save on disk is unchanged after a
 restart; in a vanilla lobby later in the same run the save still does not change.
+
+## 2026-12-09: the cheat guard covers the cloud backup and achievements (phase 2, part 1)
+
+- RE on c87f: CloudEvents is the game's Unity Cloud Code client. SaveFileController.CreateBackup's body sets
+  ES3Settings location 4 (the cache) and uploads the raw save bytes to Unity Cloud Save, so the frozen file was no
+  shield: the reward screen calls it after every contract. Callers by a call scan of the installed build (the dump in
+  re/dump/game is the older build: use the game's own DLL with tree.mjs).
+- Map: SaveFileController, SaveFileController.CreateBackup (8 twins, all hooked), Task (kNotGeneric: mscorlib has
+  Task and Task<TResult> by one name), Task.get_CompletedTask. gamecheck -Expect exit 0.
+- Guard: CreateBackup returns Task.CompletedTask in a cheat run; SteamUserStats.SetAchievement answers false without
+  asking Steam (the plan's dev-mode-only achievement block, the user's 2026-11-10 ask).
+- Open: CloudEvents.SetTrophy (Task<bool>; needs Task.FromResult<bool> as a proven-used generic instance, or the
+  obfuscated challenge class that awards it); CloudEvents.SetLegacyLevel sends the saved level, which a cheat run
+  never raises. Phase 3 (rows tagged for rooms) not started.
+- Docs: sdk/systems/contract.md "The save and its cloud backup", achievements.md, internals/contract.md, README and
+  schema. Tests: cheat_guard_test covers both. validate.ps1 passed.

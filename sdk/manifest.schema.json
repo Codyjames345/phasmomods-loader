@@ -91,7 +91,7 @@
     },
     "cheats": {
       "type": "boolean",
-      "description": "true when the mod changes the game in ways a fair run would not have (a developer's menu, say). From before the mod starts until the game closes, the loader gives the player no progress and leaves the save on disk as it was, even in a lobby where the mod is switched off later. Every player in a lobby runs the same mods, so the whole lobby earns nothing. The mod stays off when the loader cannot do this on the game build.",
+      "description": "true when the mod changes the game in ways a fair run would not have (a developer's menu, say). From before the mod starts until the game closes, the loader gives the player no progress, unlocks no Steam achievement and leaves the save on disk and its cloud backup as they were, even in a lobby where the mod is switched off later. Every player in a lobby runs the same mods, so the whole lobby earns nothing. The mod stays off when the loader cannot do this on the game build.",
       "default": false
     },
     "dependencies": {

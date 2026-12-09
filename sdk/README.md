@@ -206,7 +206,8 @@ and `sdk/manifest.schema.json` lets an editor check it (point `"$schema"` at it)
 - `cheats`: optional, `true` when the mod changes the game in ways a fair run would not have, such as a developer's menu.
   From before the mod's `pmmod_start` until the game closes, the loader keeps the run's progress off (missions,
   challenges, the reward screen's money and experience, the seasonal event's score, spent consumables and lost
-  equipment) and never lets the game's save reach the disk, so nothing the run did outlasts it. It holds even after the
+  equipment), never lets the game's save reach the disk or its cloud backup, and unlocks no Steam achievement, so nothing
+  the run did outlasts it. It holds even after the
   loader switches the mod off for a room. Every player in a lobby runs the host's mods, so a lobby with a cheat mod earns
   nothing for anyone. The mod stays off, with a reason, on a game build where the loader cannot do this.
 - A field the loader does not know is named once in the log and ignored, so a later loader can add fields.

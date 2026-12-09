@@ -10,8 +10,9 @@
 
 namespace pm::host::cheatguard {
 
-/// Makes the guard's hooks on the game: the save's commit, the contract's missions and challenges, the reward screen,
-/// experience, consumables and the lose-equipment branch. False when one could not be made: then no cheat mod starts.
+/// Makes the guard's hooks on the game: the save's commit and its cloud backup, the contract's missions and challenges,
+/// the reward screen, experience, consumables, the lose-equipment branch and Steam's achievements. False when one could
+/// not be made: then no cheat mod starts.
 bool create_hooks();
 
 /// Whether the guard's hooks were made, so a cheat mod may start.

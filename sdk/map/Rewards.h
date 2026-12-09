@@ -134,6 +134,33 @@ inline constexpr pm::sdk::EntryDesc ES3IO_CommitBackup{
     .key = "ES3IO.CommitBackup", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .flags = pm::sdk::kStatic, .owner = "ES3IO", .name = "CommitBackup", .params = ES3IO_CommitBackup_params};
 
+/// The game's save controller (Assembly-CSharp, global namespace; real name): loads and saves the save file and keeps
+/// a copy of it in Unity's Cloud Save. Decompiled.
+inline constexpr pm::sdk::EntryDesc SaveFileController{.key = "SaveFileController",
+                                                       .confidence = pm::sdk::Confidence::Decompiled,
+                                                       .name = "SaveFileController", .assembly = "Assembly-CSharp",
+                                                       .ns = ""};
+
+/// Uploads the save to the player's Cloud Save backup, an async method returning its Task. Its body reads the save's
+/// bytes through EasySave3 from the cache (location 4), the run's save as it is in memory, not the file on disk, and
+/// sends them. The reward screen calls it after a contract, and so do the save's reset and the server's request for a
+/// backup at startup. Skipped, the backup keeps the last copy it was sent. Decompiled.
+inline constexpr pm::sdk::EntryDesc SaveFileController_CreateBackup{
+    .key = "SaveFileController.CreateBackup", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "SaveFileController", .name = "CreateBackup",
+    .type = "Task"};
+
+/// .NET's Task (mscorlib, System.Threading.Tasks), not its generic Task<TResult>. Inferred: the .NET API.
+inline constexpr pm::sdk::EntryDesc Task{.key = "Task", .flags = pm::sdk::kNotGeneric, .name = "Task",
+                                         .assembly = "mscorlib", .ns = "System.Threading.Tasks"};
+
+/// Task.CompletedTask: a Task that has already finished, which is what an async method gives when it has nothing to
+/// do. Static. Inferred: the .NET API.
+inline constexpr pm::sdk::EntryDesc Task_get_CompletedTask{.key = "Task.get_CompletedTask",
+                                                           .kind = pm::sdk::Kind::Method,
+                                                           .flags = pm::sdk::kStatic, .owner = "Task",
+                                                           .name = "get_CompletedTask", .type = "Task"};
+
 }  // namespace pm::map
 
 /// @file
@@ -181,9 +208,24 @@ struct ObjectiveManager {
 /// EasySave3's file helpers.
 struct ES3IO {
   /// CommitBackup(settings): replaces the real save with the copy just written. A mod hooks it to keep the save as
-  /// it is (the dev menu's dev session); skipping `original` leaves the save untouched. Main thread. Unresolved: does
+  /// it is (the loader's cheat guard does); skipping `original` leaves the save untouched. Main thread. Unresolved: does
   /// nothing.
   static constexpr pm::api::Method<pm::map::ES3IO_CommitBackup, void(pm::api::Object)> CommitBackup{};
+};
+
+/// The game's save controller. `controller` below is the SaveFileController.
+struct SaveFileController {
+  /// CreateBackup(controller): uploads the save, as the run holds it in memory, to the player's Cloud Save backup, and
+  /// returns its Task. A mod hooks it to keep a run out of the backup; return a finished Task (Task.get_CompletedTask)
+  /// instead of calling `original`. Main thread. Unresolved: null.
+  static constexpr pm::api::Method<pm::map::SaveFileController_CreateBackup, pm::api::Object(pm::api::Ref<pm::map::SaveFileController>)>
+      CreateBackup{};
+};
+
+/// .NET's Task.
+struct Task {
+  /// get_CompletedTask(): a Task already finished. Unresolved: null.
+  static constexpr pm::api::Method<pm::map::Task_get_CompletedTask, pm::api::Object()> get_CompletedTask{};
 };
 
 /// The local player's saved progress. `profile` below is the SingleplayerProfile.

@@ -115,6 +115,18 @@ one kind of contract, with an amount in the player's `PlayerSpot` equipment, and
 own saved flag. An item it refuses stays committed. The withdrawal also only reaches the committed amount once the
 server returns the RPC to the sender.
 
+## The cloud backup (2026-12-09)
+
+Read on build 27202339 for the cheat guard. `CloudEvents` is the game's client of its Unity Cloud Code service.
+`SaveFileController.CreateBackup` starts an async state machine whose body makes an `ES3Settings`, sets its location to
+4 (the cache), reads the save's raw bytes with it and hands them to Unity Cloud Save. Its callers were found by a scan
+of the build for calls: two of the reward screen's methods, `SaveFileController.ResetSave`, and the state machine that
+asks `CloudEvents.CheckForceBackup` at startup. `CloudEvents.SetTrophy` sends a challenge trophy to the server and
+returns a `Task<bool>`. A run's trophy is earned through an obfuscated challenge class, so the guard does not cover it
+yet: skipping it needs a finished `Task<bool>`, which the map can only make from a generic method instance the game is
+proven to use. `CloudEvents.SetLegacyLevel` sends the player's level as the save holds it, which a cheat run never
+raises.
+
 ## Not mapped
 
 The reward screen's own methods named in the results (the multiplier challenge's check and the achievement helper) are

@@ -8,6 +8,7 @@
 #include "GameController.h"
 #include "MainManager.h"
 #include "Rewards.h"
+#include "Steam.h"
 #include "cheat_guard.h"
 #include "check.h"
 #include "fake_game.h"
@@ -25,7 +26,8 @@ namespace guard = pm::host::cheatguard;
 
 // What reached the game.
 int g_commits = 0, g_missions = 0, g_challenges = 0, g_removed = 0, g_rows = 0, g_events = 0, g_progress = 0, g_xp = 0,
-    g_reset = 0, g_returned = 0;
+    g_reset = 0, g_returned = 0, g_backups = 0, g_achievements = 0;
+int g_backupTask = 0, g_doneTask = 0;  // the Task the game's backup gives, and Task.CompletedTask
 int g_totalMoney = -1, g_totalXp = -1;
 
 void fake_commit(void*, const void*) { ++g_commits; }
@@ -43,6 +45,15 @@ void fake_progress(void*, int32_t, int32_t, const void*) { ++g_progress; }
 void fake_xp(void*, int32_t, int32_t, const void*) { ++g_xp; }
 void fake_reset(void*, const void*) { ++g_reset; }
 void fake_return(void*, const void*) { ++g_returned; }
+void* fake_backup(void*, const void*) {
+  ++g_backups;
+  return &g_backupTask;
+}
+void* fake_completed(const void*) { return &g_doneTask; }
+bool fake_achievement(void*, const void*) {
+  ++g_achievements;
+  return true;
+}
 void fake_totals(void*, int32_t money, int32_t xp, const void*) {
   g_totalMoney = money;
   g_totalXp = xp;
@@ -59,6 +70,7 @@ void give() {
   fake::reset();
   guard::reset_for_tests();
   g_commits = g_missions = g_challenges = g_removed = g_rows = g_events = g_progress = g_xp = g_reset = g_returned = 0;
+  g_backups = g_achievements = 0;
   g_totalMoney = g_totalXp = -1;
   const auto method = [](const pm::sdk::EntryDesc& d, auto fn) { fake::method(d, reinterpret_cast<void*>(fn)); };
   method(map::ES3IO_CommitBackup, &fake_commit);
@@ -72,6 +84,9 @@ void give() {
   method(map::InventoryManager_ResetAllEquipment, &fake_reset);
   method(map::InventoryManager_ReturnItemstoInventory, &fake_return);
   method(map::RewardManager_SetTotals, &fake_totals);
+  method(map::SaveFileController_CreateBackup, &fake_backup);
+  method(map::Task_get_CompletedTask, &fake_completed);
+  method(map::SteamUserStats_SetAchievement, &fake_achievement);
   std::string missing;
   pm::api::bind(fake::host(), missing);
 }
@@ -99,6 +114,13 @@ void play_the_end() {
   reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(hooked<Progress>())(&screen, 1, 1, nullptr);
   reinterpret_cast<void (*)(void*, int32_t, int32_t, const void*)>(hooked<Xp>())(&profile, 100, 50, nullptr);
   reinterpret_cast<void (*)(void*, const void*)>(hooked<Reset>())(&inventory, nullptr);
+  using Backup = W<decltype(phasmo::SaveFileController::CreateBackup)>;
+  using Achievement = W<decltype(phasmo::SteamUserStats::SetAchievement)>;
+  int controller = 0, name = 0;
+  void* task = reinterpret_cast<void* (*)(void*, const void*)>(hooked<Backup>())(&controller, nullptr);
+  CHECK(task == (guard::on() ? static_cast<void*>(&g_doneTask) : static_cast<void*>(&g_backupTask)));
+  const bool set = reinterpret_cast<bool (*)(void*, const void*)>(hooked<Achievement>())(&name, nullptr);
+  CHECK(set == !guard::on());  // Steam took it, or the game is told it did not
 }
 
 void a_run_without_a_cheat_mod_is_left_alone() {
@@ -107,7 +129,7 @@ void a_run_without_a_cheat_mod_is_left_alone() {
   CHECK(!guard::on());
   play_the_end();
   CHECK(g_commits == 1 && g_missions == 1 && g_challenges == 1 && g_removed == 1 && g_rows == 1 && g_events == 1);
-  CHECK(g_progress == 1 && g_xp == 1 && g_reset == 1 && g_returned == 0);
+  CHECK(g_progress == 1 && g_xp == 1 && g_reset == 1 && g_returned == 0 && g_backups == 1 && g_achievements == 1);
   CHECK(g_totalMoney == -1);  // the totals the rows built stand
 }
 
@@ -118,7 +140,7 @@ void a_cheat_run_earns_nothing_and_saves_nothing() {
   CHECK(guard::on());
   play_the_end();
   CHECK(g_commits == 0 && g_missions == 0 && g_challenges == 0 && g_removed == 0 && g_events == 0);
-  CHECK(g_progress == 0 && g_xp == 0 && g_reset == 0);
+  CHECK(g_progress == 0 && g_xp == 0 && g_reset == 0 && g_backups == 0 && g_achievements == 0);
   CHECK(g_rows == 1 && g_totalMoney == 0 && g_totalXp == 0);  // the rows still show; the totals pay nothing
   CHECK(g_returned == 1);  // the game's own return of the brought equipment
   // It lasts: marking again changes nothing, and nothing turns it off.
