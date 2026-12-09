@@ -29,10 +29,11 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 ## Poltergeist (3)
 
-- Before its door roll, the ghost's interaction after a pulse rolls 20 in 100 for the Poltergeist alone to throw a prop
-  its sensor detects (`GhostActivity.PulseInteraction`). Past its prop chance's roll it throws the prop on a second draw
-  above 49 in 100 and otherwise interacts with one, where other types always interact
-  (`GhostActivity.InteractWithARandomProp`). On build 25811160 its prop chance rolled against 20 and always threw.
+- Its prop chance rolls against 20 in 100 where most types roll against 100, and past it the Poltergeist always throws a
+  prop its sensor detects, where other types interact with one (`GhostActivity.InteractWithARandomProp`, build
+  27202339, as on 25811160). On build 26953584 the ghost's interaction after a pulse rolled 20 in 100 for it alone to
+  throw before its door roll (`GhostActivity.PulseInteraction`), and past its prop chance's roll of 100 it threw on a
+  second draw above 49.
 - In a hunt it throws every time the throw timer runs out. Other types skip half their throws on a coin
   (`GhostHuntState.throwTimer`).
 
@@ -135,12 +136,12 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 - A player must stay within its slow kill reach for twice as long, two seconds instead of one (`GhostHuntState.slowKillReach`).
 - Its hunt base speed comes from a field of its GhostAI (`GhostHuntState.RefreshBase`).
 - The hunt's voice and electronics tests compare with it too (`GhostHuntState.Hears`, `GhostHuntState.SensesGear`).
-- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`).
+- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.InteractWithARandomDoor`).
 - Forced last evidence.
 
 ## Thaye (23)
 
-- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`).
+- Its door roll is against 30 in 100 where most types roll against 25 (`GhostActivity.InteractWithARandomDoor`).
 - It ages: its age step runs 0 to 10, and the sanity below which it may hunt falls from 75 by 6 a step
   (`GhostController.thaye`, `GhostController.thayeStep`, `GhostController.thayeThreshold`).
 - The idle hunt check scales its chance by a further factor and tests the threshold (`GhostIdleState.HuntInsanity`,
@@ -174,6 +175,7 @@ here is an SDK gap: reverse engineer it and add it, as `sdk/internals/reverse-en
 
 ## Deildegast (30)
 
-- Its door and light rolls are against 10 in 100 where most types roll against 25 (`GhostActivity.PulseInteraction`),
+- Its door and light rolls are against 10 in 100 where most types roll against 25 (`GhostActivity.InteractWithARandomDoor`
+  and the light step of `GhostActivity.PulseInteraction`),
   and its prop chance against 85 where others roll against 100 (`GhostActivity.InteractWithARandomProp`).
 - Its speed falls with the number of props it has moved (`GhostAI.movedProps`; **inferred**).

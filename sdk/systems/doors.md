@@ -51,7 +51,8 @@ player with no room yet has not entered any trigger, and a count that meets one 
 - Every swinging door is a `HingeDoor`, which is a `Door`. Find them with `Object.FindObjectsOfType` on
   `HingeDoor.type`. `LevelRoom.doors` holds a room's doors.
 - `Door.kind` says what kind it is. `DoorKind.Main` is an exit (above), which the ghost's own door choice
-  (`GhostActivity.GetDoorToOpen`) never picks.
+  (`GhostActivity.GetDoorToOpen`, and the copy of it inside `GhostActivity.InteractWithARandomDoor` on build
+  27202339) never picks.
 - `Door.view` is the door's `PhotonView`. Its `PhotonView.get_ViewID` names the same door on every client, so
   send that number when you tell other clients about a door.
 - A double door's leaves name each other in one of two fields, `Door.otherDoor` or `Door.pairedDoor`; the level

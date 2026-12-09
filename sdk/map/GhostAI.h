@@ -149,9 +149,9 @@ inline constexpr pm::sdk::EntryDesc GhostAI_Awake{.key = "GhostAI.Awake", .kind 
 
 /// Unity's Update, every frame. On the master it runs the ghost's state machine (unless a flag of Network,
 /// not traced, is set) and once a second records where the ghost stands while its agent moves; while
-/// isHunting is set it also makes the model blink on a timer: when that timer runs out it calls
-/// GhostAI.FlashAppear and re-arms the timer from one of the ghost's three blink interval arrays, the
-/// array chosen by the ghost's type. Outside a hunt it does nothing else to the agent
+/// isHunting is set it also makes the model blink on a timer: when that timer runs out it makes the model flash
+/// (GhostAI.FlashAppear's body, which the compiler put inside Update on build 27202339) and re-arms the timer from
+/// one of the ghost's three blink interval arrays, the array chosen by the ghost's type. Outside a hunt it does nothing else to the agent
 /// (sdk/systems/ghost-ai.md, "Moving the ghost outside a hunt"). Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostAI_Update{.key = "GhostAI.Update", .kind = pm::sdk::Kind::Method,
                                                    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
@@ -471,17 +471,20 @@ inline constexpr pm::sdk::EntryDesc GhostAI_Appear{.key = "GhostAI.Appear", .kin
                                                    .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
                                                    .name = "Appear", .params = GhostAI_Appear_params};
 
-// GhostAI.Update calls FlashAppear on the hunt's blink timer (the entry note says where).
+// GhostAI.Update calls FlashAppear on the hunt's blink timer (the entry note says where), where the compiler keeps
+// it a method of its own.
 inline constexpr pm::sdk::Fact GhostAI_FlashAppear_facts[] = {
     {.is = pm::sdk::Fact::Is::CalledBy, .method = "GhostAI.Update"}};
 
 /// Makes the model flash: it starts a blink coroutine when a hunt bool of the ghost allows it (the
 /// hunt's start clears that bool; where it is set again was not read), and does nothing otherwise.
 /// GhostAI.Update calls it on the hunt's blink timer, whose gap comes from the ghost's per-type blink
-/// arrays. What the coroutine itself writes to the model was not read. Thread: main.
+/// arrays. What the coroutine itself writes to the model was not read. On build 27202339 Update holds a copy of the
+/// body and nothing calls the method, so it does not resolve there and hooking it changes nothing. Thread: main.
 /// Unresolved: does nothing. Decompiled (the body, build 25811160).
 inline constexpr pm::sdk::EntryDesc GhostAI_FlashAppear{.key = "GhostAI.FlashAppear", .kind = pm::sdk::Kind::Method,
-                                                        .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostAI",
+                                                        .confidence = pm::sdk::Confidence::Decompiled,
+                                                        .flags = pm::sdk::kOptional, .owner = "GhostAI",
                                                         .name = "FlashAppear", .facts = GhostAI_FlashAppear_facts};
 
 /// The RPC that shows (true) or hides (false) the ghost on every client: it stores its first
@@ -661,7 +664,8 @@ inline constexpr const char* GhostActivity_TryInteractWithLightSwitch_params[] =
 /// The light half of the ghost's interaction, TryInteractWithLightSwitch(switch, force): false at once for a null or
 /// destroyed switch; otherwise a draw of 0 to 4 chooses GhostState.flicker above 2 (but GhostState.light for the Mare
 /// (6)) and GhostState.light otherwise, and it runs GhostAI.ChangeState with that state and the switch's
-/// PhotonObjectInteract, passing `force`. True when it did. PulseInteraction calls it after its light roll.
+/// PhotonObjectInteract, passing `force`. True when it did. PulseInteraction calls it after its light roll; on build
+/// 27202339 the pulse's light step holds a copy of its body instead, so a hook on it does not see the pulse's light.
 /// Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_TryInteractWithLightSwitch{
     .key = "GhostActivity.TryInteractWithLightSwitch", .kind = pm::sdk::Kind::Method,
@@ -672,7 +676,10 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_TryInteractWithLightSwitch{
 /// Random.RandomRangeInt(0, 100) against 100 (85 for the Deildegast (30)); past it the Poltergeist (3) draws again
 /// and above 49 throws a prop (GetPropToThrow, GhostState.throwing), and otherwise, as other types always do, the
 /// ghost interacts with one of the props it detects. True when it acted. PulseInteraction calls it last.
-/// Decompiled.
+/// On build 27202339 the roll is against 20 for the Poltergeist, 85 for the Deildegast and 100 for the rest, and past
+/// it the Poltergeist always throws (the pulse's own throw roll is gone). Its roll goes through the game's labelled
+/// random draw, which calls Random.RandomRangeInt and then lets a table of fixed results keyed by the label replace
+/// the draw. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomProp{
     .key = "GhostActivity.InteractWithARandomProp", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomProp",
@@ -695,26 +702,30 @@ inline constexpr pm::sdk::EntryDesc GhostActivity_NormalInteraction{
 
 /// A door the ghost's door sensor (interactionSensor) detects now, at random, never the front door (in a
 /// hunt only one marked as a hunt door), or null. Its callers are the pulse's door roll (PulseInteraction),
-/// InteractWithARandomDoor and the hunt state. Decompiled.
+/// InteractWithARandomDoor and the hunt state; on build 27202339 only the hunt state, as InteractWithARandomDoor
+/// holds a copy of the pick. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_GetDoorToOpen{.key = "GhostActivity.GetDoorToOpen",
                                                                 .kind = pm::sdk::Kind::Method,
                                                                 .confidence = pm::sdk::Confidence::Decompiled,
                                                                 .owner = "GhostActivity", .name = "GetDoorToOpen",
                                                                 .type = "@Door"};
 
-/// A door chance on its own, InteractWithARandomDoor(): a roll of 0 to 100 against 25 (30 for the Deogen (22) and the
-/// Thaye (23), 10 for the Deildegast (30)) and, past it, GetDoorToOpen and GhostAI.ChangeState(GhostState.door) on
-/// the door's PhotonObjectInteract. True when it did. On build 26953584 only the voice command that closes a door
-/// calls it; the ghost's own door roll is PulseInteraction's. Decompiled.
+/// The ghost's door chance, InteractWithARandomDoor(): a roll of 0 to 100 against 25 (30 for the Deogen (22) and the
+/// Thaye (23), 10 for the Deildegast (30)) and, past it, GetDoorToOpen's pick and GhostAI.ChangeState(GhostState.door)
+/// on the door's PhotonObjectInteract (Door.interact), without the pulse's force. True when it did. On build 27202339
+/// it is the door step of the ghost's interaction after a pulse (PulseInteraction), and the pick is a copy of
+/// GetDoorToOpen's body rather than a call, so a hook on GetDoorToOpen does not see it; the one GhostAI.ChangeState
+/// it runs is the door it acts on. On build 26953584 only the voice command that closes a door called it, and the
+/// pulse rolled its own door. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_InteractWithARandomDoor{
     .key = "GhostActivity.InteractWithARandomDoor", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .name = "InteractWithARandomDoor",
     .type = "bool"};
 
-// The one void() method of the class that calls the door pick itself and the prop chance; its look-alikes call
-// the door pick's look-alike.
+// The void() methods of the class that call the prop chance: the pulse's handler and look-alikes the game never
+// reaches. Whether the door roll calls the door pick, holds a copy of it or is a method of its own changes between
+// builds, so no fact names it.
 inline constexpr pm::sdk::Fact GhostActivity_PulseInteraction_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.GetDoorToOpen"},
     {.is = pm::sdk::Fact::Is::Calls, .method = "GhostActivity.InteractWithARandomProp"}};
 
 /// The ghost's interaction after each pulse of its interaction sensor (the sensor's RangeSensor.onPulsed handler, so
@@ -729,7 +740,10 @@ inline constexpr pm::sdk::Fact GhostActivity_PulseInteraction_facts[] = {
 /// chance (InteractWithARandomProp); else GhostState.favouriteRoom. The throw, door, light and prop steps pass the
 /// force NormalInteraction kept. The Poltergeist's throw roll calls the engine's random function directly, so a
 /// hook on Random.RandomRangeInt does not see it. On build 25811160 the door and light rolls were methods of their
-/// own. Name obfuscated. Decompiled.
+/// own. On build 27202339 the steps are the door chance (InteractWithARandomDoor, without the force), a light step
+/// of its own (the same light roll and GetLightSwitch's switch, then a copy of TryInteractWithLightSwitch's body, with
+/// the force) and the prop chance; the Poltergeist's throw roll is gone from the pulse, and every roll is a draw of
+/// Random.RandomRangeInt (see InteractWithARandomProp). Name obfuscated. Decompiled.
 inline constexpr pm::sdk::EntryDesc GhostActivity_PulseInteraction{
     .key = "GhostActivity.PulseInteraction", .kind = pm::sdk::Kind::Method,
     .confidence = pm::sdk::Confidence::Decompiled, .owner = "GhostActivity", .type = "void",

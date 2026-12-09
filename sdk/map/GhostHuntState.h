@@ -245,17 +245,16 @@ inline constexpr pm::sdk::EntryDesc GhostHuntState_TargetPick{
     .key = "GhostHuntState.TargetPick", .kind = pm::sdk::Kind::Method, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "GhostHuntState", .type = "void", .facts = GhostHuntState_TargetPick_facts};
 
-// Three void() methods call TargetPick (build 26953584): the hunt's step and two uncalled look-alikes, which do not
-// call Started. On 25811160 the chase was a method of its own, the one of four callers that was called.
+// The void() methods that call TargetPick: the chase and look-alikes the game never reaches. Whether the compiler
+// inlines the chase into the step changes between builds, so no fact names the step's other calls.
 inline constexpr pm::sdk::Fact GhostHuntState_Chase_facts[] = {
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetPick"},
-    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.Started"}};
+    {.is = pm::sdk::Fact::Is::Calls, .method = "GhostHuntState.TargetPick"}};
 
 // Mapped for KeepNearest's facts.
-/// The hunt's step each frame, its override of the state interface's update, which holds the chase: on build 26953584
-/// the chase is part of the step (on 25811160 a method of its own that the step called), so hooking this entry hooks
-/// the whole step. The chase, as read on 25811160, runs once the hunt has started: unless the hunt's ghostType is the
-/// Banshee's or the Kormos's it first runs KeepNearest; then, with no target, it walks to the hiding place or player it
+/// The hunt's chase, which the hunt's step (its override of the state interface's update) runs each frame. On builds
+/// 25811160 and 27202339 it is a method of its own that the step calls once the hunt has started; on 26953584 the
+/// compiler put it inside the step, so there this entry is the whole step. The chase, as read on 25811160 and
+/// 27202339, runs: unless the hunt's ghostType is the Banshee's or the Kormos's it first runs KeepNearest; then, with no target, it walks to the hiding place or player it
 /// searches and takes the kept player as its target when Sees passes for them, or runs TargetPick; with a target, it
 /// follows them and kills them (Kill). On 26953584 the step calls Started, UpdateSpeed, RefreshBase, TargetPick, Sees,
 /// SetCloset and Kill. Decompiled.

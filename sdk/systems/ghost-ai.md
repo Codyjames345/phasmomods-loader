@@ -31,9 +31,10 @@ entry for the build in hand. What each ghost type does differently is gathered i
   `UnAppear`, or `GhostModel.Disable`. `GhostAI.Init` does not write the renderers: it switches the ghost's
   own GameObject and behaviour back on and runs `StartGhost`, which is why a mid-contract re-type keeps
   whatever renderer state the last owner of the model left, and why Custom Ghosts' rules hand theirs back.
-  While `isHunting` is set, `GhostAI.Update` calls `FlashAppear()` on a timer (the gap comes from the
-  ghost's per-type blink arrays) and it starts the blink coroutine when the hunt's own bool allows it;
-  what that coroutine writes was not read.
+  While `isHunting` is set, `GhostAI.Update` makes the model flash on a timer (the gap comes from the
+  ghost's per-type blink arrays): it starts the blink coroutine when the hunt's own bool allows it. On build
+  27202339 that is a copy of `FlashAppear()`'s body inside `Update`, so `GhostAI.FlashAppear` does not resolve there;
+  what the coroutine writes was not read.
 - **Facing and wandering.** `LookAtPlayer(player)` turns the ghost's transform to the player's
   position on this client only. `TemporarilyStopWander(seconds)` restarts the coroutine that times
   wandering; Tarot's Hermit card and a smudged Yurei use it.
@@ -340,7 +341,7 @@ The user allowed these differences, and no others (2026-10-31):
 - **The timing of abilities:** the Echo's Speak, the Kikimora's Tidy away and the Gremlin's Short out are used on
   demand, where its AI uses them on timers or, for the Gremlin, inside `GhostActivity.TryInteract`.
 - **Aiming and charges:** interactions are aimed and paid for, not rolled and picked. A rule that turns an interaction
-  still turns the aimed one: the Bogeyman's closet doors through `GhostActivity.GetDoorToOpen`, and the Echo's repeats
+  still turns the aimed one: the Bogeyman's closet doors through `GhostActivity.InteractWithARandomDoor`, and the Echo's repeats
   through `GhostActivity.NormalInteraction`. A rule that loses a share of its AI's interactions loses the same share of
   its player's (`PmGhostDef.interactionLost`), and those stay paid for.
 - **Free steering in hunts:** no automatic walking, so the Bogeyman's route to the next hiding place and the Goryo's
