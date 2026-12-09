@@ -122,15 +122,12 @@ inline int next_sight_hold(int current) { return (current + 1) % 3; }
  *  in-memory state (a free purchase, say) would otherwise reach the save with the next ordinary write. */
 inline bool freeze_save(bool devSessionOn) { return devSessionOn; }
 
-/** Whether a store switch answers for the game now: only while it is on and the sandbox gate holds, so an online
- *  lobby later in the same run sees the game's own answers. */
-inline bool store_switch_applies(bool switchOn, bool sandbox) { return switchOn && sandbox; }
-
-/** Whether Unlock all lowers the level a difficulty needs (Difficulty.requiredLevel) now (the user's ask, 2026-12-09):
- *  as a store switch, and only once the save is frozen. The game saves the lobby's difficulty, its level included, with
- *  every apply (DifficultyUIManager.ApplyDifficulty), so without the freeze a lowered level would reach the save and
- *  keep a preset open after the dev session. */
-inline bool difficulty_unlock_applies(bool switchOn, bool sandbox, bool saveFrozen) {
+/** Whether a store switch (Unlock all, the free shop) answers for the game now: only while it is on, the sandbox gate
+ *  holds, so an online lobby later in the same run sees the game's own answers, and the save is frozen. The switches
+ *  are read back from the menu's settings when the game starts, before any dev session, and what the game saves then
+ *  stays: a free purchase, or a difficulty Unlock all opened (the game saves the lobby's difficulty, its required
+ *  level included, with every apply). So a switch left on waits until the menu is opened in the run (2026-12-09). */
+inline bool store_switch_applies(bool switchOn, bool sandbox, bool saveFrozen) {
   return switchOn && sandbox && saveFrozen;
 }
 

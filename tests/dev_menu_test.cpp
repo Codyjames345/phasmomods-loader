@@ -313,29 +313,22 @@ void the_ghost_sight_setting_answers_the_sight_test() {
 }
 
 // The save freeze follows the dev session and never lets go within a run; the store switches answer only inside
-// the sandbox, so an online lobby later in the same run sees the game's own answers (the user's ask, 2026-11-12).
+// the sandbox, so an online lobby later in the same run sees the game's own answers (the user's ask, 2026-11-12), and
+// only once the save is frozen: the switches are read back at the game's start, before any dev session, and a free
+// purchase or an unlocked difficulty saved then would stay after it (2026-12-09).
 void the_store_is_free_only_in_the_sandbox_and_the_save_stays() {
   CHECK(freeze_save(true));
   CHECK(!freeze_save(false));
-  CHECK(store_switch_applies(true, true));
-  CHECK(!store_switch_applies(true, false));
-  CHECK(!store_switch_applies(false, true));
+  CHECK(store_switch_applies(true, true, true));
+  CHECK(!store_switch_applies(true, true, false));
+  CHECK(!store_switch_applies(true, false, true));
+  CHECK(!store_switch_applies(false, true, true));
   const Switches s;
   CHECK(!s.unlockAll && !s.freeShop);
   const Can menu{.sandbox = true};
   CHECK(refuse(Action::SetUnlockAll, menu) == Why::None);
   CHECK(refuse(Action::SetFreeShop, menu) == Why::None);
   CHECK(refuse(Action::SetFreeShop, Can{}) == Why::NotOffline);
-}
-
-// Unlock all lowers the level a difficulty needs only in the sandbox and with the save frozen: the game saves the
-// lobby's difficulty, its level included, with every apply, so an unfrozen save would keep a preset unlocked after the
-// dev session (the user's ask, 2026-12-09: "unlock difficulties that require a higher level").
-void difficulties_unlock_only_with_the_save_frozen() {
-  CHECK(difficulty_unlock_applies(true, true, true));
-  CHECK(!difficulty_unlock_applies(true, true, false));
-  CHECK(!difficulty_unlock_applies(true, false, true));
-  CHECK(!difficulty_unlock_applies(false, true, true));
 }
 
 // Each difficulty Unlock all lowered gets its own level back; a copy the game made of a lowered one, at 0, gets the
@@ -470,7 +463,6 @@ int main() {
   every_difficulty_option_needs_only_the_difficulty();
   the_hunt_line_rows_need_the_ghost_and_the_investigator();
   the_settings_read_back_what_was_written();
-  difficulties_unlock_only_with_the_save_frozen();
   lowered_levels_come_back();
   CHECK(refuse(Action::PickMod, Can{.sandbox = true}) == Why::None);  // the Loader page reads, anywhere
   // The objectives, the spawned item and the switches of this round.

@@ -193,28 +193,29 @@ void det_commit(api::Original<ES3IO::CommitBackup> original, void* settings) {
   original(settings);
 }
 
-// The store switches. Each answers only inside the single player sandbox (store_switch_applies), so a lobby joined
-// later in the same run gets the game's own answers.
+// The store switches. Each answers only inside the single player sandbox and with the save frozen
+// (store_switch_applies), so a lobby joined later in the same run gets the game's own answers and nothing a switch
+// gave reaches the save.
 bool det_unlocked(api::Original<StoreItem::IsUnlocked> original, void* item) {
-  if (store_switch_applies(g_switches.unlockAll, can_open())) return true;
+  if (store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session))) return true;
   return original(item);
 }
 bool det_meets_level(api::Original<StoreItem::MeetsLevel> original, void* item) {
-  if (store_switch_applies(g_switches.unlockAll, can_open())) return true;
+  if (store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session))) return true;
   return original(item);
 }
 bool det_can_afford(api::Original<StoreItem::CanAfford> original, void* item, int32_t amount) {
-  if (store_switch_applies(g_switches.freeShop, can_open())) return true;
+  if (store_switch_applies(g_switches.freeShop, can_open(), freeze_save(g_session))) return true;
   return original(item, amount);
 }
 bool det_can_buy(api::Original<StoreEquipment::CanBuy> original, void* entry, int32_t amount) {
-  if (store_switch_applies(g_switches.freeShop, can_open())) return true;
+  if (store_switch_applies(g_switches.freeShop, can_open(), freeze_save(g_session))) return true;
   return original(entry, amount);
 }
 
 // Unlock all's difficulties. The game holds a difficulty back with no method to answer: the board's lock and the
 // apply's fall back to the amateur preset both compare the difficulty's own Difficulty.requiredLevel with the player's
-// level. So while Unlock all applies (menu_rule.h, difficulty_unlock_applies) each difficulty the board holds, and the
+// level. So while Unlock all applies (menu_rule.h, store_switch_applies) each difficulty the board holds, and the
 // lobby's copies, needs no level, and when it stops each gets its level back (LoweredLevels). A copy the game made of a
 // lowered difficulty and saved (EasySave3 keeps the run's saves in memory, so the frozen save still reads it back)
 // stays at 0 until the game closes. A pass searches every loaded object for the board, so it runs once a second.
@@ -263,7 +264,7 @@ void unlock_levels() {
   const uint64_t now = now_ms();
   if (now < g_nextLevelPass) return;
   g_nextLevelPass = now + 1000;
-  const bool on = difficulty_unlock_applies(g_switches.unlockAll, can_open(), freeze_save(g_session));
+  const bool on = store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session));
   if (!on && g_lowered.empty()) return;
   std::vector<void*> targets = level_gated();
   if (on) {

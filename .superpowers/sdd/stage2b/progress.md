@@ -1262,3 +1262,17 @@ difficulty requires level 50".
   validate.ps1 passed.
 SMOKE: with Unlock all on in single player, the Custom presets (and any preset above the player's level) show no lock
 and stay chosen after Save; switching Unlock all off brings the lock back.
+
+## 2026-12-09: the store switches wait for the frozen save
+
+User: "Fix the issue" (the one noted after the difficulty unlock: the menu's settings are read back when the game
+starts, so Unlock all and the free shop answered in single player before any dev session, with the save not frozen,
+and a free purchase could reach the save on disk).
+- store_switch_applies now takes the save freeze too, and the difficulty unlock uses it (difficulty_unlock_applies is
+  gone). A switch left on in the settings shows On but answers only once the menu has been opened in the run.
+- Behaviour difference, recorded: before, the store switches worked from the game's start in single player.
+- Tests: the_store_is_free_only_in_the_sandbox_and_the_save_stays checks the freeze (red without it). 117 pass;
+  validate.ps1 passed.
+- Not fixed, for the user: actions::tick and the hooks run everywhere, so the kept switches the tick and hooks carry
+  out (god mode, the sanity lock, never run out, the sight holds) act in an online room too, from the game's start.
+SMOKE: with Unlock all saved on, a new run's store is locked until the dev menu is opened, then unlocked.
