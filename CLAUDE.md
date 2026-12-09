@@ -241,5 +241,10 @@ and `reviewer-rules.md`. Problems not fixed yet are in `FINDINGS.md`. Ideas not 
   user's go at that moment.
 - **Branches** (user, 2026-11-03): work and test locally, push to `development` to test with friends (each push publishes a
   pre-release that only those who ticked the loader's box take), merge to `main` with a merge commit, never a squash, then tag on
-  `main` with `tools/release.ps1` and merge `main` back. `docs/releasing.md` has the steps. Push to `development` whenever a task or
-  round of fixes is complete and tested locally, with no further go; merging to `main` and releasing still need one.
+  `main` with `tools/release.ps1` and merge `main` back. `docs/releasing.md` has the steps. Merging to `main` and releasing
+  each need the user's go.
+- **The user runs the build before any push** (user, 2026-12-08, replacing the 2026-11-03 rule that `development` could be
+  pushed with no further go once tested locally). Build the package with `.\package.ps1 -Channel dev` from a fresh clone of
+  the exact commit, not the working worktree, so gitignored local files cannot make it pass (place the private assets
+  first with `tools/place_assets.ps1`). Hand the user the executable and push only after they have run it. Keep the local
+  Visual Studio at CI's version, which the runner image's readme names.
