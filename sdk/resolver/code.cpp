@@ -817,6 +817,7 @@ CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva) {
       const uint64_t target = readsTable ? ref->second : rip_target(in);
       // In-function data read rip-relative is in no table this reader knows.
       if (!readsTable && inside(target) && h.opcode != 0x8D) complete = false;
+      if (!readsTable && !inside(target)) facts.dataRefs.push_back(target);
       const size_t head = in.len - imm - 4;
       std::string token = hex(p, head) + " " + (target == flag ? std::string("FLAG") : place(target));
       if (imm) token += " " + hex(p + head + 4, imm);
@@ -877,6 +878,7 @@ CodeFacts read_leaf(std::span<const uint8_t> code, uint64_t rva) {
       a->global = (fromGlobal >> a->base & 1) != 0;
       facts.accesses.push_back(*a);
     }
+    if (rip_relative(h)) facts.dataRefs.push_back(rip_target(in));
     const uint16_t w = register_writes(in);
     written |= w;
     const bool loadsGlobal = h.opcode == 0x8B && h.rex_w && rip_relative(h);

@@ -28,6 +28,7 @@ bool complete(const RuntimeApi& a) {
                  a.image_get_class_count, a.image_get_class, a.class_get_name, a.class_get_namespace,
                  a.class_get_declaring_type, a.class_is_enum, a.class_is_valuetype, a.class_enum_basetype,
                  a.class_from_type, a.class_get_parent, a.class_get_interfaces, a.class_is_interface,
+                 a.class_get_type_token, a.method_get_token,
                  a.class_get_fields, a.class_get_methods, a.method_get_name,
                  a.method_get_param_count, a.method_get_param, a.method_get_return_type, a.method_get_flags,
                  a.field_get_name, a.field_get_offset, a.field_get_flags, a.field_get_type,
@@ -84,6 +85,7 @@ class Builder {
         t.name = type_name(api_.class_get_name(klass), t.genericParams);
         t.isEnum = api_.class_is_enum(klass);
         t.isValueType = api_.class_is_valuetype(klass);
+        t.token = api_.class_get_type_token(klass);
         t.runtime = klass;
         model_.types.push_back(std::move(t));
       }
@@ -224,6 +226,7 @@ class Builder {
       }
       uint32_t implFlags = 0;
       m.isStatic = (api_.method_get_flags(method, &implFlags) & kMethodStatic) != 0;
+      m.token = api_.method_get_token(method);
       // MethodInfo's first member is its code. A generic method's shared code can lie outside the
       // module, and a method without code has none.
       const auto code = *static_cast<const uintptr_t*>(method);

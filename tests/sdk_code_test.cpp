@@ -754,6 +754,27 @@ void leaf_forward_branches() {
   CHECK(!read_leaf(beyond, 0x1000).complete);
 }
 
+// What a function reads at fixed addresses: every rip-relative operand outside it, in code order, as
+// IL2CPP's code reads a runtime-metadata slot (mov r8, [rip+X] for a delegate's method, mov rcx,
+// [rip+X] for a class to allocate) or a static. lea counts as well. In-function data (a switch table)
+// is no such address. A leaf gives them too.
+void data_refs() {
+  Asm a{0x1000};
+  a.rel({0x4C, 0x8B, 0x05}, 0x8000);  // mov r8, [rip -> 0x8000]
+  a.rel({0x48, 0x8B, 0x0D}, 0x8010);  // mov rcx, [rip -> 0x8010]
+  a.rel({0x48, 0x8D, 0x15}, 0x9000);  // lea rdx, [rip -> 0x9000]
+  a.rel({0xE8}, 0x5000);              // call 0x5000: a call target, not data
+  a.raw({0xC3});
+  const CodeFacts f = read_code(a.bytes, 0x1000);
+  CHECK(f.complete);
+  CHECK((f.dataRefs == std::vector<uint64_t>{0x8000, 0x8010, 0x9000}));
+  // mov rax, [rip+0x100] (to 0x1107); jmp out
+  const std::vector<uint8_t> leaf{0x48, 0x8B, 0x05, 0x00, 0x01, 0x00, 0x00, 0xE9, 0x00, 0x10, 0x00, 0x00};
+  const CodeFacts l = read_leaf(leaf, 0x1000);
+  CHECK(l.complete);
+  CHECK((l.dataRefs == std::vector<uint64_t>{0x1107}));
+}
+
 int main() {
   returns_tells_a_stub_that_never_does();
   leaf_accesses();
@@ -762,6 +783,7 @@ int main() {
   chained_unwind_entry_maps_to_primary();
   map_pe_file_lays_out_by_rva();
   call_targets();
+  data_refs();
   byte_store_with_imm();
   register_store_has_no_imm();
   load_is_not_store();

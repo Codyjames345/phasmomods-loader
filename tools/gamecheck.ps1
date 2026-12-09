@@ -79,7 +79,8 @@ if (-not $current) {
 
 $diffable = Join-Path $cs 'DiffableCs'
 $checkArgs = @('--dump', $diffable, '--image', (Join-Path $game 'GameAssembly.dll'), '--unity-player', $unityPlayer,
-  '--addresses', $addresses, '--scene-entries', $sceneEntries, '--game-data', (Join-Path $game 'Phasmophobia_Data'))
+  '--addresses', $addresses, '--scene-entries', $sceneEntries, '--game-data', (Join-Path $game 'Phasmophobia_Data'),
+  '--metadata', (Join-Path $game 'Phasmophobia_Data\il2cpp_data\Metadata\global-metadata.dat'))
 if ($Mods) { $checkArgs += @('--mods', (Resolve-Path -LiteralPath $Mods).Path) }
 if ($Unity) {
   # In a shell of its own: reading the assemblies loads them into the shell for good.

@@ -36,7 +36,7 @@ struct ModelMethod {
   bool isStatic = false;
   uint64_t rva = 0;
   const void* runtime = nullptr;  // the MethodInfo* in the host, null offline
-  uint32_t token = 0;             // its metadata token, read from a dump, 0 in the host
+  uint32_t token = 0;             // its metadata token: read from a dump, or il2cpp_method_get_token in the host
 };
 
 struct ModelType {
@@ -61,6 +61,7 @@ struct ModelType {
   // base apart from a namesake of another arity, as C# does. Empty when the source does not say.
   std::vector<int> baseArities;
   void* runtime = nullptr;  // the Il2CppClass* in the host, null offline
+  uint32_t token = 0;       // its metadata token (0x02000000 | row): read from a dump, or il2cpp_class_get_type_token
 };
 
 struct GameModel {

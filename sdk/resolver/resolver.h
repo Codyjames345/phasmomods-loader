@@ -76,6 +76,7 @@ std::vector<std::string> present_assemblies(std::span<const EntryDesc* const> en
                                             const std::function<bool(const std::string&)>& present);
 
 class CodeImage;
+class MetadataIndex;
 
 // The running runtime's il2cpp_resolve_icall: the code registered under an icall name, or null.
 using IcallLookup = std::function<const void*(const char* name)>;
@@ -116,8 +117,13 @@ inline bool checked_in_scene(const Result& r) {
 // entries are Missing with the detail kCheckedInScene when well formed. NativeSite entries resolve over
 // `unityPlayer`, UnityPlayer.dll laid out by RVA, or over `image` when their assembly is GameAssembly:
 // without it they are Missing with the detail "no UnityPlayer image" ("no GameAssembly image").
+//
+// When the facts leave several methods, the one of them the game reaches is taken if every other is proven
+// unreached (the obfuscator's look-alikes are never run): see the resolver's "What the game reaches". `metadata`
+// (read_metadata) lets it read the delegates and coroutines a method makes; without it only calls are followed.
 Resolution resolve(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
-                   const IcallLookup& icalls = {}, const CodeImage* unityPlayer = nullptr);
+                   const IcallLookup& icalls = {}, const CodeImage* unityPlayer = nullptr,
+                   const MetadataIndex* metadata = nullptr);
 
 // An icall entry whose declaration resolve() proved (checked_at_startup), resolved in the running game by its name
 // through `icalls`: Resolved with its code, or Missing when the engine registered nothing under the name. Any other

@@ -11,6 +11,7 @@
 #include "code.h"
 #include "entry.h"
 #include "image.h"
+#include "metadata.h"
 #include "model.h"
 #include "resolver.h"
 #include "sdk_fixture.h"
@@ -800,12 +801,13 @@ void method_by_shape() {
 struct Code {
   ImageBuilder b;
   std::vector<uint8_t> mapped;
+  const MetadataIndex* metadata = nullptr;  // what the image's runtime-metadata slots name
 
   void function(uint32_t rva, std::vector<uint8_t> bytes) { b.function(rva, bytes); }
   Resolution run(std::vector<const EntryDesc*> entries, const GameModel& model) {
     mapped = b.build();
     const CodeImage image(mapped);
-    return resolve(entries, model, &image);
+    return resolve(entries, model, &image, {}, nullptr, metadata);
   }
 };
 
@@ -1531,6 +1533,190 @@ void calls_and_called_by_include_twins() {
   CHECK(r.find("GhostAI.LookAtPlayer")->twins == std::vector<uint64_t>{0x1100});
   CHECK(r.find("GhostAI.Looker")->status == Status::Resolved && r.find("GhostAI.Looker")->rva == 0x1300);
   CHECK(r.find("GhostAI.Step")->status == Status::Resolved && r.find("GhostAI.Step")->rva == 0x1400);
+}
+
+// A call to a body that another type's method shares (folded identical code, as an empty method and Object's
+// constructor) proves neither is called: a coroutine's constructor that chains to its base does not call the empty
+// methods of the type that allocates it.
+void called_by_skips_bodies_other_types_share() {
+  ModelBuilder m;
+  const int ai = m.type("Assembly-CSharp", "", "GhostAI");
+  m.method(ai, "Hunting", "void", {}, 0x1200);
+  m.method(ai, "ബഹ", "int", {}, 0x1400);
+  m.method(ai, "ജഭ", "int", {}, 0x1500);
+  const int object = m.type("mscorlib", "System", "Object");
+  m.method(object, ".ctor", "void", {}, 0x1500);
+  Code code;
+  code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1400), rel(0x1205, {0xE8}, 0x1500), kRet}));
+  code.function(0x1400, join({kLoad40, kRet}));
+  code.function(0x1500, join({kRet}));
+
+  static constexpr Fact calledBy[] = {{.is = Fact::Is::CalledBy, .method = "GhostAI.Hunting"}};
+  constexpr EntryDesc step{.key = "GhostAI.Step", .kind = Kind::Method, .owner = "GhostAI", .type = "int",
+                           .facts = calledBy};
+  const Resolution r = code.run({&kGhostAI, &kHuntingMethod, &step}, m.build());
+  CHECK(r.find("GhostAI.Step")->status == Status::Resolved && r.find("GhostAI.Step")->rva == 0x1400);
+}
+
+// ---- What the game reaches ----
+
+// A state with a real method and its look-alike, which both call the helper, so the Calls fact leaves both. The real
+// one at 0x1100 is reached from whatever `reach` adds; the look-alike at 0x1200 only from an uncalled look-alike
+// caller at 0x1400. A slot in .data at kSlot names what the metadata index says.
+struct Reached {
+  static constexpr uint32_t kSlot = 0x8100;
+  ModelBuilder m;
+  Code code;
+  int state;
+  Reached() {
+    code.b.dataAt = 0x8000;
+    state = m.type("Assembly-CSharp", "", "HuntState");
+    m.method(state, "Helper", "void", {}, 0x1300);
+    m.method(state, "ദശ", "int", {}, 0x1100);
+    m.method(state, "സറ", "int", {}, 0x1200);
+    m.method(state, "ബഹ", "void", {}, 0x1400);
+    code.function(0x1100, join({rel(0x1100, {0xE8}, 0x1300), kRet}));
+    code.function(0x1200, join({rel(0x1200, {0xE8}, 0x1300), kLoad40, kRet}));
+    code.function(0x1300, kRet);
+    code.function(0x1400, join({rel(0x1400, {0xE8}, 0x1200), kRet}));
+  }
+  const Result* real(const MetadataIndex* metadata = nullptr) {
+    static constexpr Fact calls[] = {{.is = Fact::Is::Calls, .method = "HuntState.Helper"}};
+    static constexpr EntryDesc type{.key = "HuntState", .name = "HuntState", .assembly = "Assembly-CSharp", .ns = ""};
+    static constexpr EntryDesc helper{.key = "HuntState.Helper", .kind = Kind::Method, .owner = "HuntState",
+                                      .name = "Helper"};
+    static constexpr EntryDesc entry{.key = "HuntState.Real", .kind = Kind::Method, .owner = "HuntState",
+                                     .type = "int", .facts = calls};
+    code.metadata = metadata;
+    results = code.run({&type, &helper, &entry}, m.build());
+    return results.find("HuntState.Real");
+  }
+  Resolution results;
+};
+
+bool picked_the_real_one(const Result* r) {
+  return r && r->status == Status::Resolved && r->rva == 0x1100 &&
+         r->detail.find("the only one of 2 look-alikes the game reaches") != std::string::npos;
+}
+
+// What the engine or the runtime starts reaches the real method: a Unity message, or a method an interface the type
+// implements declares.
+void the_game_reaches_from_messages_and_dispatch() {
+  {
+    Reached g;
+    g.m.method(g.state, "Update", "void", {}, 0x1500);
+    g.code.function(0x1500, join({rel(0x1500, {0xE8}, 0x1100), kRet}));
+    CHECK(picked_the_real_one(g.real()));
+  }
+  {
+    Reached g;
+    const int state = g.m.type("Assembly-CSharp", "", "IState");
+    g.m.model.types[state].isInterface = true;
+    g.m.method(state, "ജഭ", "void", {}, 0);
+    g.m.model.types[g.state].bases = {"IState"};
+    g.m.method(g.state, "ജഭ", "void", {}, 0x1500);  // the interface's method
+    g.code.function(0x1500, join({rel(0x1500, {0xE8}, 0x1100), kRet}));
+    CHECK(picked_the_real_one(g.real()));
+  }
+  for (const char* section : {".text", "il2cpp"}) {
+    // Another type's call, in any section that holds code (GameAssembly's managed code is in "il2cpp").
+    Reached g;
+    g.code.b.textName = section;
+    const int other = g.m.type("Assembly-CSharp", "", "Other");
+    g.m.method(other, "Run", "void", {}, 0x1500);
+    g.code.function(0x1500, join({rel(0x1500, {0xE8}, 0x1100), kRet}));
+    CHECK(picked_the_real_one(g.real()));
+  }
+}
+
+// A method only a delegate names (a slot whose method-definition index the metadata gives) is reached from the
+// reached method that makes the delegate, as is every method of a class a reached method allocates (a type-info slot).
+void the_game_reaches_through_metadata_slots() {
+  const std::vector<uint8_t> loadSlot = rel(0x1500, {0x48, 0x8B, 0x05}, Reached::kSlot);  // mov rax, [rip+slot]
+  {
+    Reached g;
+    g.m.model.types[g.state].methods[1].token = 0x06000010;
+    g.m.method(g.state, "Start", "void", {}, 0x1500);
+    g.code.function(0x1500, join({loadSlot, kRet}));
+    g.code.b.put<uint64_t>(Reached::kSlot, (uint64_t{MetadataIndex::kMethodDef} << 29) | (1u << 1) | 1);
+    const MetadataIndex metadata({std::nullopt, MetadataRef{"Assembly-CSharp", 0x06000010}}, {});
+    CHECK(picked_the_real_one(g.real(&metadata)));
+    // Without the metadata nothing names the slot's method.
+    Reached again;
+    again.m.model.types[again.state].methods[1].token = 0x06000010;
+    again.m.method(again.state, "Start", "void", {}, 0x1500);
+    again.code.function(0x1500, join({loadSlot, kRet}));
+    again.code.b.put<uint64_t>(Reached::kSlot, (uint64_t{MetadataIndex::kMethodDef} << 29) | (1u << 1) | 1);
+    const Result* r = again.real();
+    CHECK(r && r->status == Status::Ambiguous && r->detail.find("the game reaches 0 of them") != std::string::npos);
+  }
+  {
+    Reached g;
+    const int routine = g.m.type("Assembly-CSharp", "", "ദഡ", g.state);
+    g.m.model.types[routine].token = 0x02000020;
+    g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+    g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+    g.m.method(g.state, "Start", "void", {}, 0x1500);
+    g.code.function(0x1500, join({loadSlot, kRet}));
+    g.code.b.put<uint64_t>(Reached::kSlot, (uint64_t{MetadataIndex::kTypeInfo} << 29) | (0u << 1) | 1);
+    const MetadataIndex metadata({}, {MetadataRef{"Assembly-CSharp", 0x02000020}});
+    CHECK(picked_the_real_one(g.real(&metadata)));
+  }
+}
+
+// No pick when no candidate is reached, when several are, or when some reached code could not be read (what it
+// calls is not known, so the look-alike may be reached too).
+void the_game_reaches_fails_closed() {
+  {
+    Reached g;
+    const Result* r = g.real();
+    CHECK(r && r->status == Status::Ambiguous && r->detail.find("the game reaches 0 of them") != std::string::npos);
+  }
+  {
+    Reached g;
+    g.m.method(g.state, "Update", "void", {}, 0x1500);
+    g.code.function(0x1500, join({rel(0x1500, {0xE8}, 0x1100), rel(0x1505, {0xE8}, 0x1400), kRet}));
+    const Result* r = g.real();
+    CHECK(r && r->status == Status::Ambiguous && r->detail.find("the game reaches 2 of them") != std::string::npos);
+  }
+  {
+    Reached g;
+    g.m.method(g.state, "Update", "void", {}, 0x1500);
+    g.m.method(g.state, "Awake", "void", {}, 0x1600);
+    g.code.function(0x1500, join({rel(0x1500, {0xE8}, 0x1100), kRet}));
+    g.code.function(0x1600, join({kVzeroupper, kRet}));
+    const Result* r = g.real();
+    CHECK(r && r->status == Status::Ambiguous &&
+          r->detail.find("the game reaches 1 of them, but the code of HuntState.Awake could not be fully read") !=
+              std::string::npos);
+  }
+}
+
+// A CalledBy fact counts the calls of the class its method allocates (a Start that became a coroutine only makes its
+// state machine, whose MoveNext runs the rest).
+void called_by_follows_an_allocated_state_machine() {
+  Reached g;
+  const int routine = g.m.type("Assembly-CSharp", "", "ദഡ", g.state);
+  g.m.model.types[routine].token = 0x02000020;
+  g.m.method(routine, "MoveNext", "bool", {}, 0x1600);
+  g.code.function(0x1600, join({rel(0x1600, {0xE8}, 0x1100), kRet}));
+  g.m.method(g.state, "Start", "void", {}, 0x1500);
+  g.code.function(0x1500, join({rel(0x1500, {0x48, 0x8B, 0x05}, Reached::kSlot), kRet}));
+  g.code.b.put<uint64_t>(Reached::kSlot, (uint64_t{MetadataIndex::kTypeInfo} << 29) | 1);
+  const MetadataIndex metadata({}, {MetadataRef{"Assembly-CSharp", 0x02000020}});
+  static constexpr Fact calledBy[] = {{.is = Fact::Is::CalledBy, .method = "HuntState.Start"}};
+  static constexpr EntryDesc type{.key = "HuntState", .name = "HuntState", .assembly = "Assembly-CSharp", .ns = ""};
+  static constexpr EntryDesc start{.key = "HuntState.Start", .kind = Kind::Method, .owner = "HuntState",
+                                   .name = "Start"};
+  static constexpr EntryDesc gate{.key = "HuntState.Gate", .kind = Kind::Method, .owner = "HuntState", .type = "int",
+                                  .facts = calledBy};
+  g.code.metadata = &metadata;
+  const Resolution r = g.code.run({&type, &start, &gate}, g.m.build());
+  CHECK(r.find("HuntState.Gate")->status == Status::Resolved && r.find("HuntState.Gate")->rva == 0x1100);
+  // Without the metadata the allocated class is not known, and nothing calls either.
+  g.code.metadata = nullptr;
+  const Resolution none = g.code.run({&type, &start, &gate}, g.m.build());
+  CHECK(none.find("HuntState.Gate")->status == Status::Missing);
 }
 
 // A negated Calls or CalledBy fact cannot fail closed yet: the reader sees no indirect or virtual
@@ -2674,6 +2860,11 @@ int main() {
   decoy_with_other_metadata_is_not_a_twin();
   unreadable_code_is_never_a_twin();
   calls_and_called_by_include_twins();
+  called_by_skips_bodies_other_types_share();
+  the_game_reaches_from_messages_and_dispatch();
+  the_game_reaches_through_metadata_slots();
+  the_game_reaches_fails_closed();
+  called_by_follows_an_allocated_state_machine();
   negated_call_facts_are_refused();
   called_fact_drops_uncalled_decoys();
   field_fact_reads_a_leaf();

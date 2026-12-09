@@ -89,7 +89,10 @@ enum class Visibility : uint8_t {
 // a fact that matches several members can be narrowed by the ones already told apart. While
 // that entry is unresolved this one is Blocked, as for any entry a fact names. `MovesConst` names no method: the
 // candidate method's own code moves the number `value` into a register or a place, for look-alikes that differ only in
-// their constants.
+// their constants. `CalledBy` also counts the calls of a class nested in the fact method's type that its code
+// allocates (a coroutine's state machine, a lambda's closure), and never a call to a body other types' methods share.
+// Where the facts leave several method candidates, the resolver keeps the one the game reaches
+// (sdk/internals/mapping.md, "What the game reaches").
 struct Fact {
   enum class Is : uint8_t { Stores, StoresConst, Loads, Calls, CalledBy, Called, Compares, IsNot, MovesConst };
   Is is;

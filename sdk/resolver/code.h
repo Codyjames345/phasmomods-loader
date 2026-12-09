@@ -36,6 +36,10 @@ struct Access {
 struct CodeFacts {
   // Absolute targets of `call rel32`, and of `jmp rel32` leaving the function, in code order.
   std::vector<uint64_t> callTargets;
+  // Absolute addresses the function's rip-relative operands name outside it, in code order (a load, a store or a
+  // lea): where IL2CPP's code reads a runtime-metadata slot (the MethodInfo a delegate is made of, the class an
+  // object is allocated of) or a static.
+  std::vector<uint64_t> dataRefs;
   std::vector<Access> accesses;
   // Every `cmp` with an immediate, in code order: the immediate as the comparison reads it
   // (sign-extended to the operand's width, then to 64 bits) and the operand's width in bits.
@@ -86,7 +90,7 @@ CodeFacts read_code(std::span<const uint8_t> fn, uint64_t rva);
 // that no forward branch passes. A short jump or a conditional branch may go forward within the bytes, as a
 // null check does. Complete only when it reaches that end with every instruction decoded and every branch
 // landing where an instruction begins: a backward branch, a call, an indirect call, or a breakpoint leaves it
-// incomplete. Only callTargets, starts, complete, returns and accesses are given; an access's base holds
+// incomplete. Only callTargets, dataRefs, starts, complete, returns and accesses are given; an access's base holds
 // `this` when it is rcx and nothing before it in that order wrote rcx, and is global when its last write
 // loaded a fixed address with no branch landing in between. It is stricter than read_code on returns,
 // on purpose: only a ret counts, so a leaf that ends in a jump, which it cannot follow, says false, and a

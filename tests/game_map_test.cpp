@@ -695,6 +695,8 @@ bool runtime_api(void*, pm::sdk::RuntimeApi& api) {
   api.class_get_parent = [](void*) { return static_cast<void*>(nullptr); };
   api.class_get_interfaces = [](void*, void**) { return static_cast<void*>(nullptr); };
   api.class_is_interface = [](const void*) { return false; };
+  api.class_get_type_token = [](void*) { return 0u; };
+  api.method_get_token = [](const void*) { return 0u; };
   api.class_get_fields = [](void*, void**) { return static_cast<void*>(nullptr); };
   api.class_get_methods = [](void*, void**) { return static_cast<const void*>(nullptr); };
   api.method_get_name = [](const void*) { return ""; };

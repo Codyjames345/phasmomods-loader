@@ -312,6 +312,7 @@ void parse_file(const std::string& text, const std::string& assembly, const std:
       t.isEnum = isEnum;
       t.isValueType = isEnum || isStruct;
       t.isInterface = isInterface;
+      t.token = static_cast<uint32_t>(token);
       // The file's name gives the arity of its top-level type only; a nested type's is not known, so kNotGeneric
       // applies to top-level types (sdk/resolver).
       t.genericParams = stack.empty() ? arity : 0;

@@ -57,6 +57,11 @@
 // the host's compiled-in layouts were not written for (core/engine_version.h) with "ENGINE refused: <why>", which counts as a
 // failure. The host stays inactive on such a build.
 //
+// With --metadata <file> (the build's global-metadata.dat) the resolver reads what GameAssembly's runtime-metadata
+// slots name: the methods code makes delegates of and the classes it allocates, which tell the look-alikes the game
+// never reaches from the methods it does (sdk/resolver/resolver.h). Without it those slots name nothing, and a method
+// only they reach stays ambiguous among its look-alikes. A file that cannot be read is unreadable input.
+//
 // usage: gamecheck --write-record <folder> --image <GameAssembly.dll> --unity-player <UnityPlayer.dll> --game-data <dir>
 // Writes this build's checked-build record (core/build_record.h) into the folder, replacing the one it had,
 // and prints its name. It checks nothing else, so tools/gamecheck.ps1 runs it only once the checks have passed. A build whose
@@ -83,6 +88,7 @@
 #include "build_record.h"
 #include "file_hash.h"
 #include "map_digest.h"
+#include "metadata.h"
 #include "mod_exports.h"
 #include "quiet_load.h"
 #include "dump_model.h"
@@ -100,13 +106,14 @@ using namespace pm::sdk;
 constexpr const char* kUsage =
     "usage: gamecheck --dump <DiffableCs root> --image <GameAssembly.dll> [--unity-player <UnityPlayer.dll>]\n"
     "                 [--addresses <tsv>] [--mods <dir>] [--scene-entries <tsv>] [--expect <file>]...\n"
-    "                 [--game-data <dir>] [--engine-externs <file>] [--no-method-tables]\n"
+    "                 [--game-data <dir>] [--engine-externs <file>] [--metadata <file>]\n"
+    "                 [--no-method-tables]\n"
     "       gamecheck --map-digest <file>\n"
     "       gamecheck --write-record <folder> --image <GameAssembly.dll> --unity-player <UnityPlayer.dll> --game-data <dir>\n";
 
 struct Args {
   std::filesystem::path dump, image, unityPlayer, addresses, mods, sceneEntries, mapDigest, recordFolder, gameData,
-      engineExterns;
+      engineExterns, metadata;
   std::vector<std::filesystem::path> expect;
   bool noMethodTables = false;  // an image without code-gen modules: the dump's addresses stand (the tool's tests)
 };
@@ -133,6 +140,7 @@ bool parse(int argc, wchar_t** argv, Args& out) {
                                     : flag == L"--write-record"  ? &out.recordFolder
                                     : flag == L"--game-data"     ? &out.gameData
                                     : flag == L"--engine-externs" ? &out.engineExterns
+                                    : flag == L"--metadata"      ? &out.metadata
                                                                  : nullptr;
     if (!target || !target->empty()) return false;
     *target = argv[++i];
@@ -761,7 +769,22 @@ int run(int argc, wchar_t** argv) {
     }
   }
 
-  const Resolution resolution = resolve(pm::map::kAllEntries, model, &image, {}, unity ? &*unity : nullptr);
+  // The build's IL2CPP metadata (global-metadata.dat), for the slots that name the methods and types code reaches.
+  // One given that cannot be read is unreadable input.
+  std::optional<pm::sdk::MetadataIndex> metadata;
+  if (!args.metadata.empty()) {
+    const std::filesystem::path& file = args.metadata;
+    std::ifstream in(file, std::ios::binary);
+    const std::vector<uint8_t> metadataBytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    metadata = pm::sdk::read_metadata(metadataBytes, image, image.image_base(), error);
+    if (!metadata) {
+      std::fprintf(stderr, "gamecheck: %s: %s\n", utf8(file).c_str(), error.c_str());
+      return 2;
+    }
+  }
+
+  const Resolution resolution =
+      resolve(pm::map::kAllEntries, model, &image, {}, unity ? &*unity : nullptr, metadata ? &*metadata : nullptr);
   size_t counts[4] = {}, startupOnly = 0, inScene = 0;
   bool failed = false;  // a required entry that could be checked here did not resolve
   for (const Result& r : resolution.results) {

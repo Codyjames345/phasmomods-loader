@@ -26,6 +26,7 @@ std::optional<T> read(std::span<const uint8_t> b, uint64_t offset) {
 // What the image and the file need from the DOS, NT and optional headers. Offsets are those of the
 // headers' fields in a PE32+ image.
 struct Headers {
+  uint64_t imageBase = 0;
   uint32_t sizeOfImage = 0, sizeOfHeaders = 0;
   uint32_t exceptionRva = 0, exceptionSize = 0;
   uint32_t exportRva = 0, exportSize = 0;
@@ -45,6 +46,7 @@ std::optional<Headers> parse_headers(std::span<const uint8_t> b) {
   const auto dirCount = read<uint32_t>(b, opt + 108);
   if (!dirCount || *optionalSize < 112 + uint64_t(*dirCount) * 8) return std::nullopt;
   Headers h;
+  h.imageBase = read<uint64_t>(b, opt + 24).value_or(0);
   h.sizeOfImage = read<uint32_t>(b, opt + 56).value_or(0);
   h.sizeOfHeaders = read<uint32_t>(b, opt + 60).value_or(0);
   h.exportRva = read<uint32_t>(b, opt + 112).value_or(0);  // the export directory is entry 0
@@ -74,16 +76,20 @@ CodeImage::CodeImage(std::span<const uint8_t> mapped) {
     exportRva_ = h->exportRva;
     exportSize_ = h->exportSize;
   }
-  // IMAGE_SECTION_HEADER: the name in 8 bytes, NUL-padded, then VirtualSize and VirtualAddress.
+  // IMAGE_SECTION_HEADER: the name in 8 bytes, NUL-padded, then VirtualSize and VirtualAddress, and its
+  // Characteristics at 36.
   for (uint16_t i = 0; i < h->sectionCount; ++i) {
     const uint64_t s = h->sections + uint64_t(i) * 40;
     const char* name = reinterpret_cast<const char*>(mapped.data() + s);
     sections_.push_back({std::string(name, strnlen(name, 8)), *read<uint32_t>(mapped, s + 12),
-                         *read<uint32_t>(mapped, s + 8)});
+                         *read<uint32_t>(mapped, s + 8), *read<uint32_t>(mapped, s + 36)});
   }
   image_ = mapped;
+  imageBase_ = h->imageBase;
   valid_ = true;
 }
+
+std::optional<uint64_t> CodeImage::read64(uint64_t rva) const { return read<uint64_t>(image_, rva); }
 
 uint64_t CodeImage::exported(std::string_view name) const {
   if (exportSize_ == 0) return 0;
@@ -114,6 +120,15 @@ uint64_t CodeImage::exported(std::string_view name) const {
   const bool forwarded = found >= exportRva_ && found < uint64_t(exportRva_) + exportSize_;
   if (matches != 1 || found == 0 || found >= image_.size() || forwarded) return 0;
   return found;
+}
+
+std::vector<std::pair<uint64_t, std::span<const uint8_t>>> CodeImage::code_sections() const {
+  constexpr uint32_t kExecute = 0x20000000;  // IMAGE_SCN_MEM_EXECUTE
+  std::vector<std::pair<uint64_t, std::span<const uint8_t>>> out;
+  for (const Section& s : sections_)
+    if ((s.characteristics & kExecute) && s.size && in_bounds(image_, s.rva, s.size))
+      out.emplace_back(s.rva, image_.subspan(s.rva, s.size));
+  return out;
 }
 
 std::span<const uint8_t> CodeImage::section(std::string_view name, uint64_t& rva) const {

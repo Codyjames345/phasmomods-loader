@@ -239,6 +239,18 @@ foreach(dir "${WORK}/no-such-folder" "${WORK}/not-a-folder")
 endforeach()
 message(STATUS "An unreadable mods folder exits 2.")
 
+# gamecheck_unreadable_metadata_exits_2: a metadata file that does not exist, or one that is not IL2CPP metadata,
+# cannot be read, and that is unreadable input with its reason.
+foreach(metadata "${WORK}/no-such-metadata.dat" "${WORK}/not-a-folder")
+  execute_process(COMMAND "${GAMECHECK}" --dump "${DUMP}" --image "${GAMECHECK}" --no-method-tables --metadata "${metadata}"
+    RESULT_VARIABLE code OUTPUT_QUIET ERROR_VARIABLE err)
+  string(FIND "${err}" "global-metadata.dat" said)
+  if(NOT code EQUAL 2 OR said EQUAL -1)
+    message(FATAL_ERROR "${metadata}: gamecheck exited ${code}, expected 2 and why\n${err}")
+  endif()
+endforeach()
+message(STATUS "An unreadable metadata file exits 2.")
+
 # --expect: each "<key> <hex>" line is a value the key must resolve to. A dump with GhostAI.Awake at
 # RVA 0x2A40 stands for the game; the files are the migration's record of replaced values.
 set(expectDump "${WORK}/expect-dump")

@@ -10,6 +10,7 @@
 
 #include "code.h"
 #include "image.h"
+#include "metadata.h"
 #include "types.h"
 
 namespace pm::sdk {
@@ -67,6 +68,21 @@ constexpr size_t kMinTextPattern = 16;
 // The scan for a native site stops at this many matches: more would say no more than that it is
 // ambiguous.
 constexpr size_t kMaxNativeMatches = 8;
+
+// The messages Unity sends a MonoBehaviour by name (Scripting API, "MonoBehaviour", Messages), with the
+// UI's UIBehaviour callbacks: methods the engine calls though no code of the game does.
+constexpr std::string_view kUnityMessages[] = {
+    "Awake", "FixedUpdate", "LateUpdate", "OnAnimatorIK", "OnAnimatorMove", "OnApplicationFocus",
+    "OnApplicationPause", "OnApplicationQuit", "OnAudioFilterRead", "OnBecameInvisible", "OnBecameVisible",
+    "OnBeforeTransformParentChanged", "OnCanvasGroupChanged", "OnCollisionEnter", "OnCollisionEnter2D",
+    "OnCollisionExit", "OnCollisionExit2D", "OnCollisionStay", "OnCollisionStay2D", "OnControllerColliderHit",
+    "OnDestroy", "OnDidApplyAnimationProperties", "OnDisable", "OnDrawGizmos", "OnDrawGizmosSelected", "OnEnable",
+    "OnGUI", "OnJointBreak", "OnJointBreak2D", "OnMouseDown", "OnMouseDrag", "OnMouseEnter", "OnMouseExit",
+    "OnMouseOver", "OnMouseUp", "OnMouseUpAsButton", "OnParticleCollision", "OnParticleSystemStopped",
+    "OnParticleTrigger", "OnParticleUpdateJobScheduled", "OnPostRender", "OnPreCull", "OnPreRender",
+    "OnRectTransformDimensionsChange", "OnRenderImage", "OnRenderObject", "OnTransformChildrenChanged",
+    "OnTransformParentChanged", "OnTriggerEnter", "OnTriggerEnter2D", "OnTriggerExit", "OnTriggerExit2D",
+    "OnTriggerStay", "OnTriggerStay2D", "OnValidate", "OnWillRenderObject", "Reset", "Start", "Update"};
 
 const char* kind_name(Kind kind) {
   switch (kind) {
@@ -162,8 +178,9 @@ constexpr int32_t kBoxedHeader = 0x10;
 class Resolver {
  public:
   Resolver(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
-           const IcallLookup& icalls, const CodeImage* unityPlayer)
-      : entries_(entries), model_(model), image_(image), icalls_(icalls), unityPlayer_(unityPlayer) {
+           const IcallLookup& icalls, const CodeImage* unityPlayer, const MetadataIndex* metadata)
+      : entries_(entries), model_(model), image_(image), icalls_(icalls), unityPlayer_(unityPlayer),
+        metadata_(metadata) {
     out_.results.resize(entries.size());
     for (size_t i = 0; i < entries.size(); ++i) {
       out_.results[i].desc = entries[i];
@@ -355,6 +372,9 @@ class Resolver {
     if (same) std::erase_if(candidates, [&](const Candidate& c) { return c.member != same->inner; });
     for (const Fact& fact : d.facts) std::erase_if(candidates, [&](Candidate& c) { return !keeps(fact, c); });
     if (d.kind == Kind::Method && image_) same_behaviour(candidates);
+    // Look-alikes the facts could not tell apart: the one of them the game reaches, when only one is.
+    std::string reached;
+    if (d.kind == Kind::Method && image_ && candidates.size() > 1) reached = keep_reached(candidates);
     // First or last of a shape: of the fields every check kept, the one nearest the object's start or the furthest.
     // A candidate in doubt (code a fact could not read, an unsure type) keeps the entry unresolved: nothing is picked.
     const bool sure = std::all_of(candidates.begin(), candidates.end(),
@@ -372,6 +392,7 @@ class Resolver {
     decide(d, r, candidates, named, owner);
     if (r.status == Status::Resolved && d.hint && r.currentName != d.hint)
       r.detail = std::format("renamed from {}", d.hint);
+    if (!reached.empty()) r.detail += (r.detail.empty() ? "" : "; ") + reached;
   }
 
   // The struct a `within` field entry's members come from: the type of the owner's instance field that
@@ -902,7 +923,21 @@ class Resolver {
       const CodeFacts& code = *read;
       if (fact.is == Fact::Is::CalledBy) {
         const uint64_t rva = type.methods[c.member].rva;
+        // A body that methods of several types share (folded identical code, as an empty method and Object's
+        // constructor) is reached by a call to any of them, so a call to it proves none of them is called.
+        if (const auto shared = body_families().find(rva); shared != body_families().end() && shared->second < 0)
+          continue;
         yes = yes || std::find(code.callTargets.begin(), code.callTargets.end(), rva) != code.callTargets.end();
+        // A coroutine's or a lambda's code is the method's too: the class it allocates, nested in its own
+        // type (a Start that became an IEnumerator only makes its state machine, whose MoveNext runs the rest).
+        for (const int nested : allocated_nested(code, method.type)) {
+          for (const ModelMethod& m : model_.types[nested].methods) {
+            if (m.rva == 0) continue;
+            const CodeFacts* inner = readable(m.rva) ? code_at(m.rva) : leaf_at(m.rva);
+            if (!inner || !inner->complete) return unreadable(std::format("{}.{}", describe_type(nested), m.name));
+            yes = yes || std::find(inner->callTargets.begin(), inner->callTargets.end(), rva) != inner->callTargets.end();
+          }
+        }
         continue;
       }
       const int32_t offset = embedded ? c.outerOffset : type.fields[c.member].offset;
@@ -923,6 +958,221 @@ class Resolver {
       return Verdict::Unread;
     }
     return yes ? Verdict::Yes : Verdict::No;
+  }
+
+  // ---- What the game reaches ----
+  //
+  // The obfuscator adds look-alikes of a type's methods, and their own look-alike callers, which on some builds call
+  // the very methods the real ones call, so no Calls or Called fact tells them apart. None of them is ever run: each
+  // hangs off a method nothing calls or dispatches to. A method the game reaches is one the engine or the runtime
+  // starts (a Unity message, a constructor, an implementation of a method its base class or an interface declares),
+  // one a call from another type's code reaches, or one the code of a reached method of its family (the type and
+  // the types nested in it) calls, makes a delegate of, or allocates the class of (a coroutine's state machine, a
+  // lambda's closure), as its runtime-metadata slots name them.
+
+  // The outermost type t is nested in, itself for a top-level type.
+  int family_of(int t) const {
+    for (int depth = 0; t >= 0 && model_.types[t].declaring >= 0 && depth < 16; ++depth) t = model_.types[t].declaring;
+    return t;
+  }
+
+  struct Reach {
+    std::set<std::pair<int, int>> live;  // (type, method) of the family the game reaches
+    std::string doubt;                   // why some of that could not be read; empty when all of it was
+  };
+
+  // Of candidates the facts left, the one the game reaches, when the rest are proven unreached: what the detail
+  // says of it, or of why none was picked. Leaves the candidates as they were when it cannot pick.
+  std::string keep_reached(std::vector<Candidate>& candidates) const {
+    const Reach& reach = reach_of(family_of(candidates.front().type));
+    const auto live = [&](const Candidate& c) {
+      if (reach.live.contains({c.type, c.member})) return true;
+      return std::any_of(c.same.begin(), c.same.end(), [&](int m) { return reach.live.contains({c.type, m}); });
+    };
+    const auto count = std::count_if(candidates.begin(), candidates.end(), live);
+    if (count == 1 && reach.doubt.empty()) {
+      const size_t of = candidates.size();
+      std::erase_if(candidates, [&](const Candidate& c) { return !live(c); });
+      return std::format("the only one of {} look-alikes the game reaches", of);
+    }
+    if (!reach.doubt.empty()) return std::format("the game reaches {} of them, but {}", count, reach.doubt);
+    return std::format("the game reaches {} of them", count);
+  }
+
+  const Reach& reach_of(int family) const {
+    if (const auto it = reach_.find(family); it != reach_.end()) return it->second;
+    Reach& out = reach_[family];
+    std::vector<int> members;
+    for (size_t t = 0; t < model_.types.size(); ++t)
+      if (family_of(static_cast<int>(t)) == family) members.push_back(static_cast<int>(t));
+    std::unordered_map<uint64_t, std::vector<std::pair<int, int>>> at;  // the family's methods by body
+    for (const int t : members)
+      for (size_t m = 0; m < model_.types[t].methods.size(); ++m)
+        if (const uint64_t rva = model_.types[t].methods[m].rva) at[rva].emplace_back(t, static_cast<int>(m));
+    std::vector<std::pair<int, int>> todo;
+    const auto mark = [&](int t, int m) {
+      if (model_.types[t].methods[m].rva && out.live.emplace(t, m).second) todo.emplace_back(t, m);
+    };
+    const auto mark_body = [&](uint64_t rva) {
+      if (const auto it = at.find(rva); it != at.end())
+        for (const auto& [t, m] : it->second) mark(t, m);
+    };
+    for (const int t : members) {
+      const ModelType& type = model_.types[t];
+      // A coroutine's or a closure's methods are reached only through the method that makes it.
+      const bool generated = compiler_generated(type);
+      for (size_t m = 0; m < type.methods.size(); ++m) {
+        const std::string& name = type.methods[m].name;
+        const bool message = std::find(std::begin(kUnityMessages), std::end(kUnityMessages), name) != std::end(kUnityMessages);
+        // An explicit interface implementation ("System.IDisposable.Dispose") is named by the interface.
+        const bool explicitly = name.find('.') != std::string::npos && !name.starts_with('.');
+        if (name == ".ctor" || name == ".cctor" || explicitly || (!generated && (message || implements(t, static_cast<int>(m)))))
+          mark(t, static_cast<int>(m));
+      }
+    }
+    for (const uint64_t rva : called_from_outside(family, at)) mark_body(rva);
+    while (!todo.empty()) {
+      const auto [t, m] = todo.back();
+      todo.pop_back();
+      const uint64_t rva = model_.types[t].methods[m].rva;
+      const CodeFacts* code = readable(rva) ? code_at(rva) : leaf_at(rva);
+      if (!code || !code->complete) {
+        if (out.doubt.empty())
+          out.doubt = std::format("the code of {}.{} could not be fully read", describe_type(t), model_.types[t].methods[m].name);
+        continue;
+      }
+      for (const uint64_t target : code->callTargets) mark_body(target);
+      for (const uint64_t slot : code->dataRefs) {
+        const auto named = named_by_slot(slot);
+        if (!named || family_of(named->first) != family) continue;
+        if (named->second >= 0) mark(named->first, named->second);
+        else
+          for (size_t k = 0; k < model_.types[named->first].methods.size(); ++k) mark(named->first, static_cast<int>(k));
+      }
+    }
+    return out;
+  }
+
+  // Whether method m of type t implements a method an ancestor declares (a base class's virtual, an interface's
+  // method), by its name and number of parameters: what the runtime dispatches to. False when the ancestors are
+  // not all known.
+  bool implements(int t, int m) const {
+    const std::optional<std::set<int>>& ancestors = possible_ancestors(t);
+    if (!ancestors) return false;
+    const ModelMethod& self = model_.types[t].methods[m];
+    for (const int a : *ancestors)
+      for (const ModelMethod& other : model_.types[a].methods)
+        if (other.name == self.name && other.params.size() == self.params.size()) return true;
+    return false;
+  }
+
+  // The family's bodies a direct call or jump in another type's code reaches, in any section that holds code. A rel32
+  // call or jump to one of them counts where an instruction of the function holding it begins; one in no listed
+  // function, or to a body other types' methods share (folded identical code), is not counted.
+  std::vector<uint64_t> called_from_outside(
+      int family, const std::unordered_map<uint64_t, std::vector<std::pair<int, int>>>& at) const {
+    std::vector<uint64_t> out;
+    const std::unordered_map<uint64_t, int>& owners = body_families();
+    for (const auto& [sectionRva, text] : image_->code_sections()) {
+      for (size_t i = 0; i + 5 <= text.size(); ++i) {
+        if (text[i] != 0xE8 && text[i] != 0xE9) continue;
+        int32_t rel;
+        std::memcpy(&rel, text.data() + i + 1, 4);
+        const uint64_t site = sectionRva + i;
+        const uint64_t target = site + 5 + static_cast<int64_t>(rel);
+        if (!at.contains(target) || owners.at(target) != family) continue;
+        const uint64_t fn = image_->function_start(site);
+        if (fn == 0) continue;
+        if (const auto own = owners.find(fn); own != owners.end() && own->second == family) continue;
+        const CodeFacts* code = code_at(fn);
+        if (!code || !std::binary_search(code->starts.begin(), code->starts.end(), site)) continue;
+        if (code->complete &&
+            std::find(code->callTargets.begin(), code->callTargets.end(), target) == code->callTargets.end())
+          continue;
+        out.push_back(target);
+      }
+    }
+    return out;
+  }
+
+  // Each body's family, -1 where methods of several families share it.
+  const std::unordered_map<uint64_t, int>& body_families() const {
+    if (!bodyFamilies_.empty()) return bodyFamilies_;
+    for (size_t t = 0; t < model_.types.size(); ++t) {
+      const int family = family_of(static_cast<int>(t));
+      for (const ModelMethod& m : model_.types[t].methods) {
+        if (!m.rva) continue;
+        const auto [it, added] = bodyFamilies_.emplace(m.rva, family);
+        if (!added && it->second != family) it->second = -1;
+      }
+    }
+    return bodyFamilies_;
+  }
+
+  // What the runtime-metadata slot at rva names: a method (type, method) or a type (type, -1). An encoded slot is
+  // read through the metadata; one the running runtime already wrote holds the MethodInfo* or Il2CppClass* itself.
+  // None for anything else, or without the metadata.
+  std::optional<std::pair<int, int>> named_by_slot(uint64_t rva) const {
+    const std::optional<uint64_t> value = image_->read64(rva);
+    if (!value || !*value) return std::nullopt;
+    uint32_t usage = 0, index = 0;
+    if (MetadataIndex::decode(*value, usage, index)) {
+      if (!metadata_) return std::nullopt;
+      const std::optional<MetadataRef> ref = usage == MetadataIndex::kMethodDef ? metadata_->method(index)
+                                             : usage == MetadataIndex::kTypeInfo ? metadata_->type(index)
+                                                                                 : std::nullopt;
+      if (!ref) return std::nullopt;
+      const auto& byToken = by_token();
+      const auto it = byToken.find({ref->assembly, ref->token});
+      if (it == byToken.end()) return std::nullopt;
+      return it->second;
+    }
+    const auto& byRuntime = by_runtime();
+    const auto it = byRuntime.find(*value);
+    if (it == byRuntime.end()) return std::nullopt;
+    return it->second;
+  }
+
+  // Model types and methods by their assembly and metadata token.
+  const std::map<std::pair<std::string, uint32_t>, std::pair<int, int>>& by_token() const {
+    if (!byToken_.empty()) return byToken_;
+    for (size_t t = 0; t < model_.types.size(); ++t) {
+      const ModelType& type = model_.types[t];
+      if (type.token) byToken_.emplace(std::pair{type.assembly, type.token}, std::pair{static_cast<int>(t), -1});
+      for (size_t m = 0; m < type.methods.size(); ++m)
+        if (type.methods[m].token)
+          byToken_.emplace(std::pair{type.assembly, type.methods[m].token},
+                           std::pair{static_cast<int>(t), static_cast<int>(m)});
+    }
+    return byToken_;
+  }
+
+  // Model types and methods by the running runtime's Il2CppClass* and MethodInfo*; empty offline.
+  const std::unordered_map<uint64_t, std::pair<int, int>>& by_runtime() const {
+    if (runtimeIndexed_) return byRuntime_;
+    runtimeIndexed_ = true;
+    for (size_t t = 0; t < model_.types.size(); ++t) {
+      const ModelType& type = model_.types[t];
+      if (type.runtime) byRuntime_.emplace(reinterpret_cast<uintptr_t>(type.runtime), std::pair{static_cast<int>(t), -1});
+      for (size_t m = 0; m < type.methods.size(); ++m)
+        if (type.methods[m].runtime)
+          byRuntime_.emplace(reinterpret_cast<uintptr_t>(type.methods[m].runtime),
+                             std::pair{static_cast<int>(t), static_cast<int>(m)});
+    }
+    return byRuntime_;
+  }
+
+  // The types nested in `owner` whose objects the code allocates, by its runtime-metadata slots.
+  std::vector<int> allocated_nested(const CodeFacts& code, int owner) const {
+    std::vector<int> out;
+    for (const uint64_t slot : code.dataRefs) {
+      const auto named = named_by_slot(slot);
+      if (!named || named->second >= 0 || named->first == owner) continue;
+      int t = model_.types[named->first].declaring;
+      for (int depth = 0; t >= 0 && t != owner && depth < 16; ++depth) t = model_.types[t].declaring;
+      if (t == owner && std::find(out.begin(), out.end(), named->first) == out.end()) out.push_back(named->first);
+    }
+    return out;
   }
 
   // Whether an access whose base came from these field loads off this (Access::chain) provably reaches
@@ -1352,12 +1602,18 @@ class Resolver {
   const CodeImage* image_;
   const IcallLookup& icalls_;
   const CodeImage* unityPlayer_;
+  const MetadataIndex* metadata_;
   std::unordered_map<std::string_view, size_t> index_;  // the first entry with each key
   std::unordered_map<std::string, int> typesNamed_;     // how many model types have each name
   mutable std::unordered_map<uint64_t, CodeFacts> code_;  // read once per function start
   mutable std::unordered_map<uint64_t, CodeFacts> leaves_;  // read once per leaf function
   mutable std::map<std::string, std::vector<int>> typesByName_;  // every model type of a short name
   mutable std::map<int, std::optional<std::set<int>>> ancestors_;  // possible_ancestors, read once
+  mutable std::map<int, Reach> reach_;                             // reach_of, read once per family
+  mutable std::unordered_map<uint64_t, int> bodyFamilies_;          // body_families, read once
+  mutable std::map<std::pair<std::string, uint32_t>, std::pair<int, int>> byToken_;
+  mutable std::unordered_map<uint64_t, std::pair<int, int>> byRuntime_;
+  mutable bool runtimeIndexed_ = false;
   Resolution out_;
   std::vector<int> order_, low_;
   std::vector<bool> onStack_;
@@ -1420,8 +1676,8 @@ std::vector<std::string> present_assemblies(std::span<const EntryDesc* const> en
 }
 
 Resolution resolve(std::span<const EntryDesc* const> entries, const GameModel& model, const CodeImage* image,
-                   const IcallLookup& icalls, const CodeImage* unityPlayer) {
-  return Resolver(entries, model, image, icalls, unityPlayer).run();
+                   const IcallLookup& icalls, const CodeImage* unityPlayer, const MetadataIndex* metadata) {
+  return Resolver(entries, model, image, icalls, unityPlayer, metadata).run();
 }
 
 Result resolve_icall(const Result& checked, const IcallLookup& icalls) {

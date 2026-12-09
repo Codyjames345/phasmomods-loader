@@ -29,6 +29,11 @@ struct ImageBuilder {
   std::vector<RuntimeFunction> table;
   uint32_t nextUnwind = kUnwind;
   std::vector<std::pair<std::string, uint32_t>> exported;  // each export's name and RVA, in name order
+  // Where a .data section begins, splitting the image's one section in two; 0 for .text alone.
+  uint32_t dataAt = 0;
+  const char* dataName = ".data";  // that section's name
+  const char* textName = ".text";  // the code section's name (GameAssembly's managed code is in "il2cpp")
+  uint64_t imageBase = 0;  // the optional header's ImageBase
 
   template <typename T>
   void put(uint32_t rva, T value) {
@@ -78,10 +83,11 @@ struct ImageBuilder {
     put32(0x3C, 0x40);  // e_lfanew
     put32(0x40, 0x4550);  // PE\0\0
     put16(0x44, 0x8664);  // Machine: x64
-    put16(0x46, 1);       // NumberOfSections
+    put16(0x46, dataAt ? 2 : 1);  // NumberOfSections
     put16(0x54, 0xF0);    // SizeOfOptionalHeader
     const uint32_t opt = 0x58;
     put16(opt, 0x20B);  // PE32+
+    std::memcpy(out.data() + opt + 24, &imageBase, 8);
     put32(opt + 56, kSize);
     put32(opt + 60, kHeaders);
     put32(opt + 108, 16);  // NumberOfRvaAndSizes
@@ -112,11 +118,21 @@ struct ImageBuilder {
       put32(opt + 112 + 4, text - kExports);
     }
     const uint32_t sec = opt + 0xF0;
-    std::memcpy(out.data() + sec, ".text", 5);
-    put32(sec + 8, kSize - kSection);   // VirtualSize
-    put32(sec + 12, kSection);          // VirtualAddress
-    put32(sec + 16, kSize - kSection);  // SizeOfRawData
-    put32(sec + 20, kHeaders);          // PointerToRawData
+    const uint32_t textEnd = dataAt ? dataAt : kSize;
+    std::memcpy(out.data() + sec, textName, std::min<size_t>(std::strlen(textName), 8));
+    put32(sec + 8, textEnd - kSection);   // VirtualSize
+    put32(sec + 12, kSection);            // VirtualAddress
+    put32(sec + 16, textEnd - kSection);  // SizeOfRawData
+    put32(sec + 20, kHeaders);            // PointerToRawData
+    put32(sec + 36, 0x60000020);          // Characteristics: code, execute, read
+    if (dataAt) {
+      std::memcpy(out.data() + sec + 40, dataName, std::min<size_t>(std::strlen(dataName), 8));
+      put32(sec + 40 + 8, kSize - dataAt);
+      put32(sec + 40 + 12, dataAt);
+      put32(sec + 40 + 16, kSize - dataAt);
+      put32(sec + 40 + 20, kHeaders + dataAt - kSection);
+      put32(sec + 40 + 36, 0xC0000040);  // initialized data, read, write
+    }
     return out;
   }
 

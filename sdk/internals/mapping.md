@@ -162,7 +162,11 @@ check the entry declares.
      `Ambiguous` or `Missing`, never pick the decoy silently, and `tools/gamecheck.ps1` (with
      `-Expect` while values are migrated) is the net that shows it.
    - `Calls`: the candidate method's code calls the fact method. `CalledBy`: the fact method calls
-     the candidate.
+     the candidate, or a method of a class nested in the fact method's type that its code allocates does (by
+     its runtime-metadata slots, below), so a `Start` that became a coroutine still counts the calls of its
+     state machine's `MoveNext` (`GhostController.SpawnGate` on build 27202339). A call to a body that methods
+     of several families share (folded identical code, such as an empty method and `Object`'s constructor,
+     which a state machine's constructor calls) proves none of them is called, so it does not count.
    - `Compares` names an EnumValue entry, not a method: the candidate method's own code, read in
      full, compares something with that value's number (a `cmp` with it as the immediate). The
      obfuscator's look-alikes of a handler that acts for one ghost type compare with other constants,
@@ -348,7 +352,33 @@ other body that is the same behaviour:
   A copy that references other metadata is not a twin (see the decoy in `systems/ghost-ai.md`).
 
 Several candidates that are all one behaviour count as one. The result is `Resolved` with the twins
-and aliases listed. A method with no code of its own (abstract, extern, a generic definition's, or code
+and aliases listed.
+
+**What the game reaches.** When the facts leave several method candidates that are not one behaviour, the
+resolver keeps the one the game reaches, if it is the only one. The obfuscator's look-alikes, and their own
+look-alike callers, sometimes call the very methods the real ones call (build 27202339 did this for
+`GhostHuntState.UpdateSpeed`, `.SetTarget`, `.StartPick`, `GhostIdleState.Execute`, `FireSource.RollGhostBlowOut`
+and `PCStamina.OutOfBreath`), so no `Calls` or `Called` fact tells them apart. But each hangs off a method that
+nothing calls or dispatches to. Within the candidates' family (the outermost type and the types nested in it), the
+game reaches:
+
+- what the engine or the runtime starts: a constructor, a Unity message (`Update`, `Start` and the rest that
+  `MonoBehaviour` and the UI behaviours receive), an explicit interface implementation, and a method with the name
+  and parameter count of one an ancestor declares (an interface's method, a base class's virtual). A
+  compiler-generated class (a coroutine's state machine, a lambda's closure) gets no such roots of its own;
+- a method another type's code calls or jumps to directly, at an instruction start of a listed function, to a body no
+  other family's method shares;
+- what a reached method's code calls, and what its runtime-metadata slots name: a method it makes a delegate of
+  (`PCStamina.OutOfBreath`, which only a UnityAction that `PCStamina.Start` registers names) and every method of a
+  class it allocates (a coroutine's `MoveNext`). Until the method that reads a slot first runs, the slot holds an
+  encoded index into global-metadata.dat (`sdk/resolver/metadata.h`), so both the offline check (`--metadata`) and
+  the host read that file; once the runtime has filled a slot it holds the `MethodInfo*` or `Il2CppClass*` itself.
+
+Any reached method whose code cannot be fully read leaves the choice open (`Ambiguous`, "the game reaches 1 of them,
+but ..."), since it might reach another candidate, and so do several reached candidates and none. The result's
+detail says "the only one of N look-alikes the game reaches" when it picked. This lets facts stay independent of
+what the compiler inlines: a fact names only what holds whether a helper is a method of its own or copied into its
+caller (`GhostHuntState.Chase`, `GhostActivity.PulseInteraction`), and the reach picks among the look-alikes. A method with no code of its own (abstract, extern, a generic definition's, or code
 outside GameAssembly) has no address, so its entry is `Missing`. A generic definition's method is a
 generic method or any method of a generic type: the runtime gives it no code, since only its
 instantiations have any. The dump writes a shared instantiation's address for it, so the offline check

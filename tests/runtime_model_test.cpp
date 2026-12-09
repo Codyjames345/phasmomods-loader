@@ -40,6 +40,7 @@ struct FakeMethod {
   const FakeType* ret;
   std::vector<const FakeType*> params;
   uint32_t flags = 0;
+  uint32_t token = 0;  // what il2cpp_method_get_token gives
 };
 
 struct FakeField {
@@ -61,6 +62,7 @@ struct FakeClass {
   FakeClass* parent = nullptr;          // null: System.Object's place, which the model leaves out
   std::vector<FakeClass*> interfaces;
   bool isInterface = false;
+  uint32_t token = 0;  // what il2cpp_class_get_type_token gives
 };
 
 struct FakeImage {
@@ -114,6 +116,8 @@ RuntimeApi fake_api() {
   api.class_from_type = [](const void* t) { return static_cast<void*>(as<FakeType>(t)->klass); };
   api.class_get_parent = [](void* c) { return static_cast<void*>(as<FakeClass>(c)->parent); };
   api.class_is_interface = [](const void* c) { return as<FakeClass>(c)->isInterface; };
+  api.class_get_type_token = [](void* c) { return as<FakeClass>(c)->token; };
+  api.method_get_token = [](const void* m) { return as<FakeMethod>(m)->token; };
   api.class_get_interfaces = [](void* c, void** iter) {
     FakeClass** i = next(as<FakeClass>(c)->interfaces, iter);
     return static_cast<void*>(i ? *i : nullptr);
@@ -224,6 +228,9 @@ struct Game {
     closure = {"", "<>c__DisplayClass5_0", &holder};
     other = {"Elsewhere", "Other"};
     other.methods = {{base + 0x1400, "Run", &kVoid, {}}};
+    ghost.token = 0x02000002;
+    closure.token = 0x02000007;
+    ghost.methods[0].token = 0x06000003;
     csharp.classes = {&ghost, &state, &pair, &holder, &closure};
     firstpass.classes = {&other};
     world.assemblies = {&assemblies[0], &assemblies[1]};
@@ -278,8 +285,11 @@ void enumerates_types_methods_fields() {
   // A generic definition keeps its arity apart from its name ("Holder`1"); every other type has none.
   CHECK(m.types[holder].genericParams == 1 && g.genericParams == 0 && m.types[closure].genericParams == 0);
 
+  // Each type and method takes its metadata token, as a runtime-metadata slot names it.
+  CHECK(g.token == 0x02000002 && m.types[closure].token == 0x02000007 && m.types[state].token == 0);
   const ModelMethod* awake = method(g, "Awake");
   CHECK(awake && awake->rva == 0x1000 && !awake->isStatic && awake->ret == "void");
+  CHECK(awake && awake->token == 0x06000003);
   CHECK(awake && awake->runtime == &game.ghost.methods[0]);
   const ModelMethod* find = method(g, "Find");
   CHECK(find && find->rva == 0x1100 && find->isStatic && find->ret == "GhostState" && find->retIndex == state);

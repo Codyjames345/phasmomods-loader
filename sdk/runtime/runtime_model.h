@@ -39,6 +39,7 @@ struct RuntimeApi {
   void* (*class_get_parent)(void* klass) = nullptr;
   void* (*class_get_interfaces)(void* klass, void** iter) = nullptr;
   bool (*class_is_interface)(const void* klass) = nullptr;
+  uint32_t (*class_get_type_token)(void* klass) = nullptr;
   void* (*class_get_fields)(void* klass, void** iter) = nullptr;
   const void* (*class_get_methods)(void* klass, void** iter) = nullptr;
   const char* (*method_get_name)(const void* method) = nullptr;
@@ -46,6 +47,7 @@ struct RuntimeApi {
   const void* (*method_get_param)(const void* method, uint32_t index) = nullptr;
   const void* (*method_get_return_type)(const void* method) = nullptr;
   uint32_t (*method_get_flags)(const void* method, uint32_t* implFlags) = nullptr;
+  uint32_t (*method_get_token)(const void* method) = nullptr;
   const char* (*field_get_name)(void* field) = nullptr;
   size_t (*field_get_offset)(void* field) = nullptr;
   int (*field_get_flags)(void* field) = nullptr;
@@ -79,6 +81,8 @@ struct RuntimeApi {
 // - A type's bases are its parent's and its interfaces' short names, less System.Object,
 //   System.ValueType and System.Enum, as the dump's base list gives them; an enum has none. Whether it
 //   is an interface is il2cpp_class_is_interface's answer, as the dump's `interface` keyword gives it.
+// - A type's and a method's token are il2cpp_class_get_type_token's and il2cpp_method_get_token's, as the dump's
+//   [Token] attributes give them.
 // - A method's rva is its code's distance from gameAssemblyBase when the code lies inside the module
 //   the headers at that base describe, and 0 otherwise (no code, or shared code elsewhere).
 // It fails when the headers at gameAssemblyBase are not a PE32+ image's, an export is missing, or a

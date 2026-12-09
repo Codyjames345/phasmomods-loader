@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace pm::sdk {
@@ -36,9 +37,16 @@ class CodeImage {
   // one does, when it is forwarded to another module (its RVA lies inside the export directory), or
   // when the export table or the address leaves the image.
   uint64_t exported(std::string_view name) const;
+  // The eight bytes at rva, little-endian. None when they leave the image.
+  std::optional<uint64_t> read64(uint64_t rva) const;
+  // The optional header's ImageBase: the address the file was linked for, which its pointers assume.
+  uint64_t image_base() const { return imageBase_; }
   // The bytes of the section named `name` (".text") as laid out by RVA, with its RVA in `rva`. Empty
   // when no section has that name, when more than one does, or when it leaves the image.
   std::span<const uint8_t> section(std::string_view name, uint64_t& rva) const;
+  // The sections that hold code (IMAGE_SCN_MEM_EXECUTE: GameAssembly's managed code is in one named "il2cpp", not
+  // .text), each as its RVA and its bytes laid out by RVA. One that leaves the image is left out.
+  std::vector<std::pair<uint64_t, std::span<const uint8_t>>> code_sections() const;
 
  private:
   struct Chunk {
@@ -46,7 +54,7 @@ class CodeImage {
   };
   struct Section {
     std::string name;
-    uint32_t rva, size;
+    uint32_t rva, size, characteristics;
   };
   const Chunk* chunk_at(uint64_t rva) const;
   const Chunk* chunk_starting(uint32_t begin) const;
@@ -58,6 +66,7 @@ class CodeImage {
   std::span<const uint8_t> image_;
   std::vector<Chunk> chunks_;  // sorted by begin
   std::vector<Section> sections_;
+  uint64_t imageBase_ = 0;
   uint32_t exportRva_ = 0, exportSize_ = 0;  // the export directory; size 0 when it is absent or outside
   bool valid_ = false;
 };

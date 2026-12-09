@@ -327,7 +327,18 @@ void a_method_takes_its_row() {
   CHECK(model.types[1].methods[0].rva == 0);
 }
 
+// A type takes the token of its [Token] attribute, as a method does: what a runtime-metadata slot's class
+// is matched by. Nested types have their own.
+void a_type_takes_its_token() {
+  const GameModel m = load();
+  const ModelType* ghost = find(m, "Ghost");
+  const ModelType* closure = find(m, "<>c__DisplayClass5_0");
+  CHECK(ghost && ghost->token == 0x02000001);
+  CHECK(closure && closure->token == 0x02000004);
+}
+
 int main() {
+  a_type_takes_its_token();
   the_tables_are_read_by_module_name();
   a_missing_module_is_an_error();
   several_modules_are_an_error();

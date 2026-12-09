@@ -4,6 +4,10 @@
 
 #include <cstring>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -19,6 +23,7 @@
 #include "image.h"
 #include "log.h"
 #include "map_digest.h"
+#include "metadata.h"
 #include "mod_api.h"
 #include "runtime_model.h"
 #include "scene_facts.h"
@@ -192,6 +197,27 @@ bool text_readable(const sdk::CodeImage& image) {
   return host::readable_code(text.data(), text.size());
 }
 
+// The game's IL2CPP metadata (global-metadata.dat, in the data folder Unity names after the exe), for the slots in
+// GameAssembly that name the methods and types code reaches before the runtime first fills them in. None, logged,
+// when it cannot be read: the resolver then cannot see what those slots name, and a method only they reach stays
+// ambiguous among its look-alikes.
+std::optional<sdk::MetadataIndex> game_metadata(const sdk::CodeImage& image, uintptr_t base) {
+  std::string error = "the game's path could not be read";
+  wchar_t path[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (n != 0 && n < MAX_PATH) {
+    const std::filesystem::path exe(path);
+    const std::filesystem::path file = exe.parent_path() / (exe.stem().wstring() + L"_Data") / L"il2cpp_data" /
+                                       L"Metadata" / L"global-metadata.dat";
+    std::ifstream in(file, std::ios::binary);
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (bytes.empty()) error = "global-metadata.dat could not be read";
+    else if (std::optional<sdk::MetadataIndex> index = sdk::read_metadata(bytes, image, base, error)) return index;
+  }
+  PM_LOG("game map: %s; what the runtime-metadata slots name is not known", error.c_str());
+  return std::nullopt;
+}
+
 // The reason it could not resolve, or empty once it has.
 std::string build_and_resolve(void* gameAssembly, void* unityPlayer, void* stopEvent, unsigned long long deadline) {
   if (const char* why = stop_reason(stopEvent, deadline)) return why;
@@ -219,8 +245,11 @@ std::string build_and_resolve(void* gameAssembly, void* unityPlayer, void* stopE
   g_inflate = api.inflate;
   // The native sites' search reads all of UnityPlayer's .text: it starts only within the budget.
   if (const char* why = stop_reason(stopEvent, deadline)) return why;
+  const std::optional<sdk::MetadataIndex> metadata =
+      image.valid() ? game_metadata(image, base) : std::optional<sdk::MetadataIndex>{};
+  if (const char* why = stop_reason(stopEvent, deadline)) return why;
   g_resolution = sdk::resolve(map::kAllEntries, g_model, image.valid() ? &image : nullptr, {},
-                              unityReadable ? &unity : nullptr);
+                              unityReadable ? &unity : nullptr, metadata ? &*metadata : nullptr);
   return {};
 }
 
