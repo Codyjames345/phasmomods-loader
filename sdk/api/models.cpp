@@ -280,11 +280,26 @@ bool set_smoothness(void* material, float smoothness) {
 }
 
 Ref<pm::map::Material> lit_material_of(void* gameObject) {
-  const auto renderer = alive(gameObject) ? phasmo::Component::GetComponentInChildren(
-                                               phasmo::GameObject::get_transform(gameObject),
-                                               phasmo::Renderer::type.type_object(), true)
-                                         : nullptr;
-  return renderer ? phasmo::Renderer::get_sharedMaterial(renderer) : nullptr;
+  if (!alive(gameObject)) return nullptr;
+  // The shader the map's Lit properties belong to, by its name there: the game draws much of its bodies with shaders of
+  // its own, so the first renderer's material is no guide.
+  const std::string lit = map::ShaderProperty_Lit_BaseColor.component;
+  void* const drawn = phasmo::Renderer::type.type_object();  // a System.Type: raw by design
+  if (!drawn) return nullptr;
+  std::vector<void*> transforms;
+  each_transform(phasmo::GameObject::get_transform(gameObject).raw(), 0, transforms);
+  for (void* t : transforms) {
+    const RefArray renderers{phasmo::GameObject::GetComponents(game_object_of(t), drawn).raw()};
+    for (size_t i = 0; i < renderers.size(); ++i) {
+      const RefArray materials{renderers[i] ? phasmo::Renderer::get_sharedMaterials(renderers[i]).raw() : nullptr};
+      for (size_t j = 0; j < materials.size(); ++j) {
+        const auto shader = materials[j] ? phasmo::Material::get_shader(materials[j]) : nullptr;
+        if (shader && to_utf8(phasmo::Object::get_name(shader).raw()) == lit)
+          return Ref<pm::map::Material>::unchecked(materials[j]);
+      }
+    }
+  }
+  return nullptr;
 }
 
 bool add_cloth(void* gameObject, const ClothMesh& mesh, void* material, const ClothSettings& settings,

@@ -571,10 +571,11 @@ inline constexpr pm::sdk::EntryDesc CullMode{.key = "CullMode", .name = "CullMod
 inline constexpr pm::sdk::EntryDesc CullMode_Off{.key = "CullMode.Off", .kind = pm::sdk::Kind::EnumValue,
                                                  .owner = "CullMode", .name = "Off"};
 
-// The properties of URP's Lit shader, "Universal Render Pipeline/Lit", the lit shader of the game's investigator
-// bodies: every material of the PCPlayer prefab's body uses it (read from the asset files). A material made with
-// Material(Shader) from a body material's shader takes the shader's defaults, so only what a mod changes needs
-// setting. Optional, as every ShaderProperty: a mod checks one before using it.
+// The properties of URP's Lit shader, "Universal Render Pipeline/Lit" (each entry's shader). The houses draw with it, and
+// on build 27202339 so do some of the PCPlayer prefab body's cosmetic slots (their glass material), while the body
+// itself draws with shaders of the game's own (read from the asset files, 2026-12-09). A material made with
+// Material(Shader) from a Lit material's shader takes the shader's defaults, so only what a mod changes needs setting.
+// Optional, as every ShaderProperty: a mod checks one before using it.
 
 /// The Lit shader's base colour, a Color: the surface's colour, times its base texture (white when it has none).
 /// Decompiled: read from the asset files.

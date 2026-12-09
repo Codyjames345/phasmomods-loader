@@ -103,7 +103,7 @@ bool controller_has_states(void* controller, std::span<const char* const> states
 /**
  * @brief A material for a mod's own mesh: URP's Lit shader of `like`, with the shader's defaults, the colour
  *        `colour` and both sides of each triangle drawn. Not a copy of `like`: none of its textures or keywords.
- * @param like A material on URP's Lit shader, as every material of the investigator's body is (lit_material_of).
+ * @param like A material on URP's Lit shader (lit_material_of finds one).
  * @param why Set to the reason when it fails, if not null.
  * @return The new material as an Object handle (keep it in a Held, and destroy it with Object.Destroy when
  *         done), or null when `like` is null, material_available() is false, or its shader has not the Lit
@@ -147,9 +147,10 @@ bool material_available(std::string* why = nullptr);
 bool cloth_available(std::string* why = nullptr);
 
 /**
- * @brief The shared material of the first renderer under a GameObject, inactive ones included: on
- *        copy_investigator_body's copy, a material on the game's Lit shader for two_sided_material.
- * @return A Ref<Material> to the shared material, or null when nothing under it renders.
+ * @brief The first shared material under a GameObject, inactive objects included, whose shader is URP's Lit shader (the
+ *        shader the map's ShaderProperty.Lit entries name): for two_sided_material. On copy_investigator_body's copy a
+ *        cosmetic slot's material is one; the body itself draws with shaders of the game's own.
+ * @return A Ref<Material> to that material, or null when nothing under it draws with the Lit shader.
  * @since Contract 2.3 (a helper in the mod's own code)
  */
 Ref<pm::map::Material> lit_material_of(void* gameObject);

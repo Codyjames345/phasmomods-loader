@@ -179,7 +179,11 @@ void f_renderer_enabled(void* r, bool on, const void*) {
   if (on) g_hiddenRenderers.erase(r);
   else g_hiddenRenderers.insert(r);
 }
+std::map<void*, std::string> g_namesOf;            // the names of objects that are no GameObject or component
+std::map<void*, void*> g_shaderOfMaterial;          // each material's shader, where a test gives one
+std::map<void*, std::vector<void*>> g_materialsOf;  // each renderer's shared materials, where a test gives them
 void* f_get_name(void* o, const void*) {
+  if (const auto it = g_namesOf.find(o); it != g_namesOf.end()) return api::make_string(it->second.c_str());
   void* go = g_nodes.count(o) ? o : (g_ownerOf.count(o) ? g_ownerOf[o] : nullptr);
   return api::make_string(go ? node(go).name.c_str() : "");
 }
@@ -365,7 +369,16 @@ void f_Play(void*, int32_t hash, int32_t layer, float time, const void*) {
 }
 void f_applyRootMotion(void* animator, bool on, const void*) { g_animatorSetup[animator].first = on; }
 void f_cullingMode(void* animator, int32_t mode, const void*) { g_animatorSetup[animator].second = mode; }
-void* f_get_shader(void*, const void*) { return g_shader; }
+void* f_get_shader(void* material, const void*) {
+  const auto it = g_shaderOfMaterial.find(material);
+  return it != g_shaderOfMaterial.end() ? it->second : g_shader;
+}
+void* f_get_sharedMaterials(void* renderer, const void*) {
+  const std::vector<void*>& found = g_materialsOf[renderer];
+  void* arr = fake::array(sizeof(void*), found.size());
+  for (size_t i = 0; i < found.size(); ++i) api::RefArray{arr}.set(i, found[i]);
+  return arr;
+}
 void* g_shaderOf = nullptr;
 void f_material_ctor(void* material, void* shader, const void*) {
   be_native(material);  // the constructor makes the material's engine object
@@ -556,6 +569,7 @@ void start(bool withCloth = true) {
   fake::shader_property(map::ShaderProperty_Lit_Cull);
   fake::shader_property(map::ShaderProperty_Lit_Smoothness);
   m(map::Renderer_get_sharedMaterial, &f_get_sharedMaterial);
+  m(map::Renderer_get_sharedMaterials, &f_get_sharedMaterials);
   m(map::Renderer_set_enabled, &f_renderer_enabled);
   m(map::UnityObject_get_name, &f_get_name);
   m(map::Renderer_set_sharedMaterials, &f_set_sharedMaterials);
@@ -760,6 +774,42 @@ void a_state_plays_only_when_the_controller_has_it() {
   node(go).active = false;
   CHECK(!api::play_state(animator, "Run"));
   CHECK(!api::use_controller(nullptr, g_controller));
+}
+
+// The Lit material is found by its shader's name, the shader the map's Lit properties belong to, on any renderer under
+// the body: on build 27202339 the body's first renderer draws the skin with a shader of the game's own, and only some
+// of its slots keep a material on URP's Lit shader (read from the asset files, 2026-12-09).
+void the_lit_material_is_found_by_its_shader() {
+  start();
+  g_namesOf.clear();
+  g_shaderOfMaterial.clear();
+  g_materialsOf.clear();
+  int skinShader = 0, litShader = 0;
+  g_namesOf[&skinShader] = "Shader Graphs/Master_Character_Skin";
+  g_namesOf[&litShader] = map::ShaderProperty_Lit_BaseColor.component;
+  void* body = go_new("Body");
+  void* skin = go_new("CC_Base_Body");
+  void* glasses = go_new("Glasses Slot");
+  attach(skin, body);
+  attach(glasses, body);
+  void* skinRenderer = add(skin, &kSkinned);
+  void* glassesRenderer = add(glasses, &kRenderer);
+  void* skinMaterial = make_obj(&kMaterial);
+  void* hidden = make_obj(&kMaterial);
+  void* glass = make_obj(&kMaterial);
+  g_shaderOfMaterial[skinMaterial] = &skinShader;
+  g_shaderOfMaterial[hidden] = &skinShader;
+  g_shaderOfMaterial[glass] = &litShader;
+  g_materialsOf[skinRenderer] = {skinMaterial, hidden};
+  g_materialsOf[glassesRenderer] = {nullptr, glass};  // an empty slot first, as the prefab's slots have
+  CHECK(api::lit_material_of(body).raw() == glass);
+  // No renderer on the Lit shader: none.
+  g_shaderOfMaterial[glass] = &skinShader;
+  CHECK(!api::lit_material_of(body));
+  CHECK(!api::lit_material_of(nullptr));
+  g_namesOf.clear();
+  g_shaderOfMaterial.clear();
+  g_materialsOf.clear();
 }
 
 void the_material_is_plain_and_two_sided() {
@@ -1115,6 +1165,7 @@ int main() {
   the_start_check_names_a_missing_state();
   the_body_copy_has_no_script_and_wakes_only_once_stripped();
   a_state_plays_only_when_the_controller_has_it();
+  the_lit_material_is_found_by_its_shader();
   the_material_is_plain_and_two_sided();
   a_material_is_made_matte();
   a_costume_hides_only_what_it_covers();

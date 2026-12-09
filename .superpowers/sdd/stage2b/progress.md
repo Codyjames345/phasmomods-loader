@@ -1316,3 +1316,19 @@ restart; in a vanilla lobby later in the same run the save still does not change
   never raises. Phase 3 (rows tagged for rooms) not started.
 - Docs: sdk/systems/contract.md "The save and its cloud backup", achievements.md, internals/contract.md, README and
   schema. Tests: cheat_guard_test covers both. validate.ps1 passed.
+
+## 2026-12-09: the Squatter's sheet finds the Lit shader by name
+
+User: "I just tried a round with the squatter but I couldn't find it, seems like it failed to spawn". The log:
+"the Squatter's figure could not be built (sheet material): the shader is not the Lit shader". The rules ran; the
+figure did not.
+- Read from resources.assets on 27202339 (UnityPy): the PCPlayer body's first renderer, CC_Base_Body, now draws with
+  "Shader Graphs/Master_Character_Skin" and most body parts with the game's own Lit shader graphs; only the cosmetic
+  slots' Glass_M is still "Universal Render Pipeline/Lit". lit_material_of took the first renderer's material.
+- Fix: lit_material_of returns the first shared material under the object whose shader's name is the one the map's
+  ShaderProperty.Lit entries name. The notes on those entries and models.h said every body material is Lit: corrected.
+- Tests: models_test the_lit_material_is_found_by_its_shader (red before). 118 pass; validate.ps1 passed.
+- Found, not fixed yet: since the game's update to 27202339, GhostController.SpawnGate resolves offline (gamecheck OK)
+  but not in the game ("no method of shape void() in GhostController"), so Spawn and PickType are blocked and Playable
+  Ghost stays off every run.
+SMOKE: a Squatter contract shows the sheeted figure.
