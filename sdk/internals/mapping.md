@@ -293,8 +293,10 @@ and the running game where it is used:
   `component` and the place that uses it in `scene`.
 - **A ShaderProperty entry** (`Kind::ShaderProperty`): the property's `name` (`"_TintColour"`), the
   shader's name in `component` (`"Candle Flame"`) and in `scene` a scene whose assets hold the shader.
-  The offline check requires every shader of that name in the scene's shared assets file, and in the
-  shared assets files that one refers to, to have the property. The host reads its id through
+  The offline check requires every shader of that name in the scene's shared assets file, and in every
+  .assets file that one refers to at any depth, to have the property. A build may move shared
+  shaders into globalgamemanagers.assets or resources.assets, as the December 2026 update did with the
+  flame and URP shaders, so the check follows those files as well as other scenes'. The host reads its id through
   Shader.PropertyToID on the main thread when it activates; whether a material has it is asked where
   a mod uses it (Material.HasProperty).
 

@@ -26,7 +26,9 @@ names]}}}, "shaders": {scene: {shader name: [[property names] for each shader of
 Objects are listed parent first and children in their Transform's order. A place is a scene by the
 name the build lists it under, or "Resources/<path>" for a prefab Resources.Load loads; one missing
 from the snapshot is not in the build. A scene's shaders are those of its shared assets file
-(sharedassets<n>.assets for the build's scene n) and of the shared assets files that one refers to.
+(sharedassets<n>.assets for the build's scene n) and of every .assets file of the data folder that one
+refers to, at any depth: a build may keep a shader in another scene's file, in globalgamemanagers.assets
+or in resources.assets.
 """
 
 import argparse
@@ -37,7 +39,7 @@ import struct
 import sys
 
 KINDS = ("scene", "layer", "animator", "shader")
-SHARED_ASSETS = re.compile(r"sharedassets[0-9]+\.assets")
+ASSETS_FILE = re.compile(r"[A-Za-z0-9_.]+\.assets")
 RESOURCES = "Resources/"
 
 
@@ -265,7 +267,7 @@ class Reader:
         return tree["m_Name"], [names.get(v["m_ID"], "") for v in values]
 
     def shaders(self, name):
-        """The shaders of the shared assets file `name` and of the shared assets files it refers to:
+        """The shaders of the shared assets file `name` and of the .assets files it refers to:
         {shader name: [[property names], ...]}. Files not here yet are noted as wanted."""
         out, seen, pending = {}, set(), [name]
         while pending:
@@ -276,7 +278,7 @@ class Reader:
             f = self.file(current)
             if f is None:
                 continue
-            pending.extend(n for n in (os.path.basename(e.path) for e in f.externals) if SHARED_ASSETS.fullmatch(n))
+            pending.extend(n for n in (os.path.basename(e.path) for e in f.externals) if ASSETS_FILE.fullmatch(n))
             for obj in f.objects.values():
                 if obj.type.name != "Shader":
                     continue

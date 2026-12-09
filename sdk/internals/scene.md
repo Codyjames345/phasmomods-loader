@@ -21,7 +21,7 @@ For maintainers and for anyone expanding the SDK. A mod author needs [Scene and 
   - A shader property resolves to its id through `Shader.PropertyToID`, on the main thread when the
     host activates. Any name has an id, so what checks the property in the game is the material a mod
     asks (`Material.HasProperty`); offline, every shader of its name in its scene's shared assets
-    file, and the shared assets files that one refers to, must have it.
+    file, and every .assets file that one refers to at any depth, must have it.
   - A path is found when a mod looks it up (`SceneObject::find`), through `Transform.Find`, and kept
     until the active scene's handle changes (every scene load gives a new one), the object found is
     destroyed or another root is given.
