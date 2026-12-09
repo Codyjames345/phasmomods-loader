@@ -102,6 +102,7 @@ add_library(ModHost SHARED
   host/content_target.cpp
   host/content_journal.cpp
   host/content_difficulty.cpp
+  host/cheat_guard.cpp
   host/content_evidence.cpp
   host/content_localised.cpp
   host/content_text.cpp
@@ -341,6 +342,9 @@ pm_test(notice)
 pm_test(ui_font sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
   sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
 target_include_directories(ui_font_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
+pm_test(cheat_guard host/cheat_guard.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
+  sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp core/log.cpp)
+target_include_directories(cheat_guard_test BEFORE PRIVATE host sdk/api sdk/map sdk/fake sdk/runtime)
 pm_test(held)
 pm_test(held_scan)
 target_compile_definitions(held_scan_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

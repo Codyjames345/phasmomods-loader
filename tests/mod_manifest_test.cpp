@@ -126,6 +126,20 @@ void manifest_says_whether_it_records_voice() {
   }
 }
 
+// A cheat mod makes the whole run a cheat run (host/cheat_guard.h): false unless the manifest says so, and anything but
+// true or false refuses the mod.
+void manifest_says_whether_it_cheats() {
+  Manifest m;
+  std::string why;
+  CHECK(parse_manifest_json(minimal(), m, why) && !m.cheats);
+  CHECK(parse_manifest_json(minimal(R"(,"cheats":true)"), m, why) && m.cheats && m.unknownFields.empty());
+  CHECK(parse_manifest_json(minimal(R"(,"cheats":false)"), m, why) && !m.cheats);
+  for (const char* bad : {R"(,"cheats":"yes")", R"(,"cheats":1)", R"(,"cheats":null)"}) {
+    CHECK(!parse_manifest_json(minimal(bad), m, why));
+    CHECK(!why.empty());
+  }
+}
+
 void manifest_says_whether_it_is_for_developers() {
   Manifest m;
   std::string why;
@@ -544,6 +558,7 @@ void schema_agrees_with_the_parser() {
 int main() {
   use_text({"i18n/default.json"});
   manifest_says_whether_it_records_voice();
+  manifest_says_whether_it_cheats();
   manifest_says_whether_it_is_for_developers();
   manifest_reads_every_field();
   manifest_rejects_bad_id();

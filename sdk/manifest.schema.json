@@ -89,6 +89,11 @@
       "description": "true when the mod is a tool for mod authors. With the developer setting off, the launcher.ini default for everyone, the mod is not offered, listed, loaded or synced anywhere, exactly as if it were not installed; a developer sets developer=1 in launcher.ini to see it.",
       "default": false
     },
+    "cheats": {
+      "type": "boolean",
+      "description": "true when the mod changes the game in ways a fair run would not have (a developer's menu, say). From before the mod starts until the game closes, the loader gives the player no progress and leaves the save on disk as it was, even in a lobby where the mod is switched off later. Every player in a lobby runs the same mods, so the whole lobby earns nothing. The mod stays off when the loader cannot do this on the game build.",
+      "default": false
+    },
     "dependencies": {
       "type": "array",
       "description": "The mods this one needs or can use; it starts after each of them that starts. No mod twice, and not the mod itself.",

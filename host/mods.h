@@ -110,6 +110,9 @@ struct Group {
   void (*end)(bool started) = nullptr;
   bool (*untracked)(const char* key) = nullptr;
   std::string (*refusal)() = nullptr;
+  // For a mod whose manifest says it cheats, before its pmmod_start: whether it may start, the cheat guard having made the
+  // run a cheat run (host/cheat_guard.h). Null, or false, keeps it off: no cheat mod runs where progress cannot be kept off.
+  bool (*cheats)(const std::string& id) = nullptr;
 };
 void start(const PmHostApi* api, const std::vector<std::string>& ids, Group group = {});
 // The content packs of the framework `frameworkId` that the current start starts or has started, less those it

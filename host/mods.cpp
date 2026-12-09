@@ -410,6 +410,11 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
       log = "it needs calls of game methods the host could not track (" + lost + ")";
       return false;
     }
+    if (m.manifest.cheats && !(group.cheats && group.cheats(id))) {
+      row = "It did not start. mods.log says why";
+      log = "the loader cannot keep a cheat run's progress off";
+      return false;
+    }
     hooks::begin_group();
     if (group.begin) group.begin(id);
     g_startError.clear();

@@ -333,7 +333,7 @@ std::string valueText(const Row& r) {
     case OnEspHiding: return onOff(actions::switches().espHiding);
     case OnEspSwitches: return onOff(actions::switches().espSwitches);
     case OnFreeShop: return onOff(actions::switches().freeShop);
-    case OnSaveFrozen: return onOff(freeze_save(actions::session_on()));
+    case OnSaveFrozen: return onOff(actions::session_on());
     case PickWeatherValue: return actions::weather_name(g_weatherPick);
     case PickRetypeValue: return actions::type_name(actions::type_option(g_retypePick));
     case OptionOnOff: return onOff(actions::option_number(r.ref) > 0.5f);
@@ -1242,7 +1242,7 @@ void refresh() {
       ui::set_text(r.valueText, ("<align=right>" + value).c_str());
     }
   }
-  const bool lamps[3] = {actions::offline(), actions::session_on(), freeze_save(actions::session_on())};
+  const bool lamps[3] = {actions::offline(), actions::session_on(), actions::session_on()};
   for (int i = 0; i < 3; ++i)
     if (g_statusLamp[i]) ui::set_color(g_statusLamp[i], lamps[i] ? kAmber : kLampOff);
   if (g_refusalText)
@@ -1309,7 +1309,6 @@ bool is_open() { return g_active && g_canvas && game::alive(g_canvas); }
 
 void open() {
   if (is_open()) return;
-  actions::note_session();  // the dev session starts: from here the contract can earn no progress
   if (g_built && (!g_canvas || !game::alive(g_canvas))) recover();  // a scene change took the canvas away
   if (!g_built && !build()) {
     PM_LOG("dev-menu: the menu canvas could not be made");

@@ -61,8 +61,6 @@ namespace {
 
 using namespace phasmo;
 
-bool g_session = false;      // the dev session: on once the menu has opened in this run
-bool g_sessionTold = false;  // its log line was written
 Switches g_switches;
 
 // Whether a wrapper's map entry resolved in this game build, for a decision that must not guess at a value
@@ -111,65 +109,6 @@ void det_begin_death(api::Original<Player::BeginDeathSequence> original, void* p
   original(player, deathType);
 }
 
-// Progression suppression: while a dev session is on, the contract's mission and challenge checks are
-// skipped, so the session earns nothing. These two are the checks the content plan maps; the remaining
-// write sites (stats, daily and weekly quests, the apocalypse counter) wait for the RE pass the plan
-// names, which is why the sandbox keeps the whole session offline and local.
-void det_check_missions(api::Original<ExitLevel::CheckMissions> original) {
-  if (suppress_progress(g_session)) return;
-  original();
-}
-void det_check_challenges(api::Original<ExitLevel::CheckChallenges> original) {
-  if (suppress_progress(g_session)) return;
-  original();
-}
-
-// A dev session spends no consumable: the saved stock's decrement is skipped while the session is on.
-void det_remove_amount(api::Original<EquipmentInfo::RemoveAmountOwned> original, void* info, int32_t amount) {
-  if (suppress_progress(g_session)) return;
-  original(info, amount);
-}
-
-// The reward screen's results fill the screen (its rows, the ghost's type) and also save the contract's money,
-// progress challenges and send the seasonal event's score (RewardManager.Results, sdk/internals/contract.md). Round 14
-// skipped the results whole, which left the screen unfilled ("Failed to load ghost type" and $0 on every row, the
-// user's test of 2026-11-13). Now they run, and in a dev session each progress part is taken out the way Playable
-// Ghost takes them out for the ghost player: the totals are set to nothing straight after the rows are built, which is
-// what the results then save; challenge progress is dropped; and the screen gets the game's own answer for a contract
-// with no seasonal event, so no score is sent. The rows still show what the contract would have paid.
-void det_build_rows(api::Original<RewardManager::BuildRows> original, void* screen) {
-  original(screen);
-  if (!suppress_progress(g_session)) return;
-  RewardManager::SetTotals(screen, 0, 0);
-  PM_LOG("dev-menu: the reward screen pays nothing: this run is a dev session");
-}
-RewardEventRow det_event_row(api::Original<RewardManager::EventRow> original, void* screen) {
-  if (!suppress_progress(g_session)) return original(screen);
-  return RewardEventRow{};
-}
-void det_challenge_progress(api::Original<ChallengesController::ChangeChallengeProgression> original, void* controller,
-                            int32_t type, int32_t amount) {
-  if (suppress_progress(g_session)) return;
-  original(controller, type, amount);
-}
-
-// The experience pay: every call is the reward screen's (its Skip among them).
-void det_add_xp(api::Original<SingleplayerProfile::AddXPAndFunds> original, void* profile, int32_t xp,
-                int32_t money) {
-  if (suppress_progress(g_session)) return;
-  original(profile, xp, money);
-}
-
-// A death with the difficulty's lose-items set costs the brought equipment at the reward screen. In a dev
-// session the screen's other branch runs instead, the game's own return of it to the player's stock.
-void det_reset_equipment(api::Original<InventoryManager::ResetAllEquipment> original, void* inventory) {
-  if (return_instead_of_losing(g_session)) {
-    InventoryManager::ReturnItemstoInventory(inventory);
-    return;
-  }
-  original(inventory);
-}
-
 // The ghost sight setting, on the hunt's own sight test. Every target the hunt picks, keeps or kills passes this
 // test (GhostHuntState.Sees' note), so it decides who a hunt can see. The game's test still runs first, so its record
 // of whom it has seen stays right whenever its sensor does see the player.
@@ -178,47 +117,31 @@ bool det_sees(api::Original<GhostHuntState::Sees> original, void* hunt, void* pl
   return sight_answer(g_switches.ghostSight, sees, player && Player::isDead.get(player));
 }
 
-// The save freeze: once a dev session has started, EasySave3's commit of a written save is skipped, so the save on
-// disk never changes for the rest of the run (menu_rule.h, freeze_save). The temporary copy the writer made is all
-// that changes, and the next write rewrites it from the real save.
-void det_commit(api::Original<ES3IO::CommitBackup> original, void* settings) {
-  if (freeze_save(g_session)) {
-    static bool told = false;
-    if (!told) {
-      told = true;
-      PM_LOG("dev-menu: the save is frozen for this run: the game's saves stop at EasySave3's temporary copy");
-    }
-    return;
-  }
-  original(settings);
-}
-
-// The store switches. Each answers only inside the single player sandbox and with the save frozen
-// (store_switch_applies), so a lobby joined later in the same run gets the game's own answers and nothing a switch
-// gave reaches the save.
+// The store switches. Each answers wherever the menu runs: the loader's cheat guard keeps what they give out of the save
+// (menu_rule.h, the cheat run).
 bool det_unlocked(api::Original<StoreItem::IsUnlocked> original, void* item) {
-  if (store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session))) return true;
+  if (g_switches.unlockAll) return true;
   return original(item);
 }
 bool det_meets_level(api::Original<StoreItem::MeetsLevel> original, void* item) {
-  if (store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session))) return true;
+  if (g_switches.unlockAll) return true;
   return original(item);
 }
 bool det_can_afford(api::Original<StoreItem::CanAfford> original, void* item, int32_t amount) {
-  if (store_switch_applies(g_switches.freeShop, can_open(), freeze_save(g_session))) return true;
+  if (g_switches.freeShop) return true;
   return original(item, amount);
 }
 bool det_can_buy(api::Original<StoreEquipment::CanBuy> original, void* entry, int32_t amount) {
-  if (store_switch_applies(g_switches.freeShop, can_open(), freeze_save(g_session))) return true;
+  if (g_switches.freeShop) return true;
   return original(entry, amount);
 }
 
 // Unlock all's difficulties. The game holds a difficulty back with no method to answer: the board's lock and the
 // apply's fall back to the amateur preset both compare the difficulty's own Difficulty.requiredLevel with the player's
-// level. So while Unlock all applies (menu_rule.h, store_switch_applies) each difficulty the board holds, and the
-// lobby's copies, needs no level, and when it stops each gets its level back (LoweredLevels). A copy the game made of a
-// lowered difficulty and saved (EasySave3 keeps the run's saves in memory, so the frozen save still reads it back)
-// stays at 0 until the game closes. A pass searches every loaded object for the board, so it runs once a second.
+// level. So while Unlock all is on each difficulty the board holds, and the
+// lobby's copies, needs no level, and when it goes off each gets its level back (LoweredLevels). A copy the game made of
+// a lowered difficulty and saved (EasySave3 keeps the run's saves in memory) stays at 0 until the game closes; the save
+// on disk never sees it (the cheat run). A pass searches every loaded object for the board, so it runs once a second.
 void* difficulty();  // LevelValues.difficulty, below
 LoweredLevels g_lowered;
 std::vector<api::Held> g_loweredHeld;  // each lowered difficulty, kept alive until its level goes back
@@ -264,7 +187,7 @@ void unlock_levels() {
   const uint64_t now = now_ms();
   if (now < g_nextLevelPass) return;
   g_nextLevelPass = now + 1000;
-  const bool on = store_switch_applies(g_switches.unlockAll, can_open(), freeze_save(g_session));
+  const bool on = g_switches.unlockAll;
   if (!on && g_lowered.empty()) return;
   std::vector<void*> targets = level_gated();
   if (on) {
@@ -287,7 +210,7 @@ void unlock_levels() {
       Difficulty::requiredLevel.set(d, back);
   g_lowered.clear();
   g_loweredHeld.clear();
-  PM_LOG("dev-menu: Unlock all no longer applies: the difficulties need their levels again");
+  PM_LOG("dev-menu: Unlock all is off: the difficulties need their levels again");
 }
 
 // Noclip: while the rig's physical step is switched off, the walk the game asks for this frame moves the rig
@@ -415,20 +338,8 @@ std::vector<int32_t> offered_types() {
 bool start() {
   return api::hook<GhostHuntState::Kill>(&det_kill, "Dev Menu: God mode keeps the local kill refused") &&
          api::hook<Player::BeginDeathSequence>(&det_begin_death, "Dev Menu: God mode keeps the local death refused") &&
-         api::hook<ExitLevel::CheckMissions>(&det_check_missions, "Dev Menu: no missions at the end") &&
-         api::hook<ExitLevel::CheckChallenges>(&det_check_challenges, "Dev Menu: no challenges at the end") &&
-         api::hook<EquipmentInfo::RemoveAmountOwned>(&det_remove_amount, "Dev Menu: consumables stay") &&
-         api::hook<RewardManager::BuildRows>(&det_build_rows, "Dev Menu: the reward screen pays nothing",
-                                             api::Twins::CanonicalOnly) &&
-         api::hook<RewardManager::EventRow>(&det_event_row, "Dev Menu: no seasonal event score",
-                                            api::Twins::CanonicalOnly) &&
-         api::hook<ChallengesController::ChangeChallengeProgression>(
-             &det_challenge_progress, "Dev Menu: no challenge progress", api::Twins::CanonicalOnly) &&
-         api::hook<SingleplayerProfile::AddXPAndFunds>(&det_add_xp, "Dev Menu: no experience pay") &&
-         api::hook<InventoryManager::ResetAllEquipment>(&det_reset_equipment, "Dev Menu: equipment comes back") &&
          api::hook<PhysicsCharacterController::Move>(&det_move, "Dev Menu: noclip moves along the camera") &&
          api::hook<GhostHuntState::Sees>(&det_sees, "Dev Menu: the ghost sight setting", api::Twins::CanonicalOnly) &&
-         api::hook<ES3IO::CommitBackup>(&det_commit, "Dev Menu: the save stays as it was in a dev session") &&
          api::hook<StoreItem::IsUnlocked>(&det_unlocked, "Dev Menu: everything unlocked") &&
          api::hook<StoreItem::MeetsLevel>(&det_meets_level, "Dev Menu: every level reached") &&
          api::hook<StoreItem::CanAfford>(&det_can_afford, "Dev Menu: the store is free") &&
@@ -571,15 +482,8 @@ void tick() {
   }
 }
 
-void note_session() {
-  g_session = true;
-  if (!g_sessionTold) {
-    g_sessionTold = true;
-    PM_LOG("dev-menu: dev session on: this client's contracts will not reach the mission or challenge checks");
-  }
-}
-
-bool session_on() { return g_session; }
+// The cheat run is the loader's (menu_rule.h): it is on for as long as this mod runs.
+bool session_on() { return true; }
 
 Switches& switches() { return g_switches; }
 

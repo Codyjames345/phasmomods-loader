@@ -1276,3 +1276,27 @@ and a free purchase could reach the save on disk).
 - Not fixed, for the user: actions::tick and the hooks run everywhere, so the kept switches the tick and hooks carry
   out (god mode, the sanity lock, never run out, the sight holds) act in an online room too, from the game's start.
 SMOKE: with Unlock all saved on, a new run's store is locked until the dev menu is opened, then unlocked.
+
+## 2026-12-09: the cheat guard (dev menu in lobbies, phase 1 of 3)
+
+User: "When the dev menu is active no progress should be made, it should be considered "cheats". Multiplayer should
+still be possible with dev mode on, treating it like any other mod for version/mod list matching. Also like other mods,
+it should not be active in a vanilla lobby or a lobby without dev menu." Asked: the loader keeps a dev run's progress
+off and its save frozen for the whole run (the loader stops the Dev Menu, and its hooks, in a vanilla lobby), and the
+menu opens in rooms with every row checked (the plan's "The menu in lobbies", rule 4). Phases: 1 the loader's guard,
+2 the remaining progress write sites (stats, quests, the apocalypse, Steam achievements), 3 every row tagged for rooms,
+then the menu opens there.
+- Manifest key `cheats` (boolean, as recordsVoice and developerOnly; no established loader has one). Its bad-value text
+  is manifest.cheats, PM_TEXT_TODO for the user.
+- host/cheat_guard: the save's commit, missions, challenges, the reward screen (totals, event row, challenge progress),
+  experience, consumables and the lose-equipment branch, moved from the Dev Menu. Made with the session hooks; mark()
+  before a cheat mod's pmmod_start makes the run a cheat run until the game closes. mods::Group::cheats asks it; with no
+  guard, or no hooks, a cheat mod stays off ("the loader cannot keep a cheat run's progress off").
+- Dev Menu: manifest cheats true; its progress and save hooks and the dev session are gone (session_on is always true);
+  the store switches answer wherever it runs.
+- Behaviour difference, recorded: progress is off and the save frozen from the game's start whenever the Dev Menu is
+  chosen, not from the first opening of the menu.
+- Tests: cheat_guard_test (new), mods_test a_cheat_mod_asks_the_guard_first, mod_manifest_test
+  manifest_says_whether_it_cheats. 118 pass; validate.ps1 passed.
+SMOKE: with the Dev Menu chosen, a contract's reward screen pays nothing and the save on disk is unchanged after a
+restart; in a vanilla lobby later in the same run the save still does not change.

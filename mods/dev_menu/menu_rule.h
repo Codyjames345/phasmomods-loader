@@ -116,20 +116,10 @@ inline bool sight_answer(int setting, bool gameSees, bool playerDead) {
 enum SightHold { kSightGame = 0, kSightNone = 1, kSightFrozen = 2 };
 inline int next_sight_hold(int current) { return (current + 1) % 3; }
 
-/** The save freeze (the user's ask, 2026-11-12: unlock and free shop without touching the save): once a dev session
- *  has started, EasySave3's commit of a written save is skipped for the rest of the run, so nothing the run saves,
- *  bought, earned or changed, ever replaces the save on disk. It stays on until the game closes, because the run's
- *  in-memory state (a free purchase, say) would otherwise reach the save with the next ordinary write. */
-inline bool freeze_save(bool devSessionOn) { return devSessionOn; }
-
-/** Whether a store switch (Unlock all, the free shop) answers for the game now: only while it is on, the sandbox gate
- *  holds, so an online lobby later in the same run sees the game's own answers, and the save is frozen. The switches
- *  are read back from the menu's settings when the game starts, before any dev session, and what the game saves then
- *  stays: a free purchase, or a difficulty Unlock all opened (the game saves the lobby's difficulty, its required
- *  level included, with every apply). So a switch left on waits until the menu is opened in the run (2026-12-09). */
-inline bool store_switch_applies(bool switchOn, bool sandbox, bool saveFrozen) {
-  return switchOn && sandbox && saveFrozen;
-}
+/** The cheat run (the user's rule, 2026-12-09): the Dev Menu's manifest says it cheats, so the loader's cheat guard
+ *  (host/cheat_guard.h) keeps this client's progress off and its save on disk unchanged from before the menu's start
+ *  until the game closes, in single player and in every room the menu runs in. The store switches therefore answer
+ *  wherever the menu runs: nothing they give reaches the save. */
 
 /** The levels Unlock all took off difficulties, to put back when it stops applying. Each difficulty is known by its
  *  object (a key the rule never reads through) and its preset number (Difficulty.difficulty). */
@@ -177,17 +167,6 @@ inline bool god_refuses_kill(bool godMode, bool targetIsLocal) { return godMode 
 inline bool god_refuses_death(bool godMode, bool targetIsLocal, bool menuKill) {
   return god_refuses_kill(godMode, targetIsLocal) && !menuKill;
 }
-
-/** Progression suppression (the user's rule, 2026-11-10): while a dev session is on, every progress write the
- *  map knows is skipped: the contract's mission and challenge checks, the reward screen's results (its saved
- *  money, its challenge progress and the seasonal event's score), its experience pay, and the decrement of a
- *  saved consumable stock. The mod does not start when those hooks cannot be made, so a running mod with the
- *  session on always has them. Stats, quests and the apocalypse counter wait on the RE pass the plan names. */
-inline bool suppress_progress(bool devSessionOn) { return devSessionOn; }
-
-/** The reward screen's loss of the brought equipment (a death with the difficulty's lose-items set) becomes
- *  the game's own return of it while a dev session is on, so a dev session never costs a saved item. */
-inline bool return_instead_of_losing(bool devSessionOn) { return devSessionOn; }
 
 /** Whether the lock must put the value back now: the game moved PlayerSanity.insanity more than half a point
  *  from the locked value. A smaller drift waits, so the game's setter (which sends the value on) is not asked

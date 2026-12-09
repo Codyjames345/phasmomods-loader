@@ -7,6 +7,7 @@
   "dll": "DevMenu.dll",
   "website": "",
   "developerOnly": true,
+  "cheats": true,
   "dependencies": [],
   "incompatibilities": []
 }

@@ -24,8 +24,7 @@ void stop();
 /** Every frame, menu open or not: the sanity lock, and noclip's switch going off with a rig a scene took. */
 void tick();
 
-/** Marks the dev session on, once, when the menu first opens: from then the contract can earn no progress. */
-void note_session();
+/** Whether this is a cheat run: always, while this mod runs (the loader's cheat guard, menu_rule.h). */
 bool session_on();
 
 Switches& switches();

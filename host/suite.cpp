@@ -18,6 +18,7 @@
 #include "consent.h"
 #include "contained.h"
 #include "content_acting.h"
+#include "cheat_guard.h"
 #include "content_difficulty.h"
 #include "content_evidence.h"
 #include "content_journal.h"
@@ -638,6 +639,7 @@ void install_content_hooks() {
 bool install_session_hooks() {
   bool ok = context::install(&gamemap::entry);
   room_watch::create_hook();  // for the logs only: without it Photon's room cleanup runs unwatched
+  host::cheatguard::create_hooks();  // without them no cheat mod starts (mods::Group::cheats)
   install_content_hooks();
   if (!hooks::enable_all()) {
     PM_LOG("suite: the host's hooks for the mods could not be switched on");
@@ -646,9 +648,16 @@ bool install_session_hooks() {
   return ok;
 }
 
+// A cheat mod starts only where the cheat guard can keep the run's progress off, and makes the run a cheat run first.
+bool admit_cheats(const std::string& id) {
+  if (!host::cheatguard::ready()) return false;
+  host::cheatguard::mark(id.c_str());
+  return true;
+}
+
 mods::Group content_group() {
   return {[](const std::string& id) { g_content.begin_group(id); }, [](bool started) { g_content.end_group(started); },
-          &context::tracking_failed, [] { return g_content.refused_in_group(); }};
+          &context::tracking_failed, [] { return g_content.refused_in_group(); }, &admit_cheats};
 }
 
 // What every start of the mods owes the rest of the host, once they have started.

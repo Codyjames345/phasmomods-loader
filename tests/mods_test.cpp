@@ -952,6 +952,50 @@ void dll_recording_voice_against_its_manifest_stays_off(const fs::path& data, co
   pm::log::set_sink(nullptr, nullptr);
 }
 
+// A mod whose manifest says it cheats asks the cheat guard before it starts (host/cheat_guard.h): the guard marks the run,
+// and with no guard, or one that refuses, the mod stays off. A mod that does not cheat never asks.
+std::vector<std::string> g_cheatsAsked;
+bool g_cheatsAllowed = true;
+bool ask_cheats(const std::string& id) {
+  g_cheatsAsked.push_back(id);
+  return g_cheatsAllowed;
+}
+void a_cheat_mod_asks_the_guard_first(const fs::path& data, const fs::path& root) {
+  pm::modlist::Manifest cheats = fake_manifest("fake-plain");
+  cheats.cheats = true;
+  const fs::path dll = fresh_copy(root, PM_FAKE_MOD_PLAIN, L"Cheats");
+  PmHostApi api{};
+  api.version = PMMOD_API_VERSION;
+  api.game_entry = &game_entry;
+  pm::log::set_sink(&capture, "");
+  pm::mods::set_installed(data, {{{dll, cheats}}, {}});
+  // No guard: it stays off.
+  pm::mods::start(&api, {"fake-plain"});
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(logged("mods: fake-plain stays off: the loader cannot keep a cheat run's progress off"));
+  // A guard that refuses: it stays off.
+  pm::mods::Group group;
+  group.cheats = &ask_cheats;
+  g_cheatsAsked.clear();
+  g_cheatsAllowed = false;
+  pm::mods::start(&api, {"fake-plain"}, group);
+  CHECK(pm::mods::started_ids().empty() && g_cheatsAsked == std::vector<std::string>{"fake-plain"});
+  // A guard that takes it: it runs.
+  g_cheatsAsked.clear();
+  g_cheatsAllowed = true;
+  pm::mods::start(&api, {"fake-plain"}, group);
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"});
+  CHECK(g_cheatsAsked == std::vector<std::string>{"fake-plain"});
+  pm::mods::stop_all();
+  // A mod that does not cheat never asks.
+  pm::mods::set_installed(data, {{{fresh_copy(root, PM_FAKE_MOD_PLAIN, L"Honest"), fake_manifest("fake-plain")}}, {}});
+  g_cheatsAsked.clear();
+  pm::mods::start(&api, {"fake-plain"}, group);
+  CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-plain"} && g_cheatsAsked.empty());
+  pm::mods::stop_all();
+  pm::log::set_sink(nullptr, nullptr);
+}
+
 // A mod whose host contract is another version says so on its row, once its DLL has told it.
 void a_mod_for_another_contract_gets_its_reason_once_loaded(const fs::path& data, const fs::path& root) {
   const fs::path old = fresh_copy(root, PM_FAKE_MOD_1, L"OldContract");
@@ -1666,6 +1710,7 @@ int main() {
   a_chosen_mod_that_could_not_run_stays_chosen(data, root);
   notice_shows_voice_from_the_manifest(data, root);
   dll_recording_voice_against_its_manifest_stays_off(data, root);
+  a_cheat_mod_asks_the_guard_first(data, root);
   a_mod_for_another_contract_gets_its_reason_once_loaded(data, root);
   hashed_channel_is_stable();
   channel_zero_gets_a_hashed_channel(data, root);

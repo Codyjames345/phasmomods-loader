@@ -137,12 +137,6 @@ void the_hooks_answer_the_switches() {
   CHECK(!god_refuses_death(true, true, true));
   CHECK(!god_refuses_death(true, false, false));
   CHECK(!god_refuses_death(false, true, false));
-  // Progression checks are skipped exactly while a dev session is on.
-  CHECK(suppress_progress(true));
-  CHECK(!suppress_progress(false));
-  // A dev session returns the brought equipment instead of losing it, and only while it is on.
-  CHECK(return_instead_of_losing(true));
-  CHECK(!return_instead_of_losing(false));
 }
 
 void a_full_offline_contract_allows_everything() {
@@ -312,17 +306,9 @@ void the_ghost_sight_setting_answers_the_sight_test() {
   CHECK(!sight_answer(kGhostSightEveryone, false, true));  // the dead stay unseen
 }
 
-// The save freeze follows the dev session and never lets go within a run; the store switches answer only inside
-// the sandbox, so an online lobby later in the same run sees the game's own answers (the user's ask, 2026-11-12), and
-// only once the save is frozen: the switches are read back at the game's start, before any dev session, and a free
-// purchase or an unlocked difficulty saved then would stay after it (2026-12-09).
+// The store switches start off and their rows need no contract (2026-12-09: the loader's cheat guard keeps their effects
+// out of the save, so they answer wherever the menu runs).
 void the_store_is_free_only_in_the_sandbox_and_the_save_stays() {
-  CHECK(freeze_save(true));
-  CHECK(!freeze_save(false));
-  CHECK(store_switch_applies(true, true, true));
-  CHECK(!store_switch_applies(true, true, false));
-  CHECK(!store_switch_applies(true, false, true));
-  CHECK(!store_switch_applies(false, true, true));
   const Switches s;
   CHECK(!s.unlockAll && !s.freeShop);
   const Can menu{.sandbox = true};
