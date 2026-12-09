@@ -1198,3 +1198,26 @@ User's choices (AskUserQuestion): "Full liveness" for the resolver; "Yes, move b
   (roll.h Idle) on 27202339; the host's metadata read only runs in the game (no offline test of the exe path).
 SMOKE: Bogeyman idle doors are mostly closet doors; Playable Ghost aimed door/light/prop; hunts chase and kill;
 ghost spawns at contract start (SpawnGate through the coroutine); stamina out-of-breath sound.
+
+### 2026-12-09 The menu's popup title and the News and Training tapes come from the game, not scene paths
+
+User: "Please fix the two things you noticed but didn't do" (the hard-coded UI paths and the stale push wording).
+- Read from the Main_Menu scene's files (level2, raw MonoBehaviour data) on 27202339: ErrorManager's unmapped
+  TMP_Text field is the Accept button's label, not the title; nothing in the scene refers to the title but its own
+  TextLocaliserUI. Nothing refers to News at all. ConnectToServer's inspector GameObject[] lists the menu's shown
+  objects (Training at index 4, News absent); the menu's Start builds MenuObjects from it (decompiled the getter on
+  c87f) and RefreshMenuObjects switches each element. Training's and News's saved click listeners both call
+  ConnectToServer.TrainingButton on the menu (decompiled: opens AreYouSure for the training).
+- Map: MenuObjects.buttons (GameObject[] +0x10), ConnectToServer.TrainingButton, PersistentCall.m_MethodName
+  (+0x20). gamecheck -Expect exit 0, 2142 entries, 2015 resolved, the same 4 optional missing; build record rewritten.
+- Host: build_popup's title is the copy's one text besides the message and anything on or under the button
+  (title_of); open fails, lasting, when not exactly one. menu_panel::training_tapes finds the tapes whose saved click
+  calls TrainingButton on the menu, Training listed in MenuObjects.buttons, News not; null unless exactly one each.
+  mods_panel's make_tape uses it. No scene path left in menu_panel or mods_panel.
+- Tests: popup_title_is_its_other_text and training_tapes_are_wired_to_the_training (renamed and moved nodes, a
+  second candidate, another target, before Start, each entry missing); decor_failed_open now fails on a second text.
+  Mutations (no target check; no button skip) fail. held_scan exempts the frame-local TrainingTapes fields.
+- CLAUDE.md: the push rule says the user runs the fresh-clone package before any push (2026-12-08).
+- validate.ps1 passed.
+SMOKE: the consent notice and lobby messages show their title; the Mods tape appears above News's place, keeps
+Training's look when the board is unfocused, and opens the panel.

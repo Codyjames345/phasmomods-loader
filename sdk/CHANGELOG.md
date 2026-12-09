@@ -13,6 +13,9 @@ major version `PmHostApi` and every published struct only grow at the end, and e
 - `hook_every_body` and `body_original` at the end of `PmHostApi`: one detour on any number of a method's bodies. The
   host hooks each body through a stub of its own that tells the detour which body's chain the call goes on.
 - `InputActionSetupExtensions.AddBinding`, with the `BindingSyntax` it returns.
+- `MenuObjects.buttons`, `ConnectToServer.TrainingButton` and `PersistentCall.m_MethodName`: the objects the main menu
+  shows, Training's click, and the method a listener saved with the scene calls. With them the host finds the News and
+  Training tapes by what their clicks call, not by their names in the scene.
 
 ### Changed
 

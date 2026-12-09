@@ -14,7 +14,6 @@
 #include "UnityObject.h"
 #include "UnityUI.h"
 #include "contained.h"
-#include "find_child.h"
 #include "host_game.h"
 #include "il2cpp.h"
 #include "log.h"
@@ -232,6 +231,57 @@ bool match_disabled_look(void* root, void* like) {
   return true;
 }
 
+namespace {
+
+// Calls fn with `transform` and every transform under it, inactive ones too, parents first.
+template <typename F>
+void each_transform(void* transform, const F& fn) {
+  if (!transform) return;
+  fn(transform);
+  for (int i = 0; i < hostgame::child_count(transform); ++i) each_transform(hostgame::child(transform, i), fn);
+}
+
+// Whether the Doozy button on transform's GameObject has a listener saved with the scene, on its click, that calls the
+// method named `method` on `target`.
+bool click_calls(void* transform, void* target, const char* method) {
+  const auto button = api::Object::unchecked(hostgame::get_component(transform, phasmo::UIButton::type.type_object()));
+  const auto click = button ? phasmo::UISelectable::GetBehaviour(button, phasmo::DoozyBehaviourName::PointerClick()) : nullptr;
+  const auto event = click ? phasmo::ModyEvent::Event.get(click) : nullptr;
+  const auto group = event ? phasmo::UnityEventBase::m_PersistentCalls.get(event) : nullptr;
+  const api::List calls{group ? phasmo::PersistentCallGroup::m_Calls.get(group).raw() : nullptr};  // its array goes to the raw List
+  for (size_t i = 0, n = calls.size(); i < n; ++i) {
+    const auto call = api::Object::unchecked(calls[i]);  // a List element read
+    if (call && phasmo::PersistentCall::m_Target.get(call).raw() == target &&
+        api::string_is(phasmo::PersistentCall::m_MethodName.get(call).raw(), method))
+      return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+TrainingTapes training_tapes(void* menu) {
+  if (!hostgame::alive(menu) ||
+      !api::all_resolved<ConnectToServer::menuObjects, phasmo::MenuObjects::buttons, ConnectToServer::TrainingButton,
+                         phasmo::UIButton::type, phasmo::UISelectable::GetBehaviour,
+                         phasmo::DoozyBehaviourName::PointerClick, phasmo::ModyEvent::Event,
+                         phasmo::UnityEventBase::m_PersistentCalls, phasmo::PersistentCallGroup::m_Calls,
+                         phasmo::PersistentCall::m_Target, phasmo::PersistentCall::m_MethodName>())
+    return {};
+  const auto objects = ConnectToServer::menuObjects.get(api::Object::unchecked(menu));
+  const api::RefArray listed{objects ? phasmo::MenuObjects::buttons.get(objects).raw() : nullptr};  // the array's raw view
+  if (listed.size() == 0) return {};  // the menu has not started
+  std::vector<void*> shown, spare;
+  each_transform(hostgame::transform_of(menu), [&](void* t) {
+    if (!click_calls(t, menu, map::ConnectToServer_TrainingButton.name)) return;
+    const void* object = hostgame::game_object_of(t);
+    bool isListed = false;
+    for (size_t i = 0, n = listed.size(); i < n && !isListed; ++i) isListed = listed[i] == object;
+    (isListed ? shown : spare).push_back(t);
+  });
+  return {shown.size() == 1 ? shown[0] : nullptr, spare.size() == 1 ? spare[0] : nullptr};
+}
+
 bool clicked(Control& c) {
   for (Listening& l : g_listening)
     if (c.button && l.target.get() == c.button.get()) return std::exchange(l.clicks, 0) > 0;
@@ -246,9 +296,18 @@ void release(Control& c) {
 
 namespace {
 
-void* text_at(void* root, const char* path) {
-  const auto t = api::Object::unchecked(host::find_child(root, path));  // still a void* return until 3c
-  return t ? hostgame::get_component(t.raw(), TextMeshProUGUI::type.type_object()) : nullptr;
+// The popup's title in its copy at `root`: the one text there that is neither the message (`body`) nor on or under the
+// button. The game keeps no field for the title, which its localiser fills (ErrorManager's other text field is the
+// button's label), so it is the text the popup has besides those two. Null unless exactly one is left.
+void* title_of(void* root, void* body, void* button) {
+  std::vector<void*> found;
+  each_transform(root, [&](void* t) {
+    for (void* at = t; at && at != root; at = hostgame::parent(at))
+      if (at == button) return;
+    void* text = hostgame::get_component(t, TextMeshProUGUI::type.type_object());
+    if (text && text != body) found.push_back(text);
+  });
+  return found.size() == 1 ? found[0] : nullptr;
 }
 
 void fit(void* text) {
@@ -484,7 +543,6 @@ bool build_popup(Panel& p, void* source, const std::string& title, const std::st
   p.root = root.raw();  // from here on close can take it away, whatever throws below
   make_inert(root.raw());
   hostgame::set_active(hostgame::game_object_of(root.raw()), true);
-  p.title = text_at(root.raw(), "Error Title tape/Error Title Text (TMP)");
   // The message text and the button are the game's own (ErrorManager's fields), found in the copy at the places the
   // originals have under the popup; the paper is the message's parent.
   const auto manager = api::Object::unchecked(error_manager());
@@ -497,6 +555,7 @@ bool build_popup(Panel& p, void* source, const std::string& title, const std::st
   p.paper = text ? hostgame::parent(text) : nullptr;
   const auto button = api::Object::unchecked(
       hostgame::alive(accept.raw()) ? counterpart(source, root.raw(), hostgame::transform_of(accept.raw())) : nullptr);
+  p.title = button ? title_of(root.raw(), p.body.get(), button.raw()) : nullptr;
   if (!p.title || !p.body || !p.paper || !button) return fail(true, "the game's popup no longer has its title, paper or button");
   set_text(p.title, title);
   p.rowFontSize = ui::font_size_max(p.body) * kPaperTextScale;

@@ -137,6 +137,10 @@ void make_inert(void*) {}
 Node* matchedCopy = nullptr;
 Node* matchedLike = nullptr;
 bool matchedAsleep = false;
+// The tapes the scene wires to the training (menu_panel_test checks how the real one finds them): the fixture's.
+TrainingTapes training_tapes(void* menu) {
+  return {pm::hostgame::find_child(menu, "Buttons/Training button"), pm::hostgame::find_child(menu, "Buttons/News")};
+}
 bool match_disabled_look(void* root, void* like) {
   matchedCopy = static_cast<Node*>(root);
   matchedLike = static_cast<Node*>(like);

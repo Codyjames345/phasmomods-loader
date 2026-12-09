@@ -7,7 +7,6 @@
 #include "MainMenu.h"
 #include "Transform.h"
 #include "UnityUI.h"
-#include "find_child.h"
 #include "host_game.h"
 #include "il2cpp.h"
 #include "log.h"
@@ -58,11 +57,11 @@ bool same_choice(std::vector<std::string> a, std::vector<std::string> b) {
   return a == b;
 }
 
-// The Mods tape: a copy of the game's News tape, beside it in the main menu's buttons.
+// The Mods tape: a copy of the game's News tape, beside it in the main menu's buttons. News and Training are the tapes
+// the scene wires to the training (menu_panel::training_tapes): Training is among the buttons the menu shows, News not.
 void make_tape(void* menu) {
-  const auto news = hostgame::alive(menu)
-                        ? api::Object::unchecked(host::find_child(hostgame::transform_of(menu), "Buttons/News"))
-                        : nullptr;  // the raw finders until 3c
+  const menu_panel::TrainingTapes tapes = menu_panel::training_tapes(menu);
+  const auto news = api::Object::unchecked(tapes.spare);  // still a void* until 3c
   if (!news) return;
   const auto copy = api::Object::unchecked(hostgame::instantiate(news.raw(), hostgame::parent(news.raw()), false));  // hostgame's helpers, the same
   if (!copy) return;
@@ -79,8 +78,7 @@ void make_tape(void* menu) {
   // News is never shown, and the disabled colour it saves is see-through: the tape is disabled while the board is not
   // focused, so it would fade beside the picture tapes. It takes Training's, the picture tape it sits by, before it
   // wakes; without it, it keeps News's.
-  const auto training = api::Object::unchecked(host::find_child(hostgame::transform_of(menu), "Buttons/Training button"));  // the raw finder until 3c
-  if (!menu_panel::match_disabled_look(copy.raw(), training.raw())) PM_LOG("mods panel: the Mods button keeps News's disabled colour");
+  if (!menu_panel::match_disabled_look(copy.raw(), tapes.shown)) PM_LOG("mods panel: the Mods button keeps News's disabled colour");
   hostgame::set_active(hostgame::game_object_of(copy.raw()), true);
   phasmo::Vector2 at = RectTransform::get_anchoredPosition(news);
   if (hostgame::active_self(hostgame::game_object_of(news.raw()))) at.y += RectTransform::get_sizeDelta(news).y * kAboveNews;

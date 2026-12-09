@@ -99,6 +99,11 @@ inline constexpr pm::sdk::EntryDesc PersistentCall{.key = "PersistentCall", .nam
 inline constexpr pm::sdk::EntryDesc PersistentCall_m_Target{.key = "PersistentCall.m_Target",
                                                             .kind = pm::sdk::Kind::Field, .owner = "PersistentCall",
                                                             .name = "m_Target"};
+/// The name of the method the saved listener calls on its target, a string: what the inspector shows. Unity finds the
+/// method by this name when the event first runs. Inferred: Unity's source.
+inline constexpr pm::sdk::EntryDesc PersistentCall_m_MethodName{.key = "PersistentCall.m_MethodName",
+                                                                .kind = pm::sdk::Kind::Field, .owner = "PersistentCall",
+                                                                .name = "m_MethodName", .type = "string"};
 /// Unity's delegate with no arguments (UnityEngine.CoreModule, namespace UnityEngine.Events): a UnityEvent's
 /// listener. Not the generic UnityAction<T0> and its kin. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc UnityAction{.key = "UnityAction", .flags = pm::sdk::kNotGeneric,
@@ -184,6 +189,8 @@ struct PersistentCallGroup {
 struct PersistentCall {
   /// The Unity object it calls its method on: m_Target.get(call). Unresolved: null.
   static constexpr pm::api::Field<pm::map::PersistentCall_m_Target, pm::api::Object> m_Target{};
+  /// The method's name, a managed string (pm::api::to_utf8): m_MethodName.get(call). Unresolved: null.
+  static constexpr pm::api::Field<pm::map::PersistentCall_m_MethodName, pm::api::Object> m_MethodName{};
 };
 
 /// Unity's delegate with no arguments.

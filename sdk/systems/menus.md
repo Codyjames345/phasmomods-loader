@@ -14,6 +14,14 @@ BAKE`). Each taped button (Singleplayer, Training, News, Go Online, Options, Cre
 `UIButton`, a `UISelectableColorAnimator` and Doozy's `ImageColorTarget`. Multiplayer is a plain Unity `Button`
 with its `Image`. News ships switched off in the scene.
 
+**Which tape is which, without names.** The objects the menu shows and hides together are `MenuObjects.buttons`
+(through `ConnectToServer.menuObjects`, made at the menu's `Start`): the shadows, the title tape, the shown buttons, the
+challenges and the ID card. News is not among them. The scene saves each tape's click as a Doozy `PointerClick`
+behaviour whose `ModyEvent.Event` holds the listener saved with the scene (`UnityEventBase.m_PersistentCalls`,
+`PersistentCallGroup.m_Calls`): a target (`PersistentCall.m_Target`) and a method name (`PersistentCall.m_MethodName`).
+Both Training and News call `ConnectToServer.TrainingButton` on the menu, which opens the Are You Sure popup for the
+training. So Training is the listed tape wired to it, and News the unlisted one (`menu_panel::training_tapes`).
+
 **A tape's colours.** The animator plays a colour for each state the button is in (normal, highlighted, pressed,
 selected, disabled), and each tape saves every state's colour as a custom colour of its own
 (`ColorTargetReaction.ToCustomValue`, reached through `UISelectableColorAnimator.DisabledAnimation` and
@@ -28,7 +36,9 @@ would show see-through until the board is focused.
 
 The error popup (`ErrorManager.errorParent`) has one Doozy button, `Error Accept Button` (`ErrorManager.button`), built
 as a tape is. The game writes each message into `ErrorManager.message`, whose parent is the popup's paper, and switches
-the button off for a message the player may not close.
+the button off for a message the player may not close. The popup's title, on its taped strip, has no field: its
+`TextLocaliserUI` fills it. ErrorManager's other text field is the button's label. So the title is the popup's one
+text besides the message and the button's label.
 
 The lobby paper's checkboxes (`Create Lobby/Hardware/Toggle.1` and its kin) are Unity `Toggle`s: the box
 (`Background`) is the toggle's target graphic, which it tints, and the tick (`Background/Checkmark`) its graphic, which

@@ -43,6 +43,7 @@ struct Node {
   bool alive = true, active = true, enabled = true, focused = true;
   bool wrap = false, autoSize = false;
   bool on = false, interactable = true;  // a Toggle's isOn and a Selectable's interactable
+  bool hasText = true;  // whether a TextMeshProUGUI is on it: the fixture's nodes stand for their own text
   float fontSize = 24, fontMin = 24, fontMax = 24;
   pm::ui::Align alignment = pm::ui::Align::Center;
   phasmo::Vector3 position{7, 4, 2}, scale{0.02f, 0.02f, 0.02f};
@@ -78,6 +79,11 @@ constexpr int32_t kPointerClick = 4;            // DoozyBehaviourName.PointerCli
 constexpr int32_t kDisabledAnimationField = 0x28;  // UISelectableColorAnimator.DisabledAnimation
 constexpr int32_t kAnimationField = 0x30;          // ColorAnimation.Animation
 constexpr int32_t kToCustomValueField = 0x38;      // ColorTargetReaction.ToCustomValue
+constexpr int32_t kPersistentCallsField = 0x30;    // UnityEventBase.m_PersistentCalls, on an event
+constexpr int32_t kCallsField = 0x10;              // PersistentCallGroup.m_Calls
+constexpr int32_t kCallTargetField = 0x10;         // PersistentCall.m_Target
+constexpr int32_t kCallMethodField = 0x18;         // PersistentCall.m_MethodName
+constexpr int32_t kMenuButtonsField = 0x10;        // MenuObjects.buttons
 
 // The game's events: the persistent listeners each has (saved with the scene), the runtime ones AddListener gave it,
 // and how often the game's own action (a persistent listener) ran.
@@ -365,7 +371,8 @@ void* get_component(void* value, void* type) {
   if (!type) return nullptr;
   if (type == phasmo::Canvas::type.type_object()) return item->canvas;
   if (type == phasmo::CameraFocusUI::type.type_object()) return item->focus;
-  if (type == phasmo::TextMeshProUGUI::type.type_object() || type == phasmo::Image::type.type_object()) return item;
+  if (type == phasmo::TextMeshProUGUI::type.type_object()) return item->hasText ? item : nullptr;
+  if (type == phasmo::Image::type.type_object()) return item;
   if (type == phasmo::UIButton::type.type_object()) return script_of(item, "UIButton");
   // The fixture's Toggle is its object, which a "Toggle" script marks.
   if (type == phasmo::Toggle::type.type_object()) return script_of(item, "Toggle") ? item : nullptr;
@@ -446,6 +453,7 @@ void give(const pm::sdk::EntryDesc* without) {
   method(m::Selectable_get_targetGraphic, &target_graphic);
   method(m::Transform_GetSiblingIndex, &sibling_index);
   method(m::Component_GetComponentInChildren, &text_in_children);
+  method(m::ConnectToServer_TrainingButton, &stands_in);
   for (const pm::sdk::EntryDesc* d : {&m::Canvas, &m::CameraFocusUI, &m::ErrorManager, &m::Behaviour, &m::TextMeshProUGUI,
                                       &m::Image, &m::UIButton, &m::TextLocaliserUI, &m::Button, &m::UISelectableColorAnimator,
                                       &m::GameObject, &m::UnityEvent, &m::ModyEvent, &m::Toggle, &m::ToggleEvent,
@@ -461,6 +469,11 @@ void give(const pm::sdk::EntryDesc* without) {
   f::field(m::ConnectToServer_menuDecor, 0x60);
   f::field(m::ConnectToServer_menuObjects, 0x70);
   f::field(m::MenuObjects_enabled, 0x38);
+  f::field(m::MenuObjects_buttons, kMenuButtonsField);
+  f::field(m::UnityEventBase_m_PersistentCalls, kPersistentCallsField);
+  f::field(m::PersistentCallGroup_m_Calls, kCallsField);
+  f::field(m::PersistentCall_m_Target, kCallTargetField);
+  f::field(m::PersistentCall_m_MethodName, kCallMethodField);
   f::field(m::ErrorManager_errorParent, 0x20);
   f::field(m::ErrorManager_message, kMessageField);
   f::field(m::ErrorManager_button, kButtonField);
@@ -521,9 +534,14 @@ void reset() {
   fixtureManager = ui_fixture::make_node(nodes, "ErrorManager");
   popupSource = ui_fixture::make_node(nodes, "ErrorParent", fixtureMenu->parent);
   popupSource->active = false;
-  ui_fixture::make_node(nodes, "Error Title Text (TMP)", ui_fixture::make_node(nodes, "Error Title tape", popupSource));
-  auto* message = ui_fixture::make_node(nodes, "Error Message", ui_fixture::make_node(nodes, "Background", ui_fixture::make_node(nodes, "Error_Text box", popupSource)));
+  auto* titleTape = ui_fixture::make_node(nodes, "Error Title tape", popupSource);
+  ui_fixture::make_node(nodes, "Error Title Text (TMP)", titleTape);
+  auto* textBox = ui_fixture::make_node(nodes, "Error_Text box", popupSource);
+  auto* paper = ui_fixture::make_node(nodes, "Background", textBox);
+  auto* message = ui_fixture::make_node(nodes, "Error Message", paper);
   auto* accept = ui_fixture::make_node(nodes, "Error Accept Button", popupSource);
+  // As the scene has it: the title, the message and the button's label are the popup's only texts.
+  popupSource->hasText = titleTape->hasText = textBox->hasText = paper->hasText = accept->hasText = false;
   ui_fixture::make_node(nodes, "Accept Text (TMP)", accept);
   doozy_button(accept);
   add_script(accept, "UISelectableColorAnimator");
@@ -1334,9 +1352,7 @@ void decor_failed_open() {
   CHECK(!pm::menu_panel::open(failed, "Empty", "", {}));
   CHECK(activeDecor->active && !inactiveDecor->active);
   CHECK(pm::menu_panel::open(first, "Consent", "", {"OK"}));
-  auto* title = static_cast<Node*>(pm::hostgame::find_child(popupSource, "Error Title tape"));
-  CHECK(title);
-  if (title) title->name = "Missing title";
+  ui_fixture::make_node(nodes, "Second title", popupSource);  // a text the popup does not have: which is the title?
   CHECK(!pm::menu_panel::open(failed, "Invalid", "", {"OK"}));
   CHECK(!activeDecor->active && !inactiveDecor->active);
   pm::menu_panel::close(first);
@@ -1538,8 +1554,94 @@ namespace pm::host {
 void* find_child(void* value, const char* path) { return pm::hostgame::find_child(value, path); }
 }  // namespace pm::host
 
+/** The popup's title is its one text besides the message and the button's label, wherever the popup keeps it and
+    whatever it is called: the game has no field for it. */
+void popup_title_is_its_other_text() {
+  reset();
+  auto* tape = static_cast<Node*>(pm::hostgame::find_child(popupSource, "Error Title tape"));
+  auto* title = tape ? static_cast<Node*>(pm::hostgame::find_child(tape, "Error Title Text (TMP)")) : nullptr;
+  CHECK(tape && title);
+  if (!tape || !title) return;
+  tape->name = "A renamed tape";
+  title->name = "A renamed title";
+  auto* holder = ui_fixture::make_node(nodes, "A new holder", popupSource);
+  holder->hasText = false;
+  tape->parent->children.erase(std::find(tape->parent->children.begin(), tape->parent->children.end(), tape));
+  tape->parent = holder;
+  holder->children.push_back(tape);
+  pm::menu_panel::Panel panel;
+  CHECK(pm::menu_panel::open(panel, "Consent", "Body", {"OK"}));
+  auto* shown = static_cast<Node*>(panel.title.get());
+  CHECK(shown && shown->copiedFrom == title && shown->text == "Consent");
+  pm::menu_panel::close(panel);
+  title->hasText = false;  // no text left for the title: the popup cannot be made in this build
+  pm::menu_panel::OpenFailure failure;
+  CHECK(!pm::menu_panel::open(panel, "Consent", "Body", {"OK"}, &failure) && failure.lasting);
+}
+/** A tape on `parent` whose click has a listener saved with the scene that calls `method` on `target`. */
+Node* wired_tape(const char* name, Node* parent, void* target, const char* method) {
+  auto* tape = ui_fixture::make_node(nodes, name, parent);
+  Node* button = doozy_button(tape);
+  auto* event = il2cpp::field<Node*>(click_behaviour(button), kEventField);
+  auto* call = ui_fixture::make_node(nodes, "PersistentCall");
+  il2cpp::set_field<void*>(call, kCallTargetField, target);
+  il2cpp::set_field<void*>(call, kCallMethodField, pm::api::make_string(method));
+  auto* group = ui_fixture::make_node(nodes, "PersistentCallGroup");
+  il2cpp::set_field<void*>(group, kCallsField, pm::fake::list({call}));
+  il2cpp::set_field<void*>(event, kPersistentCallsField, group);
+  return tape;
+}
+/** The objects the menu shows (MenuObjects.buttons) are `listed`. */
+void list_menu_objects(const std::vector<Node*>& listed) {
+  void* array = pm::fake::array(sizeof(void*), listed.size());
+  for (size_t i = 0; i < listed.size(); ++i) pm::api::RefArray{array}.set(i, listed[i]);
+  il2cpp::set_field<void*>(menuState, kMenuButtonsField, array);
+}
+/** News and Training are the tapes whose saved click calls the menu's TrainingButton: Training among the objects the
+    menu shows, News outside them. Names and places play no part; any doubt finds neither. */
+void training_tapes_are_wired_to_the_training() {
+  namespace mp = pm::menu_panel;
+  const char* training = pm::map::ConnectToServer_TrainingButton.name;
+  Node *buttons, *shown, *spare, *options;
+  const auto make = [&] {
+    reset();
+    buttons = ui_fixture::make_node(nodes, "A button group", fixtureMenu);
+    shown = wired_tape("A shown tape", buttons, fixtureMenu, training);
+    options = wired_tape("Another tape", buttons, fixtureMenu, "OpenOptions");
+    spare = wired_tape("A spare tape", ui_fixture::make_node(nodes, "Deeper", buttons), fixtureMenu, training);
+    spare->active = false;
+    wired_tape("Elsewhere", buttons, wall, training);  // the same method on another object is not the menu's
+    list_menu_objects({shown, options});
+  };
+  make();
+  mp::TrainingTapes tapes = mp::training_tapes(fixtureMenu);
+  CHECK(tapes.shown == shown && tapes.spare == spare);
+  make();
+  wired_tape("A second spare", buttons, fixtureMenu, training);
+  tapes = mp::training_tapes(fixtureMenu);
+  CHECK(tapes.shown == shown && !tapes.spare);
+  make();
+  list_menu_objects({shown, options, spare});  // two shown, none spare
+  tapes = mp::training_tapes(fixtureMenu);
+  CHECK(!tapes.shown && !tapes.spare);
+  make();
+  il2cpp::set_field<void*>(menuState, kMenuButtonsField, nullptr);  // before the menu's Start
+  tapes = mp::training_tapes(fixtureMenu);
+  CHECK(!tapes.shown && !tapes.spare);
+  for (const pm::sdk::EntryDesc* d : {&pm::map::ConnectToServer_TrainingButton, &pm::map::MenuObjects_buttons,
+                                      &pm::map::PersistentCall_m_MethodName, &pm::map::PersistentCall_m_Target,
+                                      &pm::map::UnityEventBase_m_PersistentCalls}) {
+    make();
+    give(d);
+    tapes = mp::training_tapes(fixtureMenu);
+    CHECK(!tapes.shown && !tapes.spare);
+  }
+  CHECK(!mp::training_tapes(nullptr).shown);
+}
 int main() {
   use_text({"i18n/default.json"});
+  popup_title_is_its_other_text();
+  training_tapes_are_wired_to_the_training();
   native_transform_survives();
   copied_tape_keeps_game_button_and_drops_its_listeners();
   click_event_runs_loader_action_once();

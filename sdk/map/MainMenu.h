@@ -48,6 +48,22 @@ inline constexpr pm::sdk::EntryDesc MenuObjects_enabled{.key = "MenuObjects.enab
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "MenuObjects", .type = "bool"};
 
+/// The objects the menu shows and hides together, a GameObject[]: the class's one array of GameObjects. The menu's
+/// Start makes the class from the scene's list (ConnectToServer's inspector array), and
+/// ConnectToServer.RefreshMenuObjects switches each element. On build 27202339 the list is the menu's shadows, its
+/// title tape, its shown buttons (Singleplayer, Multiplayer, Training, Options, Credits, Twitch Drops), the daily and
+/// weekly challenges and the ID card. News is not in it. Decompiled, and read from the Main_Menu scene's files.
+inline constexpr pm::sdk::EntryDesc MenuObjects_buttons{.key = "MenuObjects.buttons", .kind = pm::sdk::Kind::Field,
+                                                        .confidence = pm::sdk::Confidence::Decompiled,
+                                                        .owner = "MenuObjects", .type = "GameObject[]"};
+
+/// Training's click: opens the Are You Sure popup, whose yes starts the training. The scene saves it as the click
+/// listener (a PersistentCall, by method name) of both the Training tape and the News tape. Decompiled, and read from
+/// the Main_Menu scene's files.
+inline constexpr pm::sdk::EntryDesc ConnectToServer_TrainingButton{
+    .key = "ConnectToServer.TrainingButton", .kind = pm::sdk::Kind::Method,
+    .confidence = pm::sdk::Confidence::Decompiled, .owner = "ConnectToServer", .name = "TrainingButton"};
+
 /// The game's error popup (Assembly-CSharp, global namespace), a MonoBehaviour. Inferred: from the class dump.
 inline constexpr pm::sdk::EntryDesc ErrorManager{.key = "ErrorManager", .name = "ErrorManager",
                                                  .assembly = "Assembly-CSharp", .ns = "", .base = &MonoBehaviour};
@@ -119,14 +135,21 @@ struct ConnectToServer {
   static constexpr pm::api::Method<pm::map::ConnectToServer_get_Instance, pm::api::Ref<pm::map::ConnectToServer>()> get_Instance{};
   /// The board's decoration, a List<GameObject>: menuDecor.get(menu). Unresolved: null.
   static constexpr pm::api::Field<pm::map::ConnectToServer_menuDecor, pm::api::Object> menuDecor{};
-  /// The menu's buttons and their reasons: menuObjects.get(menu). Unresolved: null.
+  /// The menu's buttons and their reasons: menuObjects.get(menu). Null before the menu's Start. Unresolved: null.
   static constexpr pm::api::Field<pm::map::ConnectToServer_menuObjects, pm::api::Ref<pm::map::MenuObjects>> menuObjects{};
+  /// TrainingButton(menu): what the Training tape's click calls, the Are You Sure popup for starting the training.
+  /// Its name is what the tapes' saved listeners hold (PersistentCall.m_MethodName). Unresolved: does nothing.
+  static constexpr pm::api::Method<pm::map::ConnectToServer_TrainingButton, void(pm::api::Ref<pm::map::ConnectToServer>)>
+      TrainingButton{};
 };
 
 /// The menu's buttons and the reasons they are off. `objects` below is one.
 struct MenuObjects {
   /// Whether the game shows the buttons: enabled.get(objects). Unresolved: false.
   static constexpr pm::api::Field<pm::map::MenuObjects_enabled, bool> enabled{};
+  /// The objects the menu shows and hides together, a GameObject[]: buttons.get(objects), read as a pm::api::RefArray.
+  /// Unresolved: null.
+  static constexpr pm::api::Field<pm::map::MenuObjects_buttons, pm::api::Object> buttons{};
 };
 
 /// The game's error popup. `manager` below is the ErrorManager.

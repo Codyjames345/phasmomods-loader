@@ -118,6 +118,16 @@ bool clickable(Control& c, void* root);
 // disabled while the board is not focused, and the colour News saves for that is see-through where the visible
 // picture tapes' is opaque. False, changing nothing, when either has no colour animator or this build lacks an entry.
 bool match_disabled_look(void* root, void* like);
+// The main menu's two tapes the scene wires to start the training: the transforms under `menu` (a ConnectToServer)
+// whose Doozy button's click has a saved listener calling ConnectToServer.TrainingButton on it. `shown` is the one among
+// the objects the menu shows (MenuObjects.buttons), Training; `spare` the one outside them, News, which ships switched
+// off. Each is null unless exactly one such tape is there, and both are while the menu has not started or this build
+// lacks an entry.
+struct TrainingTapes {
+  void* shown = nullptr;
+  void* spare = nullptr;
+};
+TrainingTapes training_tapes(void* menu);
 
 // Whether the game clicked the control since the last call; takes every click counted.
 bool clicked(Control& c);
