@@ -1126,3 +1126,37 @@ The user ran the 3a0c05c9 build: "the game build lacks one or more required func
 - Ghidra project for the new build: main checkout re\ghidra\c87f (PM_GHIDRA_PROJECT), imported -noanalysis.
   First decompile of the hunt-state candidates is in the session scratchpad (hunt.c), not yet read.
 - Paused at the user's request; nothing pushed.
+
+### 2026-12-09 Why the December update broke the map (investigation)
+
+Read with re/callers.mjs-style caller trees (scratchpad tree.mjs) and Ghidra decompiles of the c87f project.
+- Decoys now call the real callees. The obfuscator's look-alikes used to call look-alikes of the callees the
+  facts name; on this build some call the real ones, so Calls facts no longer single out the real method.
+  What still tells them apart is liveness: every decoy sits in a chain whose root nothing calls or dispatches
+  to (an "override" that implements no ancestor method, or a method with no caller). The real ones are reached
+  from a dispatched root:
+  - GhostHuntState: the state interface has three methods; the class's real Execute (the one named as the
+    interface's method) calls the tick, which tail-jumps to the real UpdateSpeed (the other candidate is reached
+    only from two decoy overrides). The real SetTarget is reached from Execute through two private steps; the
+    real StartPick from the interface's Enter. The two GhostIdleState.Execute candidates: the real one carries
+    the interface method's name.
+  - FireSource.RollGhostBlowOut: the real one is called by Update (Unity message); the other four only from
+    uncalled methods or nothing.
+  - PCStamina.OutOfBreath: neither has a direct caller; the real one is a UnityAction PCStamina.Start registers
+    (its MethodInfo comes from a runtime-metadata slot). Its decoy calls look-alike LevelValues getters; the real
+    one calls LevelValues.get_Instance (the real UpdateSpeed does too, its decoy the look-alikes).
+- Real game changes:
+  - GhostController.Start is now an IEnumerator; SpawnGate is called by that coroutine's MoveNext and by the
+    Photon room callbacks. CalledBy GhostController.Start fails because Start only allocates the iterator.
+  - GhostAI.Update inlines FlashAppear (it starts the blink coroutine itself); FlashAppear has no caller left.
+    No mod uses it, so its MISSING is correct and harmless.
+  - The pulse handler (PulseInteraction) now calls InteractWithARandomDoor (named, bool()), which holds the door
+    roll (25, 30 for types 22 and 23, 10 for 30) and an inlined door pick; it calls GetDoorToOpen no more (only
+    the hunt state does). Then a light-roll method, then InteractWithARandomProp. Custom Ghosts' Bogeyman
+    closet-door rule (restraint.cpp, hooks GetDoorToOpen inside PulseInteraction) and Playable Ghost's aimed door
+    need to move to InteractWithARandomDoor: a legitimate break.
+- Shader facts: the flame and URP shaders moved into globalgamemanagers.assets; assetcheck followed only
+  sharedassetsN references. Fixed in 63959f9e (follows every .assets reference); the scene check passes on the
+  new build. No red test: the file-following needs UnityPy and real asset files; the snapshot test is unchanged.
+- Proposed to the user: a liveness tie-break in the resolver (when facts leave several method candidates, keep
+  those reached from a dispatched root), plus reading runtime-metadata slots for delegates and coroutines.
