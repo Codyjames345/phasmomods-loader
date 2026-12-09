@@ -32,8 +32,8 @@ struct Idle {
 
 // A chance draws its roll of 0 to 100 before anything else in it that could draw one, so the first such draw
 // after it begins is its own (the prop chance, GhostActivity.InteractWithARandomProp). The ghost's interaction
-// after a pulse (GhostActivity.PulseInteraction) rolls its door and light chances itself, so there every draw of
-// 0 to 100 is a chance's roll (`every`). Neither counts a draw its state change makes. Inside an aimed
+// after a pulse (GhostActivity.PulseInteraction) runs only its chances, whether in its own body or through methods
+// of their own, so there every draw of 0 to 100 is a chance's roll (`every`). Neither counts a draw its state change makes. Inside an aimed
 // interaction a chance's roll is answered 0 (the category chance becomes the interaction's cost); every other
 // draw is the game's.
 struct Chance {
@@ -89,9 +89,9 @@ enum class Aimed { Door, Light, Prop };
 inline float interaction_cost(std::string_view type, Aimed kind) {
   const bool deildegast = type == "vanilla.deildegast";
   switch (kind) {
-    case Aimed::Door:  // pm:not-game-data: literals in the door roll's code (GhostActivity.PulseInteraction)
+    case Aimed::Door:  // pm:not-game-data: literals in the door roll's code (GhostActivity.InteractWithARandomDoor)
       return 25.0f / (type == "vanilla.deogen" || type == "vanilla.thaye" ? 30.0f : deildegast ? 10.0f : 25.0f);
-    case Aimed::Light:  // pm:not-game-data: literals in the light roll's code (GhostActivity.PulseInteraction)
+    case Aimed::Light:  // pm:not-game-data: literals in the light roll's code (GhostActivity.PulseInteraction's light step)
       return 25.0f / (deildegast ? 10.0f : 25.0f);
     case Aimed::Prop:  // pm:not-game-data: literals in the prop chance's code (GhostActivity.InteractWithARandomProp)
       return 100.0f / (type == "vanilla.poltergeist" ? 20.0f : deildegast ? 85.0f : 100.0f);

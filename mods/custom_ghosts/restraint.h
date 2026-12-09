@@ -13,7 +13,7 @@
 //  - Tempest: lightning strikes as each of its events begins (tempest.h), through the same hook.
 //  - Bogeyman: its hunts begin from a closet (bogeyman.h), through the same hook, and outside hunts most of
 //    its idle door interactions are on a closet door its door sensor detects, when there is one
-//    (GhostActivity.GetDoorToOpen); its AI's and a ghost player's alike.
+//    (GhostActivity.InteractWithARandomDoor, through the same hook); its AI's and a ghost player's alike.
 //  - Squatter: attempts nothing at all, forced or not: no interaction from its roll, no pulse of its interaction
 //    sensor (a voodoo pin's forced one included), and no state change but idling, wandering and its favourite room
 //    (squatter_rule.h keeps_quiet), so no event, ability, interaction, cursed pull or hunt begins, whatever starts it;

@@ -34,9 +34,9 @@ using phasmo::GhostActivity;
 api::Held g_ghost;
 int g_type = 0;
 bool g_repeating = false;  // the Echo's repeat is running: the state change it makes is never lost
-// Set while the ghost's interaction after a pulse runs and has not yet asked for its door: the next
-// GetDoorToOpen is its door roll's own pick (it calls GetDoorToOpen at most once, before it acts on the door).
-bool g_doorChancePick = false;
+// Set while the ghost's door chance (GhostActivity.InteractWithARandomDoor) runs and has not yet acted: the next
+// change to the door state is the chance's own, on the door its pick found (it runs one, the last thing it does).
+bool g_doorChance = false;
 std::mt19937 g_random{static_cast<unsigned>(GetTickCount64())};
 
 /** A roll in 0..99 for the rules that lose a share of the AI's attempts. */
@@ -98,30 +98,31 @@ void detour_normal_interaction(api::Original<GhostActivity::NormalInteraction> o
   original(activity, force);
 }
 
-// The ghost's interaction after a pulse (GhostActivity.PulseInteraction): its door roll's pick is the next
-// GetDoorToOpen.
-void detour_pulse_interaction(api::Original<GhostActivity::PulseInteraction> original, void* activity) {
-  const bool outer = g_doorChancePick;
-  g_doorChancePick = true;
-  original(activity);
-  g_doorChancePick = outer;
+// The ghost's door chance (GhostActivity.InteractWithARandomDoor, the door step of its interaction after a pulse):
+// its change to the door state is the next one.
+bool detour_door_chance(api::Original<GhostActivity::InteractWithARandomDoor> original, void* activity) {
+  const bool outer = g_doorChance;
+  g_doorChance = true;
+  const bool acted = original(activity);
+  g_doorChance = outer;
+  return acted;
 }
 
-// The door the game's door pick returns. When it is the Bogeyman's idle door interaction on the host (the
-// pulse's door roll's own pick, outside hunts) and the pick found a door, 3 in 4 times the ghost takes a closet
-// door its door sensor detects instead (bogeyman.h closet_door), and the game interacts with that as with any
-// door it picks. A ghost player's aimed door is the same door roll's pick, so the same rule turns it
-// (bogeyman_rule.h bogeyman_turns_door). No pick, another caller (the hunt state's) or any other ghost: the
-// game's own pick, unchanged.
-void* detour_get_door_to_open(api::Original<GhostActivity::GetDoorToOpen> original, void* activity) {
-  const bool chancePick = g_doorChancePick;
-  g_doorChancePick = false;
-  void* door = original(activity);
-  const bool own = g_ghost && g_type == kBogeyman && activity == game::ghost_activity(g_ghost);
-  if (bogeyman_turns_door(own, game::is_master(), chancePick, api::alive(door),
+// The door object a change to `state` interacts with. When it is the Bogeyman's own door chance acting on the host
+// outside a hunt, on a door its pick found, 3 in 4 times the ghost takes a closet door its door sensor detects instead
+// (bogeyman.h closet_door), and the game interacts with that as with any door it picks. A ghost player's aimed door is
+// the same chance's, so the same rule turns it (bogeyman_rule.h bogeyman_turns_door). Any other change, caller or
+// ghost: the game's own door, unchanged.
+void* door_for(void* ai, int32_t state, void* target) {
+  if (state != phasmo::GhostState::door()) return target;
+  const bool chance = g_doorChance;
+  g_doorChance = false;
+  const bool own = ai && ai == g_ghost && g_type == kBogeyman;
+  if (bogeyman_turns_door(own, game::is_master(), chance, api::alive(target),
                           own && game::ghost_state(g_ghost) == phasmo::GhostState::hunting()))
-    if (void* closet = bogeyman::closet_door(g_ghost)) return closet;
-  return door;
+    if (void* closet = bogeyman::closet_door(g_ghost))
+      if (void* interact = phasmo::Door::interact.get(closet)) return interact;
+  return target;
 }
 
 /**
@@ -156,7 +157,7 @@ void detour_change_state(api::Original<GhostAI::ChangeState> original, void* ai,
   const bool toHunting = ai && state == hunting;
   const bool wasHunting = toHunting && game::ghost_state(ai) == hunting;
   void* stateBefore = toHunting ? game::ghost_state_object(ai) : nullptr;
-  original(ai, state, target, flag);
+  original(ai, state, door_for(ai, state, target), flag);
   // The Bogeyman steps out of the closet nearest the youngest player, once the game has really made a new hunt
   // state: its AI's hunts and a player's alike (a ghost player's hunt is the same ChangeState, which Playable
   // Ghost sends through every mod's hooks). What it acts as is asked after the change, which a Mimic's copy may
@@ -189,10 +190,8 @@ bool create_hooks() {
          api::hook<GhostActivity::TryInteract>(&detour_try_interact, "GhostActivity.TryInteract",
                                               api::Twins::CanonicalOnly) &&
          api::hook<GhostAI::ChangeState>(&detour_change_state, "GhostAI.ChangeState", api::Twins::CanonicalOnly) &&
-         api::hook<GhostActivity::GetDoorToOpen>(&detour_get_door_to_open, "GhostActivity.GetDoorToOpen",
-                                                api::Twins::CanonicalOnly) &&
-         api::hook<GhostActivity::PulseInteraction>(&detour_pulse_interaction, "GhostActivity.PulseInteraction",
-                                                   api::Twins::CanonicalOnly) &&
+         api::hook<GhostActivity::InteractWithARandomDoor>(&detour_door_chance, "GhostActivity.InteractWithARandomDoor",
+                                                          api::Twins::CanonicalOnly) &&
          api::hook<GhostActivity::NormalInteraction>(&detour_normal_interaction, "GhostActivity.NormalInteraction",
                                                     api::Twins::CanonicalOnly);
 }

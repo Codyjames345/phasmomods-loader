@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -39,7 +40,7 @@ namespace content = pm::api::content;
 using namespace pm::custom;
 
 constexpr int kNoGhost = 24;  // GhostType.None in build 25811160
-constexpr int kIdle = 0, kHunting = 2, kLight = 3, kThrowing = 6, kRandomEvent = 14, kAppear = 13;
+constexpr int kIdle = 0, kHunting = 2, kLight = 3, kDoor = 5, kThrowing = 6, kRandomEvent = 14, kAppear = 13;
 // The states the Squatter may still go into, numbered apart from the others above.
 constexpr int kWander = 1, kFavouriteRoom = 20;
 
@@ -49,8 +50,10 @@ struct Obj {
   unsigned char bytes[0x38]{};
 };
 
-// The game, as restraint.cpp reads it.
-Obj g_ghost, g_activity, g_gameDoor, g_closetDoor, g_prop, g_target, g_stateA, g_stateB;
+// The game, as restraint.cpp reads it. Each door's PhotonObjectInteract (Door.interact) is at kInteract.
+constexpr int32_t kInteract = 0x10;
+Obj g_ghost, g_activity, g_gameDoor, g_closetDoor, g_gameDoorInteract, g_closetDoorInteract, g_prop, g_target, g_stateA,
+    g_stateB;
 int g_state = kIdle;
 void* g_stateObject = &g_stateA;
 bool g_master = true;
@@ -60,7 +63,8 @@ bool g_steering = false;  // whether the mod steers the Squatter's agent (squatt
 int g_interactBodies = 0, g_pulseBodies = 0, g_throwBodies = 0, g_changeBodies = 0;
 int g_closetDoorCalls = 0, g_huntBegins = 0, g_repeatCalls = 0, g_gremlinCalls = 0, g_throwAims = 0, g_tempestEvents = 0;
 int g_lastChange = -1;
-void* g_doorChancePicked = nullptr;
+void* g_lastTarget = nullptr;    // the object the last state change the game made interacts with
+void* g_doorChanceAI = nullptr;  // the ghost whose door chance runs
 void* g_gamePick = nullptr;      // what the game's door pick finds
 void* g_closetAnswer = nullptr;  // what the Bogeyman's closet door answers
 bool g_repeats = false;          // whether the Echo's repeat fires
@@ -80,10 +84,6 @@ bool capture_hook_every_body(const char* key, void* detour, void** original, con
   return true;
 }
 
-void* door_pick(void* activity) {
-  using F = void* (*)(void*, const void*);
-  return reinterpret_cast<F>(fake::enter("GhostActivity.GetDoorToOpen"))(activity, nullptr);
-}
 void change_state(void* ai, int state, void* target = nullptr, bool flag = false) {
   using F = void (*)(void*, int32_t, void*, bool, const void*);
   reinterpret_cast<F>(fake::enter("GhostAI.ChangeState"))(ai, state, target, flag, nullptr);
@@ -96,11 +96,18 @@ void normal_interaction(void* activity, bool force) {
   using F = void (*)(void*, bool, const void*);
   reinterpret_cast<F>(fake::enter("GhostActivity.NormalInteraction"))(activity, force, nullptr);
 }
-// The ghost's interaction after a pulse, which runs its door roll: true when the roll's pick found a door.
+// The ghost's door chance: true when it acted on a door (g_lastTarget is the door object it was given).
 bool door_chance(void* activity) {
-  using F = void (*)(void*, const void*);
-  reinterpret_cast<F>(fake::enter("GhostActivity.PulseInteraction"))(activity, nullptr);
-  return g_doorChancePicked != nullptr;
+  using F = bool (*)(void*, const void*);
+  return reinterpret_cast<F>(fake::enter("GhostActivity.InteractWithARandomDoor"))(activity, nullptr);
+}
+void* interact_of(const Obj& door) {
+  void* interact = nullptr;
+  std::memcpy(&interact, reinterpret_cast<const unsigned char*>(&door) + kInteract, sizeof interact);
+  return interact;
+}
+void set_interact(Obj& door, void* interact) {
+  std::memcpy(reinterpret_cast<unsigned char*>(&door) + kInteract, &interact, sizeof interact);
 }
 void try_throw(void* prop) {
   using F = void (*)(void*, bool, bool, const void*);
@@ -110,15 +117,20 @@ void try_throw(void* prop) {
 // The game's bodies.
 void fake_try_interact(void*, const void*) { ++g_interactBodies; }
 void fake_normal_interaction(void*, bool, const void*) { ++g_pulseBodies; }
-void* fake_get_door(void*, const void*) { return g_gamePick; }
-// GhostActivity.PulseInteraction's door roll asks for its door once, before it acts on the door.
-void fake_pulse_interaction(void* activity, const void*) { g_doorChancePicked = door_pick(activity); }
+// GhostActivity.InteractWithARandomDoor, past its roll: the door its pick finds, if any, goes to GhostAI.ChangeState
+// as its PhotonObjectInteract, the last thing it does.
+bool fake_door_chance(void*, const void*) {
+  if (!g_gamePick) return false;
+  change_state(g_doorChanceAI, kDoor, interact_of(*static_cast<Obj*>(g_gamePick)));
+  return true;
+}
 void fake_try_throw(void*, bool, bool, const void*) { ++g_throwBodies; }
 // GhostAI.ChangeState: a Mimic's copy runs first (AttemptGhostTypeStateChange at its top); a hunt makes a new
 // state object unless the game ignores the change or the difficulty turns it into idling.
-void fake_change_state(void*, int32_t state, void*, bool, const void*) {
+void fake_change_state(void*, int32_t state, void* target, bool, const void*) {
   ++g_changeBodies;
   g_lastChange = state;
+  g_lastTarget = target;
   if (g_copyTo >= 0) fake::contract_ghost(g_copyTo, kNoGhost);
   if (g_ignoreChange) return;
   if (state == kHunting && g_turnsToIdle) state = kIdle;
@@ -138,10 +150,11 @@ void start(int type, bool steered) {
   fake::value(map::GhostState_idle, kIdle);
   fake::value(map::GhostState_wander, kWander);
   fake::value(map::GhostState_favouriteRoom, kFavouriteRoom);
+  fake::value(map::GhostState_door, kDoor);
+  fake::field(map::Door_interact, kInteract);
   fake::method(map::GhostActivity_TryInteract, reinterpret_cast<void*>(&fake_try_interact));
   fake::method(map::GhostActivity_NormalInteraction, reinterpret_cast<void*>(&fake_normal_interaction));
-  fake::method(map::GhostActivity_GetDoorToOpen, reinterpret_cast<void*>(&fake_get_door));
-  fake::method(map::GhostActivity_PulseInteraction, reinterpret_cast<void*>(&fake_pulse_interaction));
+  fake::method(map::GhostActivity_InteractWithARandomDoor, reinterpret_cast<void*>(&fake_door_chance));
   fake::method(map::GhostAI_ChangeState, reinterpret_cast<void*>(&fake_change_state));
   fake::method(map::Prop_TryThrow, reinterpret_cast<void*>(&fake_try_throw));
   g_host = *fake::host();
@@ -171,7 +184,10 @@ void start(int type, bool steered) {
   g_interactBodies = g_pulseBodies = g_throwBodies = g_changeBodies = 0;
   g_closetDoorCalls = g_huntBegins = g_repeatCalls = g_gremlinCalls = g_throwAims = g_tempestEvents = 0;
   g_lastChange = -1;
-  g_doorChancePicked = nullptr;
+  g_lastTarget = nullptr;
+  g_doorChanceAI = &g_ghost;
+  set_interact(g_gameDoor, &g_gameDoorInteract);
+  set_interact(g_closetDoor, &g_closetDoorInteract);
   g_gamePick = &g_gameDoor;
   g_closetAnswer = &g_closetDoor;
   g_repeats = false;
@@ -192,32 +208,41 @@ void for_ai_and_player(int type, Case each) {
   }
 }
 
-// The door chance's own pick that finds a door becomes the closet door the rule answers, in the idle state on
-// the host, and in nothing else.
+// The door the door chance acts on becomes the closet door the rule answers, in the idle state on the host, and
+// in nothing else.
 void the_bogeyman_turns_the_door_chances_door() {
   for_ai_and_player(kBogeyman, [] {
-    CHECK(door_chance(&g_activity) && g_doorChancePicked == &g_closetDoor && g_closetDoorCalls == 1);
-    // Outside the chance's own pick: another caller's, the hunt state's.
-    CHECK(door_pick(&g_activity) == &g_gameDoor && g_closetDoorCalls == 1);
-    // The rule found no closet door: the game's own pick stands.
+    CHECK(door_chance(&g_activity) && g_lastChange == kDoor && g_lastTarget == &g_closetDoorInteract &&
+          g_closetDoorCalls == 1);
+    // A change to the door state outside the chance (a voice command's, a player's own).
+    change_state(&g_ghost, kDoor, &g_gameDoorInteract);
+    CHECK(g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 1);
+    // The rule found no closet door: the game's own door stands.
     g_closetAnswer = nullptr;
-    CHECK(door_chance(&g_activity) && g_doorChancePicked == &g_gameDoor && g_closetDoorCalls == 2);
+    CHECK(door_chance(&g_activity) && g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 2);
     g_closetAnswer = &g_closetDoor;
-    // No door found: nothing to turn.
+    // No door found: the game changes nothing, and nothing is turned.
     g_gamePick = nullptr;
-    CHECK(!door_chance(&g_activity) && g_closetDoorCalls == 2);
+    g_lastTarget = nullptr;
+    CHECK(!door_chance(&g_activity) && !g_lastTarget && g_closetDoorCalls == 2);
     g_gamePick = &g_gameDoor;
     // In a hunt.
     g_state = kHunting;
-    CHECK(door_chance(&g_activity) && g_doorChancePicked == &g_gameDoor && g_closetDoorCalls == 2);
+    CHECK(door_chance(&g_activity) && g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 2);
     g_state = kIdle;
     // Off the host.
     g_master = false;
-    CHECK(door_chance(&g_activity) && g_doorChancePicked == &g_gameDoor && g_closetDoorCalls == 2);
+    CHECK(door_chance(&g_activity) && g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 2);
     g_master = true;
-    // Another ghost's activity.
+    // Another ghost's chance.
     Obj other;
-    CHECK(door_chance(&other) && g_doorChancePicked == &g_gameDoor && g_closetDoorCalls == 2);
+    g_doorChanceAI = &other;
+    CHECK(door_chance(&g_activity) && g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 2);
+    g_doorChanceAI = &g_ghost;
+    // The chance's turn is used up by its own change: the next change outside it is the game's.
+    CHECK(door_chance(&g_activity) && g_lastTarget == &g_closetDoorInteract && g_closetDoorCalls == 3);
+    change_state(&g_ghost, kDoor, &g_gameDoorInteract);
+    CHECK(g_lastTarget == &g_gameDoorInteract && g_closetDoorCalls == 3);
   });
 }
 

@@ -238,7 +238,7 @@ void* closet_door(void* ghost) {
   void* activity = ghost ? game::ghost_activity(ghost) : nullptr;
   void* sensor = activity ? phasmo::GhostActivity::interactionSensor.get(activity) : nullptr;
   if (!sensor) return nullptr;
-  const int mainDoor = phasmo::DoorKind::Main();  // GhostActivity.GetDoorToOpen never picks the main door
+  const int mainDoor = phasmo::DoorKind::Main();  // the door chance's pick (GetDoorToOpen's) never takes it
   std::vector<void*> doors;  // the closet doors the game's own pick could have returned
   for (const Hiding& h : g.places) {
     if (!h.closet || !api::alive(h.object.get())) continue;

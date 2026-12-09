@@ -1,7 +1,8 @@
 #pragma once
 
 // The ghost's door, light and prop chances, through the game API: the interaction after a pulse
-// (GhostActivity.PulseInteraction) rolls the door and light chances itself and then runs the prop chance
+// (GhostActivity.PulseInteraction) runs the door and light chances (in its own body on some builds, as methods of
+// their own such as GhostActivity.InteractWithARandomDoor on others) and then the prop chance
 // (GhostActivity.InteractWithARandomProp), which draws its own roll before anything else in it. Each roll is a
 // draw of Random.RandomRangeInt(0, 100) (roll.h Chance), and inside an aimed interaction it is answered 0, so
 // the chain takes the aimed object whatever the type's chance (actions.cpp charges the interaction's cost

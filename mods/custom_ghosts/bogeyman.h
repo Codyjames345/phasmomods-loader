@@ -21,7 +21,7 @@ void tick(void* ghost, int type, bool steered);
 // It stands in an open room now (its speed falls there).
 bool in_open_room();
 // Its idle door interaction, its AI's or a ghost player's aimed one (the same door chance), once the game's
-// own pick has found a door (restraint.cpp, GhostActivity.GetDoorToOpen, bogeyman_rule.h
+// own pick has found a door (restraint.cpp, GhostActivity.InteractWithARandomDoor, bogeyman_rule.h
 // bogeyman_turns_door): 3 in 4 times, a closet door its door sensor (GhostActivity.interactionSensor, the one
 // the game's pick reads) detects now, at random and never a main door, as the game's pick; null when it
 // detects none or the roll fails (bogeyman_rule.h bogeyman_closet_door), and the game's own pick stands.
