@@ -158,9 +158,10 @@ with; a ray or overlap query of the game's whose mask includes that layer can st
   documentation says to do. The Squatter does it for every move of its root over `kFrameJumpMetres`
   (`mods/custom_ghosts/squatter_fall.h`).
 - **Give a worn cloth a little room, and it survives its body being a ragdoll.** Points carried at ragdoll speed take
-  whatever room they are given, so a vertex with a metre of it lets the cloth spread across the room. A few centimetres
-  keeps it on the body through a fall with no special case: the Squatter's sheet has `kHemSway` (0.12 m) at the hem and
-  nothing over the head, and that is all the freedom it ever gets. Pinning every vertex instead (`Cloth.set_coefficients`
+  whatever room they are given, so a vertex with a metre of it lets the cloth spread across the room. A limited room
+  keeps it on the body through a fall with no special case: the Squatter's sheet has `kHemSway` at the hem and nothing
+  over the head, and that is all the freedom it ever gets. At 0.12 m it held through every fall but looked fixed to the
+  body; it is 0.35 m now, so the sheet swings, and how that holds through a fall is still to be seen in game. Pinning every vertex instead (`Cloth.set_coefficients`
   with a maxDistance of 0 for every one) for the length of a fall holds it too, but reads as the cloth frozen against the
   body, and the user reported one large frame as it let go again, so the Squatter stopped doing it.
 - **Cloth is optional in the map.** Its Unity module could leave a later game build, so call

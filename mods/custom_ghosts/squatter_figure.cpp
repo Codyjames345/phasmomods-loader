@@ -38,8 +38,10 @@ constexpr float kHeadCentreAboveBone = 0.09f;  // the head sphere's centre above
 // creased like paper, so the cloth is back to these, Unity's own for the rest. Unity adds a virtual particle in every
 // triangle of the cloth, which for a sheet of this many triangles is as many particles again to simulate; its colliders
 // are now long capsules rather than a line of spheres, which presses the sheet smoothly by itself, so they are off
-// (user, 2026-11-10: getting up lagged badly). Starting values, judged with the user in game.
-const api::ClothSettings kCloth{true, 0.5f, 1.0f, 0.4f, {}, {}, false};
+// (user, 2026-11-10: getting up lagged badly). Its damping was 0.4, which with the hem's short sway killed every swing
+// (user, 2026-12-10: the sheet does not flow); 0.1 lets the sheet swing on after the body stops, the bending staying
+// stiff for its thickness. Starting values, judged with the user in game.
+const api::ClothSettings kCloth{true, 0.5f, 1.0f, 0.1f, {}, {}, false};
 // The sheet material's smoothness: matte (user, 2026-11-10).
 constexpr float kSheetSmoothness = 0.0f;
 // What the sheet rests on besides the head, about the body's own size there with no padding, so it drapes over the body

@@ -183,8 +183,10 @@ inline float cap_distance(const SheetShape& s) { return s.headRadius * std::numb
 // How worn cloth is set up in games (Unity's Cloth maxDistance, Unreal's painted max distance, the Polygon Treehouse
 // poncho): each point may move only a little from where the body carries it, nothing where it is worn and more toward
 // the hem, so the cloth keeps its shape and only sways. Starting values, judged with the user in game.
-// A bedsheet hangs heavier than a thin cloth (user, 2026-11-09: thicker and stiffer), so its hem sways less.
-inline constexpr float kHemSway = 0.12f;  // how far the hem may move from where the body carries it, metres
+// A bedsheet hangs heavier than a thin cloth (user, 2026-11-09: thicker and stiffer), so its hem swayed only 0.12 m,
+// which held the sheet to the body as if it were part of it (user, 2026-12-10: it does not flow, it seems rigidly
+// attached). The hem now swings well clear of the legs, which press it out where they go.
+inline constexpr float kHemSway = 0.35f;  // how far the hem may move from where the body carries it, metres
 inline constexpr float kBackstop = 0.05f;  // how far a point may sink behind where the body carries it, metres
 
 /** How far a point `distance` from the centre may sway: 0 within the pin, growing evenly to kHemSway at `far`. */
