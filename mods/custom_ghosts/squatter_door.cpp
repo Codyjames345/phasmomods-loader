@@ -71,22 +71,6 @@ float leaf_now(void* d) {
   return leaf_angle(euler, phasmo::HingeDoor::hingeAxis.get(d), phasmo::Axis::X(), phasmo::Axis::Z());
 }
 
-/** Which way `d`'s leaf turns as it opens, read from its hinge's joint (hinge_sides); unknown without a live joint. */
-HingeSides sides_of(void* d) {
-  const auto joint = phasmo::HingeDoor::joint.get(d);
-  if (!joint || !api::alive(joint.raw())) return {};
-  const int32_t axis = phasmo::HingeDoor::hingeAxis.get(d);
-  const int hinge = axis == phasmo::Axis::X() ? 0 : axis == phasmo::Axis::Z() ? 2 : 1;
-  bool mirrored = false;
-  if (const auto parent = phasmo::Transform::get_parent(leaf_transform(d))) {
-    const phasmo::Vector3 scale = phasmo::Transform::get_lossyScale(parent);
-    mirrored = scale.x * scale.y * scale.z < 0.0f;
-  }
-  return hinge_sides(phasmo::Joint::get_axis(joint), hinge,
-                     phasmo::ConfigurableJoint::get_lowAngularXLimit(joint).limit,
-                     phasmo::ConfigurableJoint::get_highAngularXLimit(joint).limit, mirrored);
-}
-
 /**
  * Opens `d` as the game's ghost moves it, to the side its joint lets its leaf turn to (open_angle): by its animated turn
  * (HingeDoor.SwingDoor, over kSwingSeconds), or, for a door the game moves by force (Door.useForceInsteadOfAnimations),
@@ -99,7 +83,7 @@ HingeSides sides_of(void* d) {
 void open_now(void* d) {
   const float closed = phasmo::Door::closedAngle.get(d), game = phasmo::HingeDoor::openAngle.get(d);
   if (phasmo::Door::useForceInsteadOfAnimations.get(d)) {
-    const int push = sides_of(d).push;
+    const int push = hinge::sides_of(d).push;
     const int awake = (phasmo::HingeDoor::openAngleReversed.get(d) ? -1 : 1) * (delta_angle(closed, game) >= 0 ? 1 : -1);
     const bool turnRound = push != 0 && push != awake;
     phasmo::HingeDoor::OpenDoor(d, turnRound, kPushStrength, false);
@@ -351,11 +335,6 @@ bool lets_through(void* d) {
   return reads_shut(gap_degrees(leaf_now(d), open_angle(d)));  // as far open as it swings
 }
 
-float open_angle(void* d) {
-  const float closed = phasmo::Door::closedAngle.get(d), game = phasmo::HingeDoor::openAngle.get(d);
-  const int side = sides_of(d).angle;
-  return side == 0 ? game : closed + side * std::fabs(delta_angle(closed, game));
-}
 
 std::optional<Leaf> leaf_of(void* d) {
   if (!d || !api::alive(d) || !phasmo::HingeDoor::type.is(d)) return std::nullopt;

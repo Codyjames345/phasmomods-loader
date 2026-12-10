@@ -101,8 +101,9 @@ picks one up runs `Key.GrabbedKey` on their own client, which adds the key's `Ke
   `Door.locked` true, the body's constraints `Rigidbody.kFreezeAll` (`Rigidbody.set_constraints`), then
   `Door.CheckOcclusionPortal`. An interior door locked this way still opens to a player's first try ("A player's try
   at a locked door", step 2), so to keep it locked set its `Door.kind` to `DoorKind.PermanentLock` as well: a try
-  then rattles it. Custom Ghosts' Asterion does all of this for a door it breaks open, after swinging the leaf to
-  `HingeDoor.openAngle`, with the host naming the door to each client by its ViewID.
+  then rattles it. Custom Ghosts' Asterion does all of this for a door it breaks open, after swinging the leaf fully
+  open on the side its joint allows ("Which side a hinge opens to"), with the host naming the door to each client by
+  its ViewID.
 - The door code tests a door's kind only for None and Main. A locked door of any other kind is still pushed by a
   hunt that passes through it, and still picked by ghost events (`GhostActivity.GetDoorToOpen` skips only the
   exits); not seen in the game yet.
@@ -258,9 +259,10 @@ its edge:
 
 So: take the limit as Awake does, the side a push opens to is the opposite sign of that limit, times the sign of the
 joint's axis on the hinge axis; the side the local angle opens to is that, turned round under a mirrored parent. Custom
-Ghosts' Squatter (`hinge_sides` in `mods/custom_ghosts/squatter_door.h`) opens a door that way: as far from shut as
-`HingeDoor.openAngle` lies, on the joint's side, with `SwingDoor`'s fraction below 0 when that is the other side, and
-the game's open angle when the joint's axis lies across the hinge or it has no limit.
+Ghosts' Squatter and Asterion (`hinge_sides` and `open_angle` in `mods/custom_ghosts/hinge.h`) open a door that way: as
+far from shut as `HingeDoor.openAngle` lies, on the joint's side, and the game's open angle when the joint's axis lies
+across the hinge or it has no limit. The Squatter swings it with `SwingDoor`'s fraction below 0 when that is the other
+side.
 
 The contract-start opener:
 

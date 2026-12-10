@@ -45,6 +45,7 @@ constexpr int32_t kDoorLocked = 0x08, kDoorKind = 0x0C;  // Door.locked and Door
 constexpr int32_t kDoorBody = 0x10;                      // Door.body
 constexpr int32_t kDoorCreak = 0x18;                     // Door.loopSource (none here)
 constexpr int32_t kDoorAxis = 0x1C, kDoorOpen = 0x20;    // HingeDoor.hingeAxis and openAngle
+constexpr int32_t kDoorShut = 0x24, kDoorJoint = 0x28;   // Door.closedAngle and HingeDoor.joint (none unless hung)
 constexpr int32_t kBodyKinematic = 0x08, kBodyConstraints = 0x0C;
 // Made-up numbers for DoorKind's None, Main and PermanentLock, and Axis's X and Z: the code reads them from the
 // map, so none is the game's.
@@ -67,6 +68,14 @@ void fake_set_constraints(void* b, int32_t flags, const void*) { at<int32_t>(*st
 void fake_still(void* b, const Vector3*, const void*) {}  // Rigidbody.set_velocity / set_angularVelocity
 void fake_portal(void* d, const void*) { ++g_portals; }
 void* fake_name(void* d, const void*) { return pm::api::make_string("bedroom door"); }
+// The hinge's ConfigurableJoint, which alone decides the side the leaf can turn to (hinge.h).
+Obj g_joint;
+Vector3 g_jointAxis{};
+float g_jointLow = 0, g_jointHigh = 0;
+Vector3 fake_joint_axis(void*, const void*) { return g_jointAxis; }
+phasmo::SoftJointLimit fake_low(void*, const void*) { return {g_jointLow, 0, 0}; }
+phasmo::SoftJointLimit fake_high(void*, const void*) { return {g_jointHigh, 0, 0}; }
+void* fake_no_parent(void*, const void*) { return nullptr; }
 
 // One contract with one ordinary hinged door, unbroken, its body free.
 void start() {
@@ -93,6 +102,14 @@ void start() {
   fake::field(map::Door_loopSource, kDoorCreak);
   fake::field(map::HingeDoor_hingeAxis, kDoorAxis);
   fake::field(map::HingeDoor_openAngle, kDoorOpen);
+  at<float>(g_door, kDoorShut) = 0.0f;
+  at<void*>(g_door, kDoorJoint) = nullptr;
+  fake::field(map::Door_closedAngle, kDoorShut);
+  fake::field(map::HingeDoor_joint, kDoorJoint);
+  fake::method(map::Joint_get_axis, reinterpret_cast<void*>(&fake_joint_axis));
+  fake::method(map::ConfigurableJoint_get_lowAngularXLimit, reinterpret_cast<void*>(&fake_low));
+  fake::method(map::ConfigurableJoint_get_highAngularXLimit, reinterpret_cast<void*>(&fake_high));
+  fake::method(map::Transform_get_parent, reinterpret_cast<void*>(&fake_no_parent));
   fake::method(map::Component_get_transform, reinterpret_cast<void*>(&fake_own_transform));
   fake::method(map::Transform_get_localEulerAngles, reinterpret_cast<void*>(&fake_euler));
   fake::method(map::Transform_set_localEulerAngles, reinterpret_cast<void*>(&fake_set_euler));
@@ -137,6 +154,25 @@ void a_retype_mends_a_door_locked_open() {
   CHECK(g_euler[&g_body].x == 90.0f);  // left open where it stands
   asterion::tick_doors(kTempest);      // let go once: nothing left to mend
   CHECK(g_portals == 2);
+  asterion::reset();
+}
+
+// A door whose game open angle (HingeDoor.openAngle) lies on the side its hinge joint does not let the leaf turn to
+// breaks open to the joint's side instead, as far: locked on the other side, the joint would pull it shut the moment a
+// re-type gave the body back (sdk/systems/doors.md, "Which side a hinge opens to"; the Squatter's door of 2026-12-10).
+void a_door_breaks_open_to_the_side_its_joint_allows() {
+  start();
+  at<void*>(g_door, kDoorJoint) = &g_joint;
+  g_jointAxis = {1, 0, 0};  // hinged on x, as the door here
+  g_jointLow = 0;
+  g_jointHigh = 90;  // lets the leaf turn only by a negative angle
+  asterion::break_open(&g_door);
+  g_now += 400;
+  asterion::tick_doors(kAsterion);
+  CHECK(at<bool>(g_door, kDoorLocked));
+  CHECK(g_euler[&g_body].x == -90.0f);  // the joint's side, as far as the game's open angle
+  asterion::tick_doors(kTempest);
+  CHECK(g_euler[&g_body].x == -90.0f);  // given back open where the joint holds it
   asterion::reset();
 }
 
@@ -188,6 +224,7 @@ void a_new_level_needs_no_mending() {
 int main() {
   a_retype_mends_a_door_locked_open();
   a_retype_mends_a_door_still_swinging();
+  a_door_breaks_open_to_the_side_its_joint_allows();
   a_door_broken_locked_goes_back_locked();
   a_new_level_needs_no_mending();
   pm::fake::reset();

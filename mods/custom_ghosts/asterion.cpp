@@ -18,6 +18,7 @@
 #include "game.h"
 #include "ghosts.h"
 #include "held.h"
+#include "hinge.h"
 #include "log.h"
 #include "net.h"
 #include "runtime.h"
@@ -43,7 +44,7 @@ struct Swing {
   api::Held door;
   api::Held leaf;
   api::Held body;
-  float from = 0, to = 0;  // its angle as it broke, and its open angle (HingeDoor.openAngle)
+  float from = 0, to = 0;  // its angle as it broke, and the angle it opens to (hinge::open_angle)
   ULONGLONG start = 0;
   bool locked = false;
   // The door's own state before the break, kept so a re-type can give it back (mend).
@@ -98,8 +99,9 @@ void scan() {
 }
 
 /**
- * This client breaks `door` open: its leaf starts its swing to the open angle, made kinematic so physics
- * does not fight it. The moment it is fully open it is locked there (tick_doors, asterion_locks). A door
+ * This client breaks `door` open: its leaf starts its swing to the angle it opens to, on the side its hinge
+ * joint lets it turn (hinge::open_angle; HingeDoor.openAngle lies on the other side on some doors, and a
+ * leaf there is pulled shut once a re-type frees its body), made kinematic so physics does not fight it. The moment it is fully open it is locked there (tick_doors, asterion_locks). A door
  * already broken is left.
  */
 void break_open(void* door) {
@@ -112,7 +114,7 @@ void break_open(void* door) {
   s.body = body;
   s.leaf = phasmo::Component::get_transform(body);
   s.from = leaf_angle(door, s.leaf);
-  s.to = phasmo::HingeDoor::openAngle.get(door);
+  s.to = hinge::open_angle(door);
   s.start = GetTickCount64();
   // Keep what the break and lock_open will change, so the door can go back to the game's own state if
   // the type changes away mid-contract (tick_doors, mend).

@@ -6,8 +6,8 @@
 // The Asterion (asterion_rule.h) in the game. The host tracks each hinged door but the front door
 // through its hunts. It never closes a door; a closed door in its way stops it while it batters it (the
 // game's door slam noise, every client), then the door breaks: the host names the leaf, and a double
-// door's other leaf, to every client, and each client swings them fully open (HingeDoor.openAngle) and
-// locks them there as the game's lock does (sdk/systems/doors.md). Main thread.
+// door's other leaf, to every client, and each client swings them fully open, on the side the hinge's joint
+// allows (hinge::open_angle), and locks them there as the game's lock does (sdk/systems/doors.md). Main thread.
 namespace pm::custom::asterion {
 
 bool resolve();

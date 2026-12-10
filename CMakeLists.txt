@@ -177,6 +177,7 @@ add_library(CustomGhosts SHARED
   mods/custom_ghosts/squatter_figure.cpp
   mods/custom_ghosts/squatter_ragdoll.cpp
   mods/custom_ghosts/squatter_door.cpp
+  mods/custom_ghosts/hinge.cpp
   mods/custom_ghosts/apparition.cpp
   mods/custom_ghosts/hydra.cpp
   mods/custom_ghosts/sensor_copy.cpp
@@ -362,7 +363,7 @@ target_include_directories(mods_panel_test BEFORE PRIVATE sdk/api sdk/map sdk/fa
 pm_test(custom_ghosts sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
   sdk/runtime/content_acting.cpp mods/custom_ghosts/gremlin.cpp mods/custom_ghosts/hunt.cpp mods/custom_ghosts/squatter.cpp
   mods/custom_ghosts/squatter_figure.cpp mods/custom_ghosts/squatter_ragdoll.cpp mods/custom_ghosts/squatter_door.cpp
-  mods/custom_ghosts/sensor_copy.cpp
+  mods/custom_ghosts/hinge.cpp mods/custom_ghosts/sensor_copy.cpp
   mods/custom_ghosts/ghost_sight.cpp mods/custom_ghosts/squatter_voice.cpp mods/custom_ghosts/sound.cpp)
 target_compile_definitions(custom_ghosts_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(custom_ghosts_test PRIVATE pmmod)
@@ -376,7 +377,7 @@ pm_test(squatter mods/custom_ghosts/squatter_voice.cpp mods/custom_ghosts/sound.
 target_compile_definitions(squatter_test PRIVATE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # Before the mods' folders, as for content_difficulty_test below.
 target_include_directories(squatter_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
-pm_test(squatter_door mods/custom_ghosts/squatter_door.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
+pm_test(squatter_door mods/custom_ghosts/squatter_door.cpp mods/custom_ghosts/hinge.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp
   sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp
   core/log.cpp)
 # Before the mods' folders, as for content_difficulty_test below.
@@ -388,8 +389,8 @@ pm_test(squatter_ragdoll mods/custom_ghosts/squatter_ragdoll.cpp sdk/api/game_ap
 target_include_directories(squatter_ragdoll_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 # The Asterion's broken doors and what a re-type gives back (mods/custom_ghosts/asterion.cpp). Its source is
 # not listed: the test includes it, so its clock can be the test's.
-pm_test(asterion sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp
-  sdk/runtime/content_acting.cpp)
+pm_test(asterion mods/custom_ghosts/hinge.cpp sdk/fake/fake_game.cpp sdk/runtime/scene_facts.cpp
+  sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
 target_link_libraries(asterion_test PRIVATE pmmod)
 target_include_directories(asterion_test BEFORE PRIVATE sdk/api sdk/map sdk/fake sdk/runtime)
 # The Tempest's model and what a re-type gives back (mods/custom_ghosts/tempest.cpp). Its source is not
