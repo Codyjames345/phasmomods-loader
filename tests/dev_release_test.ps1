@@ -74,6 +74,11 @@ $checks = [regex]::Matches($workflow, "6993CE645E53192CEC592EE23186200B574AC4C59
 Assert-That ($downloads -eq 2 -and $checks -eq 2) 'each ccache download is checked against the pinned hash'
 $build = Get-Content -LiteralPath (Join-Path $project 'build.ps1') -Raw
 Assert-That ($build -match 'CMAKE_CXX_COMPILER_LAUNCHER=\$launcher' -and $build -match '\$env:PM_CCACHE') 'build.ps1 compiles through ccache only when PM_CCACHE names it'
+# A development job writes its build number into VERSION, so a compile that sees PM_SUITE_VERSION differs on every
+# run and never hits the cache. Only the files that read the version get it, not every file of their targets.
+$cmake = Get-Content -LiteralPath (Join-Path $project 'CMakeLists.txt') -Raw
+Assert-That ($cmake -notmatch 'target_compile_definitions\([^)]*PM_SUITE_VERSION') 'no whole target compiles with the version, so a new build number leaves the rest of it cached'
+Assert-That ($cmake -match 'set_property\(SOURCE [^)]*PROPERTY COMPILE_DEFINITIONS [^)]*PM_SUITE_VERSION') 'the files that read the version get it as a property of their own'
 Write-Host 'CI compiles through a kept cache, and a release from source alone.'
 
 Write-Host 'Development build tests passed.'

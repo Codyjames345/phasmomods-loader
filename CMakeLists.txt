@@ -4,6 +4,10 @@ project(PhasmoMods LANGUAGES C CXX RC)
 # The suite version: one line in VERSION, compiled into the launcher and the host.
 file(STRINGS VERSION PM_SUITE_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+# Only the files that read it get it: a development build writes its number into VERSION, and a define on a whole
+# target would change every one of its compiles on each build, so none would come from the compile cache.
+set_property(SOURCE host/main.cpp tools/launcher.cpp tests/launcher_test.cpp tests/update_test.cpp tests/startup_test.cpp
+  APPEND PROPERTY COMPILE_DEFINITIONS PM_SUITE_VERSION="${PM_SUITE_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -117,7 +121,7 @@ target_include_directories(ModHost PRIVATE host sdk/map sdk/runtime third_party/
 target_link_libraries(ModHost PRIVATE pmcore pmsdk_resolver pmicall pmstubs minhook bcrypt)
 pm_options(ModHost)
 # PM_HOST: host-only parts of the game API (pm::api::host_only), which mods never see.
-target_compile_definitions(ModHost PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
+target_compile_definitions(ModHost PRIVATE PM_HOST)
 
 # Mods. Each is one DLL with a manifest.json beside it in the release (tools/payload.psd1).
 add_library(PlayableGhost SHARED
@@ -263,7 +267,7 @@ target_link_libraries(ModLauncher PRIVATE pmloader velopack user32 shell32 gdi32
 target_link_options(ModLauncher PRIVATE "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")
 set_target_properties(ModLauncher PROPERTIES OUTPUT_NAME "PhasmoMods Loader")
 pm_options(ModLauncher)
-target_compile_definitions(ModLauncher PRIVATE UNICODE _UNICODE PM_SUITE_VERSION="${PM_SUITE_VERSION}")
+target_compile_definitions(ModLauncher PRIVATE UNICODE _UNICODE)
 add_custom_command(TARGET ModLauncher POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:velopack> $<TARGET_FILE_DIR:ModLauncher>)
 
@@ -290,7 +294,7 @@ pm_test(dev_menu)
 target_include_directories(dev_menu_test PRIVATE mods/dev_menu)
 pm_test(startup)
 target_include_directories(startup_test PRIVATE third_party/minhook/include sdk/api sdk/resolver sdk/runtime)
-target_compile_definitions(startup_test PRIVATE PM_HOST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
+target_compile_definitions(startup_test PRIVATE PM_HOST)
 target_include_directories(startup_test PRIVATE sdk/map)
 pm_test(build_check)
 target_link_libraries(build_check_test PRIVATE bcrypt)
@@ -299,10 +303,10 @@ pm_test(assets sdk/api/assets.cpp)
 target_compile_definitions(inject_test PRIVATE UNICODE _UNICODE)
 pm_test(update tools/update.cpp tools/launcher.cpp host/mod_deps.cpp)
 target_link_libraries(update_test PRIVATE pmloader user32 shell32)
-target_compile_definitions(update_test PRIVATE UNICODE _UNICODE PM_LAUNCHER_TEST PM_SUITE_VERSION="${PM_SUITE_VERSION}")
+target_compile_definitions(update_test PRIVATE UNICODE _UNICODE PM_LAUNCHER_TEST)
 pm_test(launcher host/mod_deps.cpp)
 target_link_libraries(launcher_test PRIVATE user32 shell32)
-target_compile_definitions(launcher_test PRIVATE UNICODE _UNICODE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}" PM_SUITE_VERSION="${PM_SUITE_VERSION}")
+target_compile_definitions(launcher_test PRIVATE UNICODE _UNICODE PM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 pm_test(lobby mods/playable_ghost/session.cpp sdk/api/game_api.cpp sdk/api/runtime.cpp sdk/fake/fake_game.cpp
   sdk/runtime/scene_facts.cpp sdk/runtime/content_registry.cpp sdk/runtime/content_acting.cpp)
 # Before the mods' folders, as for content_difficulty_test below.
