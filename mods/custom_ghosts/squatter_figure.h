@@ -151,6 +151,18 @@ struct StateTravel {
 inline constexpr StateTravel kClipTravel[] = {{"Duck_A", 1.28f},  {"Duck_B", 1.18f}, {"Weave_A", 1.28f},
                                               {"Weave_B", 1.28f}, {"Roll_A", 5.52f}, {"Roll_B", 4.28f}};
 
+// How long each door clip stands at the door before it walks on through, seconds, read from the user's Mixamo files
+// (2026-12-10): the last moment before the walk through that the hips move slower than 0.2 m/s, as they set off. The
+// clip is played until then and the chase's own move takes it through (door_pause_ms).
+inline constexpr StateClip kDoorStands[] = {{"OpenDoorOutwards", 1.55f}, {"OpenDoorInwards", 3.03f}};
+
+/** How long door clip `state` stands at the door, seconds; 0 for a state the table does not name. */
+inline float door_stand_of(const char* state) {
+  for (const StateClip& c : kDoorStands)
+    if (state && std::string_view(c.state) == state) return c.seconds;
+  return 0.0f;
+}
+
 /** How far `state`'s clip carries the body, metres; 0 for a state the table does not name. */
 inline float travel_of(const char* state) {
   for (const StateTravel& t : kClipTravel)

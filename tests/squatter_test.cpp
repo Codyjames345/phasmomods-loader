@@ -1633,6 +1633,7 @@ int main() {
   stuck_for_a_while_is_a_bump();
   search_points_stay_near_the_last_place();
   the_door_clip_follows_the_side();
+  a_door_clip_holds_it_until_it_walks_through();
   a_fall_stops_it_where_it_stands();
   walking_and_running_keep_pace_with_the_ground();
   its_head_turns_to_the_player_it_is_after();

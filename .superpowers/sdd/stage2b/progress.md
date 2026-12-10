@@ -1483,3 +1483,17 @@ could not physically open it the direction the squatter was trying to open it".
 - Not done: Asterion swings broken doors fully open to HingeDoor.openAngle too (asterion.cpp), the same wrong side on
   such doors; and LevelControllerOpenDoor's note blames nothing specific for the 2026-11-09 failure, only "likeliest".
 SMOKE: smoke list line "(2026-12-10) Every door it opens swings the way a player can push it".
+
+## 2026-12-10: the Asterion's broken doors and the Squatter's door clips
+
+- Asterion: break_open swung a broken door to HingeDoor.openAngle, the wrong side on doors whose joint disagrees with
+  Awake's flags (see the entry above). The hinge rule moved from squatter_door to mods/custom_ghosts/hinge.h/.cpp
+  (hinge_sides, sides_of, open_angle) and the Asterion's swing now ends at hinge::open_angle. Test:
+  asterion_test a_door_breaks_open_to_the_side_its_joint_allows (axis +x, limits [0, 90]: -90), red, then green.
+- Squatter door clips: the 900 ms kDoorPauseMs ended the act before the hand had drawn the door back (pull) or the arm
+  had pushed it (push). From the user's Mixamo files the hips stand at the door until 1.55 s (Open Door Outwards) and
+  3.03 s (Opening Door Inwards), then the clip walks 2.2 m / 1.8 m on through with root motion while the agent still
+  waits. The act now holds for that stand (kDoorStands, door_pause_ms) and the chase's move takes it through.
+  kDoorPauseMs is gone. Test: squatter_test a_door_clip_holds_it_until_it_walks_through, red by compile, green.
+- validate.ps1 passed, 118 tests. No map change, so no gamecheck run.
+SMOKE: two lines (2026-12-10) for the door clips and the Asterion's broken doors.

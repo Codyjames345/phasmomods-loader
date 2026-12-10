@@ -55,8 +55,6 @@ inline constexpr float kSearchPace = 0.6f;
 inline constexpr uint64_t kBumpPauseMs = 1200;
 // At a hiding place it bangs on the door this often.
 inline constexpr uint64_t kBangGapMs = 1600;
-// Opening a door, and getting up, stop it this long.
-inline constexpr uint64_t kDoorPauseMs = 900;
 // How long it waits at a door it pushed for the gap to open wide enough to pass (user, 2026-11-09: it never passes
 // through doors). A starting value.
 inline constexpr uint64_t kPassWaitMs = 3000;
@@ -294,6 +292,15 @@ inline Point search_point(Point last, uint32_t roll) {
  * that goes away (Opening Door Inwards: the arm pushes out ahead). Read from the user's Mixamo files, 2026-12-10.
  */
 inline Act door_act(bool swingsToward) { return swingsToward ? Act::OpenDoorOutwards : Act::OpenDoorInwards; }
+
+/**
+ * How long door clip `a` stops it at the door, milliseconds: the clip's stand (kDoorStands), as it reaches for the door
+ * and opens it, up to where the clip would walk on through. The chase's own move takes it through from there, so the
+ * figure never walks ahead of a body that still waits for the gap. 0 for an act that is not a door clip.
+ */
+inline uint64_t door_pause_ms(Act a) {
+  return static_cast<uint64_t>(std::lround(door_stand_of(state_of(a)) * 1000.0f));
+}
 
 /**
  * Whether the Squatter at `ghost`, moving at `velocity` (metres a second), walks into the door at `door`: it moves, at

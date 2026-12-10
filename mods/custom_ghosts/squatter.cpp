@@ -734,8 +734,9 @@ std::optional<Point> thrown_knock(Point chest, float dt) {
 }
 
 // The master's doors (user, 2026-11-09: it never passes through a door): at a door it walks into whose gap is too narrow
-// to pass, it stops, plays the opening-door clip for the way the leaf swings (door_act) and swings the door open with the
-// game's own HingeDoor.SwingDoor, then waits until the gap fits or kPassWaitMs passes. True while it waits there.
+// to pass, it stops, plays the opening-door clip for the way the leaf swings (door_act) through the clip's stand at the
+// door (door_pause_ms) and swings the door open with the game's own HingeDoor.SwingDoor, then waits until the gap fits
+// or kPassWaitMs passes. True while it waits there.
 bool hold_at_doors(void* agent, Point ghostAt, uint64_t t) {
   Chase& c = g.chase;
   if (c.passing) {
@@ -753,7 +754,10 @@ bool hold_at_doors(void* agent, Point ghostAt, uint64_t t) {
       o = door::open_quietly(d, t);
     }
   }
-  if (o == door::Opening::Opened && c.openingToward) act(door_act(*c.openingToward), kDoorPauseMs, t);
+  if (o == door::Opening::Opened && c.openingToward) {
+    const Act a = door_act(*c.openingToward);
+    act(a, door_pause_ms(a), t);
+  }
   if (o != door::Opening::Waiting) c.openingToward.reset();
   if (o == door::Opening::Refused) c.passing = nullptr;  // nothing it may open: the game's own way
   return static_cast<bool>(c.passing);

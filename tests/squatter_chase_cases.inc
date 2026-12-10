@@ -214,6 +214,18 @@ void the_door_clip_follows_the_side() {
 }
 
 // It only reaches a door within kDoorReach of its feet, on the flat.
+// A door clip holds it at the door while it opens the door, its whole stand before the clip walks on through, and lets
+// the chase take over from there: the clip's own walk through would carry the figure ahead of a body still waiting at
+// the door. Read from the user's Mixamo files (2026-12-10): the hips stand until they set off at 1.55 s in Open Door
+// Outwards and 3.03 s in Opening Door Inwards (the 900 ms it held before cut the pull and the push short).
+void a_door_clip_holds_it_until_it_walks_through() {
+  CHECK(door_pause_ms(Act::OpenDoorOutwards) == 1550);
+  CHECK(door_pause_ms(Act::OpenDoorInwards) == 3030);
+  for (const Act a : {Act::OpenDoorOutwards, Act::OpenDoorInwards})
+    CHECK(door_pause_ms(a) < static_cast<uint64_t>(seconds_of(state_of(a)) * 1000.0f));
+  CHECK(door_pause_ms(Act::Kick) == 0);  // not a door clip
+}
+
 void a_door_is_reached_within_reach() {
   CHECK(at_door({0, 0, 0}, {kDoorReach - 0.1f, 0.5f, 0}));
   CHECK(!at_door({0, 0, 0}, {kDoorReach + 0.1f, 0, 0}));
@@ -422,7 +434,7 @@ void it_opens_only_the_door_it_walks_into() {
 void the_chase_tunables_are_sane() {
   CHECK(kSearchPace > 0.0f && kSearchPace < 1.0f);
   CHECK(kBumpPauseMs > 0 && kClumsyGapMs > 0 && kSenseMs > 0 && kDiveMin < kDiveMax);
-  CHECK(kBangGapMs > 0 && kDoorPauseMs > 0 && kGetUpMs > 0 && kSightMs > 0 && kShownResendMs > 0);
+  CHECK(kBangGapMs > 0 && kGetUpMs > 0 && kSightMs > 0 && kShownResendMs > 0);
 }
 
 // A roll, a jump, a trip, a duck or a weave carries the figure by its clip the way the figure faces, so one begins only
