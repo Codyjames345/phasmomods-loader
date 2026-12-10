@@ -20,6 +20,7 @@ struct Result {
   const EntryDesc* desc = nullptr;
   Status status = Status::Missing;
   std::string detail;                   // why it is not Resolved, or what changed
+  std::string blockedBy;                // a Blocked entry's first dependency that did not resolve (its key)
   std::vector<std::string> candidates;  // the candidates of an Ambiguous entry, readable
   int type = -1;    // the type, or a member's owner type, as an index into GameModel::types
   int member = -1;  // index into the owner's fields (Field, EnumValue) or methods (Method)
@@ -53,6 +54,9 @@ struct Result {
 struct Resolution {
   std::vector<Result> results;  // one per entry, in the order the entries were given
   const Result* find(std::string_view key) const;
+  // What keeps the entry `key` from resolving: down its chain of blockedBy, the first entry that is not Blocked. The
+  // entry itself when it is not Blocked; null for a key not in the map, or a chain that leaves it or loops.
+  const Result* root_of(std::string_view key) const;
   // Every entry not marked kOptional resolved.
   bool required_resolved() const;
 };

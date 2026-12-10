@@ -119,15 +119,21 @@ void refresh(bool canChange) {
   if (!g.note.empty()) status = g.note + "\n" + status;
   std::string shown = status + (canChange ? '+' : '-');
   std::vector<std::string> texts;  // each mod's description, which an Apply can change
+  std::vector<bool> on, off;       // each row's tick, and whether the last start left its mod off
   for (size_t i = 0; i < all.size(); ++i) {
-    shown += modlist::enabled(g.pending, all[i].manifest.id) ? '1' : '0';
+    // A mod the last start left off shows as off, unticked and locked, with why in its description, however it was
+    // chosen: it does not run. Its choice stays, so it runs again on a build that can run it (read_pending).
+    off.push_back(!mods::off_reason(all[i].manifest.id).empty());
+    on.push_back(modlist::enabled(g.pending, all[i].manifest.id) && !off.back());
+    shown += on.back() ? '1' : off.back() ? 'x' : '0';
     texts.push_back(row_text(all[i].manifest));
     shown += texts.back() + '\n';
   }
   if (shown == g.shown) return;
   g.shown = shown;
   for (size_t i = 0; i < all.size() && i < g.panel.rows.size(); ++i) {
-    menu_panel::set_row_checked(g.panel, i, modlist::enabled(g.pending, all[i].manifest.id));
+    menu_panel::set_row_locked(g.panel, i, off[i]);
+    menu_panel::set_row_checked(g.panel, i, on[i]);
     menu_panel::set_text(g.panel.rows[i].description.get(), texts[i]);
   }
   menu_panel::set_rows_interactable(g.panel, canChange);  // the game greys a checkbox it does not let you click

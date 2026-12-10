@@ -115,6 +115,22 @@ void mod_with_unresolved_requirement_stays_off(const fs::path& data) {
   pm::mods::start(&api, {"fake-mod"}, tracked);
   CHECK(pm::mods::started_ids() == std::vector<std::string>{"fake-mod"});
   pm::mods::stop_all();
+
+  // An entry it needs is only blocked by another that is missing: the row names the missing one, and the log says what
+  // kept each from resolving, so the player sees the real cause and not the entries that waited on it.
+  g_resolved = {"Camera"};
+  g_lines.clear();
+  pm::mods::Group rooted;
+  rooted.missing_root = [](const char* key, std::string& detail) {
+    if (std::string(key) != "GhostAI.UnAppear") return std::string();
+    detail = "no method of shape void() in GhostAI";
+    return std::string("GhostAI.Gate");
+  };
+  pm::mods::start(&api, {"fake-mod"}, rooted);
+  CHECK(pm::mods::started_ids().empty());
+  CHECK(logged("mods: fake-mod stays off: it needs game entries this game build lacks (GhostAI.UnAppear), because "
+               "GhostAI.Gate did not resolve (no method of shape void() in GhostAI)"));
+  CHECK(pm::mods::off_reason("fake-mod") == "Needs GhostAI.Gate, which this game version lacks");
   pm::log::set_sink(nullptr, nullptr);
 }
 

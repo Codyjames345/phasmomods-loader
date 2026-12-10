@@ -113,6 +113,10 @@ struct Group {
   // For a mod whose manifest says it cheats, before its pmmod_start: whether it may start, the cheat guard having made the
   // run a cheat run (host/cheat_guard.h). Null, or false, keeps it off: no cheat mod runs where progress cannot be kept off.
   bool (*cheats)(const std::string& id) = nullptr;
+  // For a game entry a mod needs that did not resolve: the entry that keeps it from resolving, when that is another (the
+  // entry it waits on, down the chain, that did not resolve itself), with that entry's reason in `detail`; empty when the
+  // entry is its own cause or is not known. The mod's row and log then name the real cause.
+  std::string (*missing_root)(const char* key, std::string& detail) = nullptr;
 };
 void start(const PmHostApi* api, const std::vector<std::string>& ids, Group group = {});
 // The content packs of the framework `frameworkId` that the current start starts or has started, less those it

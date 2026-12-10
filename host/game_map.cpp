@@ -521,6 +521,15 @@ const sdk::Result* result(std::string_view key) {
   return it == g_index.end() ? nullptr : &g_resolution.results[it->second];
 }
 
+std::string missing_root(const char* key, std::string& detail) {
+  const sdk::Result* self = key ? result(key) : nullptr;
+  if (!self || self->status != sdk::Status::Blocked) return {};
+  const sdk::Result* root = g_resolution.root_of(key);
+  if (!root || !root->desc || !root->desc->key) return {};
+  detail = root->detail;
+  return root->desc->key;
+}
+
 std::string read_content_enums(content::GameEnums& out) { return content::read_game_enums(g_model, g_resolution, out); }
 
 const PmGameEntry* entry(const char* key) {

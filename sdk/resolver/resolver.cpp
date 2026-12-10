@@ -435,7 +435,7 @@ class Resolver {
 
   // An entry depends on others: it is Blocked unless each of them resolved.
   bool blocked(const EntryDesc& d, Result& r) {
-    std::string why;
+    std::string why, by;
     for_each_dependency(d, [&](std::string_view key) {
       if (!why.empty()) return;
       const auto it = index_.find(key);
@@ -443,10 +443,12 @@ class Resolver {
         why = std::format("depends on {}, which is not in the map", key);
       else if (out_.results[it->second].status != Status::Resolved)
         why = std::format("depends on {}, which did not resolve", key);
+      if (!why.empty()) by = key;
     });
     if (why.empty()) return false;
     r.status = Status::Blocked;
     r.detail = std::move(why);
+    r.blockedBy = std::move(by);
     return true;
   }
 
@@ -1673,6 +1675,16 @@ const Result* Resolution::find(std::string_view key) const {
   for (const Result& r : results)
     if (r.desc && r.desc->key && key == r.desc->key) return &r;
   return nullptr;
+}
+
+const Result* Resolution::root_of(std::string_view key) const {
+  const Result* r = find(key);
+  // Each step names another entry, so a chain longer than the map has looped.
+  for (size_t steps = 0; r && r->status == Status::Blocked; ++steps) {
+    if (steps >= results.size() || r->blockedBy.empty()) return nullptr;
+    r = find(r->blockedBy);
+  }
+  return r;
 }
 
 bool Resolution::required_resolved() const {

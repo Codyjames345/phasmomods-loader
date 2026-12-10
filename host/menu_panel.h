@@ -95,6 +95,8 @@ int tick(Panel& p);
 bool add_row(Panel& p, int index, int count, const std::string& name, const std::string& description, bool locked = false);
 // Sets the row's toggle without raising its change event.
 void set_row_checked(Panel& p, size_t index, bool checked);
+// Locks or unlocks a row: a locked row is greyed and never takes clicks. The next set_rows_interactable applies it.
+void set_row_locked(Panel& p, size_t index, bool locked);
 // Whether the rows' toggles take clicks (Selectable.set_interactable; the game greys one that does not). A locked row
 // never does.
 void set_rows_interactable(Panel& p, bool on);

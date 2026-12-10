@@ -193,6 +193,7 @@
   "mods.channel-bundled": "PM_TEXT_TODO",  // PM_TEXT_TODO: a mod that is not the loader's own declaring a channel from 1 to 63
   "mods.channel-given": "PM_TEXT_TODO",  // PM_TEXT_TODO: a mod declaring a channel from 64 to 255, which the loader gives out from its id
   "mods.channel-shared": "PM_TEXT_TODO {{mod}}",  // PM_TEXT_TODO: mods landed on one network channel, all refused; {{mod}} names the other mods on it, separated by ", "
+  "mods.did-not-start": "It did not start. mods.log says why",  // PM_TEXT_AI: a mod's start failed, or the host failed it during its start; was in the code
   "mods.dll-unloadable": "DLL could not be loaded",
   "mods.id-mismatch": "manifest and DLL disagree on the mod id",
   "mods.id-repeated": "PM_TEXT_TODO {{folder}}",  // PM_TEXT_TODO: every copy of one mod id is refused, the host's words; {{folder}} names the folder of each other copy, separated by ", " (this wording replaces the author's "Repeats the id of another mod." now that every copy is refused, not just the later one)

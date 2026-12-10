@@ -188,6 +188,9 @@ void set_row_checked(Panel& panel, size_t index, bool checked) {
   static_cast<Node*>(panel.rows[index].toggle)->on = checked;
   panel.rows[index].shownOn = checked;
 }
+void set_row_locked(Panel& panel, size_t index, bool locked) {
+  if (index < panel.rows.size()) panel.rows[index].locked = locked;
+}
 void set_rows_interactable(Panel&, bool on) { rowsInteractable = on; }
 void set_text(void* value, const std::string& text) { ui::set_text(value, text.c_str()); }
 }
@@ -456,22 +459,26 @@ void refused_mod_has_a_row_saying_why() {
   std::vector<std::string> choice;
   CHECK(!pm::mods_panel::take_choice(choice));
 }
-// A loaded mod the last start left off for a dependency says why on its row, before what it is; an Apply that starts it
-// takes the reason away while the panel stays open.
+// A loaded mod the last start left off says why on its row, before what it is, and shows as off: unticked and locked,
+// whatever the player chose, since it does not run (user, 2026-12-10: Playable Ghost could not start and still looked
+// on). An Apply that starts it takes the reason and the lock away while the panel stays open.
 void a_row_says_why_its_mod_is_off() {
   reset();
+  savedChoice = {"base", "extra"};
   offReasons["extra"] = "Needs Base Mod, which did not start";
   open_panel();
   CHECK(opened && opened->rows.size() == 2);
   if (!opened || opened->rows.size() != 2) return;
   CHECK(static_cast<Node*>(opened->rows[1].description)->text == "Needs Base Mod, which did not start. An invented extra feature.");
   CHECK(static_cast<Node*>(opened->rows[0].description)->text == "By Someone. An invented base feature.");
-  CHECK(!opened->rows[1].locked);  // it can still be switched; the reason says what else it needs
+  CHECK(opened->rows[1].locked && !checked(1));
+  CHECK(!opened->rows[0].locked && checked(0));
   offReasons.clear();
   started = {"base", "extra"};
   pm::mods_panel::applied(true);
   pm::mods_panel::tick(true);
   CHECK(static_cast<Node*>(opened->rows[1].description)->text == "An invented extra feature.");
+  CHECK(!opened->rows[1].locked);  // its tick is the applied request's, which this test does not make
 }
 
 // A row reads "{{reason}}. {{about}}", so a reason that ends its own sentence must not give two full stops in a row.
@@ -501,7 +508,7 @@ void apply_keeps_a_chosen_mod_that_could_not_run() {
   offReasons["base"] = "This game build lacks Some.Entry";
   offReasons["extra"] = "Needs Base Mod, which did not start";
   open_panel();
-  CHECK(checked(0) && checked(1) && checked(2));  // chosen, whether or not it runs
+  CHECK(!checked(0) && !checked(1) && checked(2));  // what does not run shows as off, but stays chosen
   CHECK(static_cast<Node*>(opened->body.get())->text == "Click a mod to toggle it.");
   std::vector<std::string> choice;
   clickButton = 0;
@@ -530,7 +537,8 @@ void apply_keeps_a_chosen_mod_that_could_not_run() {
   savedChoice = choice;
   pm::mods_panel::applied(false);
   pm::mods_panel::tick(true);
-  CHECK(checked(0) && checked(1) && !checked(2));
+  CHECK(!checked(0) && !checked(1) && !checked(2));
+  CHECK(opened->rows[0].locked && opened->rows[1].locked && !opened->rows[2].locked);
   clickRow = 2;  // Tells back on
   pm::mods_panel::tick(true);
   clickRow = -1;

@@ -1381,3 +1381,23 @@ Handoff issue 1: SpawnGate resolved offline but in the game logged "no method of
   run after the code). 118 pass; validate.ps1 passed. Docs: sdk/internals/mapping.md.
 - Still open: the live-only miss of List<UInt32>.ctor/.Add ("no code for the instance").
 SMOKE: the log has no "MISSING GhostController.SpawnGate" and Playable Ghost starts.
+
+## 2026-12-10: a mod that could not start shows as off, and names the entry really missing
+
+User: "even though playable ghost wasn't able to start, it still showed as enabled in the mod menu. The mod loader
+should centrally handle errors like this and disable the mod with a clear error line".
+- The host already kept it off centrally (mods::start, "stays off" in mods.log, an off_reason row), but the Mods panel
+  kept such a row ticked and switchable by design, the reason only prefixed to its description.
+- Panel: a mod the last start left off is now unticked and locked (greyed), its reason first in its description. Its
+  saved choice stays, so Apply never drops it and it runs again on a build that can (as before). An Apply that starts
+  it unlocks the row. Behaviour difference, recorded: the player can no longer untick a mod that stays off.
+- Error line: the row and log named PickType and Spawn, which were only Blocked. The resolver now keeps a Blocked
+  entry's first unresolved dependency (Result::blockedBy) and Resolution::root_of follows it; mods::Group::missing_root
+  (gamemap::missing_root) gives the root, so the row reads "Needs GhostController.SpawnGate, which this game version
+  lacks" and the log adds ", because GhostController.SpawnGate did not resolve (<its reason>)".
+- "It did not start. mods.log says why" was in host/mods.cpp three times; it is now mods.did-not-start in
+  i18n/default.json, same words, marked PM_TEXT_AI (written 2026-11-03).
+- Tests: mods_panel_test a_row_says_why_its_mod_is_off and apply_keeps_a_chosen_mod_that_could_not_run rewritten
+  (red before); mods_test (red before); sdk_resolver_test cycle_is_missing (blockedBy red before; root_of by link
+  failure); game_map_test a_blocked_entry_names_its_missing_root (written after the code). 118 pass; validate.ps1 passed.
+SMOKE: with a mod that cannot start, the Mods panel shows its row greyed and unticked with the reason first.

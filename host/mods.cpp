@@ -401,8 +401,19 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
       return true;
     }
     if (const std::vector<std::string> lacking = unresolved_entries(api, m); !lacking.empty()) {
-      row = lacking_row(lacking);
+      // The row names what is missing, not the entries that only wait on it; the log says what kept each from resolving.
+      std::vector<std::string> causes, because;
+      for (const std::string& key : lacking) {
+        std::string detail;
+        const std::string root = group.missing_root ? group.missing_root(key.c_str(), detail) : std::string();
+        const std::string& cause = root.empty() ? key : root;
+        if (std::find(causes.begin(), causes.end(), cause) != causes.end()) continue;
+        causes.push_back(cause);
+        if (!root.empty()) because.push_back(root + " did not resolve (" + detail + ")");
+      }
+      row = lacking_row(causes);
       log = "it needs game entries this game build lacks (" + joined(lacking) + ")";
+      for (size_t i = 0; i < because.size(); ++i) log += (i ? "; " : ", because ") + because[i];
       return false;
     }
     if (const std::string lost = untracked_entries(group.untracked, m); !lost.empty()) {
@@ -411,7 +422,7 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
       return false;
     }
     if (m.manifest.cheats && !(group.cheats && group.cheats(id))) {
-      row = "It did not start. mods.log says why";
+      row = i18n::text("mods.did-not-start");
       log = "the loader cannot keep a cheat run's progress off";
       return false;
     }
@@ -436,7 +447,7 @@ void start(const PmHostApi* api, const std::vector<std::string>& ids, Group grou
     if (group.end) group.end(m.started);
     if (!m.started) {
       hooks::rollback_group();
-      row = "It did not start. mods.log says why";
+      row = i18n::text("mods.did-not-start");
       log = failure.empty() ? "its pmmod_start failed" : failure;
       return false;
     }
@@ -525,7 +536,7 @@ void start_error(const std::string& why) {
 void keep_off(const std::string& id, const std::string& why) {
   PM_LOG("mods: %s stays off: %s", id.c_str(), why.c_str());
   std::erase_if(g_off, [&](const moddeps::LeftOut& o) { return o.id == id; });
-  g_off.push_back({id, "It did not start. mods.log says why", why, {}});
+  g_off.push_back({id, i18n::text("mods.did-not-start"), why, {}});
 }
 
 void settle(std::vector<std::string> ids, const std::function<std::vector<Dropped>()>& commit,

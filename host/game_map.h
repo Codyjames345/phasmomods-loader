@@ -36,6 +36,9 @@ std::string map_digest();
 
 // An entry's result by key, or null before resolve or for an unknown key.
 const sdk::Result* result(std::string_view key);
+// For an entry that did not resolve because another did not (Blocked): that other entry's key, down the chain, with its
+// reason in `detail`. Empty when the entry is not Blocked or not in the map (mods::Group::missing_root).
+std::string missing_root(const char* key, std::string& detail);
 
 // Resolves the map's icall entries through the runtime and publishes them. On the main thread at
 // host activation, before any mod starts: the worker that runs resolve never asks for an icall,

@@ -613,6 +613,25 @@ void scene_facts_need_their_engine_entries() {
   CHECK(count_logged("game map: MISSING Layer.PlayerView (LayerMask.NameToLayer unresolved)") == 1);
 }
 
+// A mod's row names what keeps an entry from resolving: for a blocked entry, the missing one down its chain, with that
+// one's reason; nothing for an entry that is its own cause or that resolved.
+void a_blocked_entry_names_its_missing_root() {
+  using namespace pm::map;
+  activate({{.desc = &GhostController_PickType, .status = Status::Blocked, .detail = "depends on GhostController.Spawn",
+             .blockedBy = "GhostController.Spawn"},
+            {.desc = &GhostController_Spawn, .status = Status::Blocked, .detail = "depends on GhostController.SpawnGate",
+             .blockedBy = "GhostController.SpawnGate"},
+            {.desc = &GhostController_SpawnGate, .status = Status::Missing, .detail = "no method of shape void()"},
+            resolved(Transform)});
+  std::string detail;
+  CHECK(pm::gamemap::missing_root("GhostController.PickType", detail) == "GhostController.SpawnGate" &&
+        detail == "no method of shape void()");
+  detail.clear();
+  CHECK(pm::gamemap::missing_root("GhostController.SpawnGate", detail).empty() && detail.empty());
+  CHECK(pm::gamemap::missing_root("Transform", detail).empty());
+  CHECK(pm::gamemap::missing_root("Not.In.The.Map", detail).empty());
+}
+
 // A pattern's bytes, a wildcard as 0.
 std::vector<uint8_t> bytes_of(std::string_view pattern) {
   std::vector<uint8_t> out;
@@ -749,6 +768,7 @@ int main() {
   publish_twice_is_refused();
   scene_facts_resolve_at_activation();
   scene_facts_need_their_engine_entries();
+  a_blocked_entry_names_its_missing_root();
   native_sites_resolve_over_unity_player();
   return g_failures ? 1 : 0;
 }

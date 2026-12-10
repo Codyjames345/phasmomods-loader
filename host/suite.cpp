@@ -657,7 +657,7 @@ bool admit_cheats(const std::string& id) {
 
 mods::Group content_group() {
   return {[](const std::string& id) { g_content.begin_group(id); }, [](bool started) { g_content.end_group(started); },
-          &context::tracking_failed, [] { return g_content.refused_in_group(); }, &admit_cheats};
+          &context::tracking_failed, [] { return g_content.refused_in_group(); }, &admit_cheats, &gamemap::missing_root};
 }
 
 // What every start of the mods owes the rest of the host, once they have started.

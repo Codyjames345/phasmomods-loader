@@ -318,6 +318,14 @@ void cycle_is_missing() {
   CHECK(r.find("A")->status == Status::Missing && r.find("A")->detail == "cycle");
   CHECK(r.find("B")->status == Status::Missing && r.find("B")->detail == "cycle");
   CHECK(r.find("C")->status == Status::Blocked);
+  // A blocked entry names the dependency that blocked it, so a caller can follow the chain to what is missing.
+  CHECK(r.find("C")->blockedBy == "A");
+  CHECK(r.find("A")->blockedBy.empty());
+  // The root of a blocked entry is the first entry down that chain that is not itself blocked; an entry that is not
+  // blocked is its own root, and a key not in the map has none.
+  CHECK(r.root_of("C") == r.find("A"));
+  CHECK(r.root_of("A") == r.find("A"));
+  CHECK(r.root_of("Nothing") == nullptr);
 }
 
 void code_needs_an_image() {

@@ -686,6 +686,10 @@ void set_row_checked(Panel& p, size_t index, bool checked) {
   p.rows[index].shownOn = checked;
 }
 
+void set_row_locked(Panel& p, size_t index, bool locked) {
+  if (index < p.rows.size()) p.rows[index].locked = locked;
+}
+
 void set_rows_interactable(Panel& p, bool on) {
   for (Row& row : p.rows)
     if (hostgame::alive(row.toggle)) phasmo::Selectable::set_interactable(row.toggle.get(), on && !row.locked);
