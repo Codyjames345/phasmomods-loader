@@ -837,6 +837,18 @@ void tick_content() {
   g_actingUnsent = !sent;
 }
 
+// What the engine calls' bridges read managed arguments with (host/icall_bridge.h). Before any bridged call, the host's
+// own included: start reads the shader properties' ids through the bridged Shader.PropertyToID, and without the marshal
+// a bridge passes nothing and answers 0.
+void set_bridge_marshal() {
+  icall::Marshal marshal;
+  marshal.native_object = &gamemap::native_object;
+  marshal.span = &api_managed_span;
+  marshal.list = &api_managed_list;
+  marshal.unity_object = &api_unity_object;
+  icall::set_marshal(marshal);
+}
+
 }  // namespace
 
 // The loader's player-facing text (core/text_table.h), from beside this DLL's copy, before anything shows. Without it every
@@ -858,6 +870,7 @@ void load_text() {
 }
 
 bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
+  set_bridge_marshal();
   load_text();
   gamemap::resolve_icalls();  // on the main thread, before any mod starts
   gamemap::resolve_inflated();
@@ -872,13 +885,6 @@ bool start(void* gameAssembly, void* unityPlayer, const build::Hashes& game) {
     PM_LOG("suite: the local application-data folder is unavailable; set LOCALAPPDATA and restart the game");
     return false;
   }
-  // What the engine calls' bridges read a mod's managed arguments with (host/icall_bridge.h).
-  icall::Marshal marshal;
-  marshal.native_object = &gamemap::native_object;
-  marshal.span = &api_managed_span;
-  marshal.list = &api_managed_list;
-  marshal.unity_object = &api_unity_object;
-  icall::set_marshal(marshal);
   // Positional: a member added to PmHostApi after body_original fails this until it is given here too.
   static_assert(offsetof(PmHostApi, body_original) + sizeof(PmHostApi::body_original) == sizeof(PmHostApi),
                 "g_api lists every PmHostApi member");

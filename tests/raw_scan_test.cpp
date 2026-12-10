@@ -921,6 +921,30 @@ void the_host_hooks_only_the_frame_before_the_answer(const fs::path& root) {
   CHECK(guarded != std::string::npos && guarded < release && release < caught && caught < rollback);
 }
 
+// The engine calls' bridges read a mod's managed arguments through the marshal (host/icall_bridge.h), and without it a
+// bridged call passes nothing and answers 0. suite::start reads the shader properties' ids through the bridged
+// Shader.PropertyToID, so the marshal is set before the first resolution step: set after them, every id was 0 on Unity
+// 6 and no material had the Lit or flame properties. suite.cpp has no unit test, so this keeps it so.
+void the_bridge_is_ready_before_start_resolves(const fs::path& root) {
+  const std::string suite = read_file(root / "host/suite.cpp");
+  const size_t start = suite.find("bool start(void* gameAssembly"), tick = suite.find("bool tick() {");
+  CHECK(start != std::string::npos && tick != std::string::npos && start < tick);
+  const std::string body = suite.substr(start, tick - start);
+  const size_t marshal = body.find("set_bridge_marshal();");
+  CHECK(marshal != std::string::npos);
+  for (const char* step : {"gamemap::resolve_icalls();", "gamemap::resolve_inflated();", "gamemap::resolve_scene_facts("}) {
+    const size_t at = body.find(step);
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos && marshal != std::string::npos && at < marshal) {
+      std::printf("FAIL host/suite.cpp: %s runs before the bridge's marshal is set\n", step);
+      ++g_failures;
+    }
+  }
+  // One place sets it: the function start calls first.
+  CHECK(suite.find("icall::set_marshal(") != std::string::npos &&
+        suite.find("icall::set_marshal(") == suite.rfind("icall::set_marshal("));
+}
+
 int main(int argc, char** argv) {
   const fs::path root = PM_SOURCE_DIR;
   if (argc == 2 && std::strcmp(argv[1], "--print") == 0) {
@@ -942,6 +966,7 @@ int main(int argc, char** argv) {
   dlls_load_only_through_the_quiet_load(root);
   mods_load_and_start_only_after_agreement(root);
   the_host_hooks_only_the_frame_before_the_answer(root);
+  the_bridge_is_ready_before_start_resolves(root);
   no_mod_has_matching_logic(root);
   no_old_prefix_left(root);
   no_obfuscated_name_in_the_docs(root);

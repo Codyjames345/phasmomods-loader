@@ -1332,3 +1332,28 @@ figure did not.
   but not in the game ("no method of shape void() in GhostController"), so Spawn and PickType are blocked and Playable
   Ghost stays off every run.
 SMOKE: a Squatter contract shows the sheeted figure.
+
+## 2026-12-10: the compile cache missed every file that saw the build number
+
+User: "looks like the build cache isn't working too". The cache did restore (run of ef5308dd: 687/815 hits), but a
+push that changed only the Dev Menu still missed 154 compiles. The development job writes its build number into
+VERSION, and CMake passed PM_SUITE_VERSION as a define to every file of ModHost, ModLauncher, startup_test,
+update_test and launcher_test, so each of those compiles changed on every run.
+- Fix: the define is a source property of the five files that read it (host/main.cpp, tools/launcher.cpp and three
+  tests); build.ninja now gives it to 6 compiles.
+- Tests: dev_release_test checks no target_compile_definitions carries the version (red before). 118 pass;
+  validate.ps1 passed.
+- To measure on the next two development pushes: the pack step's time and ccache's hit count.
+
+## 2026-12-10: every shader property's id was 0 (the Squatter's sheet, Spectral Flame's materials)
+
+User: "squatter still doesn't spawn even after the fix". dev.59 (with the Lit-by-name fix) still logged "the shader is
+not the Lit shader": lit_material_of found a material, then Material.HasProperty said no to _BaseColor or _Cull.
+- Cause: suite::start resolved the scene facts, including each ShaderProperty's id through Shader.PropertyToID, before
+  it set the icall bridge's marshal. On Unity 6 PropertyToID is a bridged icall (its name passes as a
+  ManagedSpanWrapper); with no marshal the bridge cannot convert the string, skips the call and answers 0, and the
+  host published 0 as every property's id. Since the Unity 6 port, every HasProperty with a mapped id answered false.
+  That explains the Squatter's sheet and most likely Spectral Flame's "shows through 0 materials" since the update.
+- Fix: set_bridge_marshal() is the first thing start does.
+- Tests: raw_scan_test the_bridge_is_ready_before_start_resolves (suite.cpp has no unit test; red before). 118 pass.
+SMOKE: a Squatter contract shows the sheeted figure; a candle's flame log says it shows through 1 or more materials.
