@@ -449,6 +449,7 @@ void refused_mod_has_a_row_saying_why() {
   CHECK(static_cast<Node*>(opened->rows[2].description)->text == "Off. Its version is not MAJOR.MINOR.PATCH.");
   CHECK(opened->rows[2].locked && !opened->rows[0].locked && !opened->rows[1].locked);
   CHECK(!checked(2));
+  CHECK(static_cast<Node*>(opened->body.get())->text == "Click a mod to toggle it.\nOne or more mods failed to start, check mods.log");
   // The choice is about the loaded mods: its row changes nothing.
   clickRow = 2;
   pm::mods_panel::tick(true);
@@ -459,37 +460,39 @@ void refused_mod_has_a_row_saying_why() {
   std::vector<std::string> choice;
   CHECK(!pm::mods_panel::take_choice(choice));
 }
-// A loaded mod the last start left off says why on its row, before what it is, and shows as off: unticked and locked,
-// whatever the player chose, since it does not run (user, 2026-12-10: Playable Ghost could not start and still looked
-// on). An Apply that starts it takes the reason and the lock away while the panel stays open.
-void a_row_says_why_its_mod_is_off() {
+// A loaded mod the last start left off shows as off, unticked and locked, whatever the player chose, since it does not
+// run; its description stays what the mod is, and the panel's footer ends with one line saying mods failed to start
+// (user, 2026-12-10: Playable Ghost could not start and still looked on). An Apply that starts it unlocks the row and
+// takes the line away while the panel stays open.
+void a_mod_that_could_not_start_shows_as_off() {
   reset();
   savedChoice = {"base", "extra"};
   offReasons["extra"] = "Needs Base Mod, which did not start";
   open_panel();
   CHECK(opened && opened->rows.size() == 2);
   if (!opened || opened->rows.size() != 2) return;
-  CHECK(static_cast<Node*>(opened->rows[1].description)->text == "Needs Base Mod, which did not start. An invented extra feature.");
+  CHECK(static_cast<Node*>(opened->rows[1].description)->text == "An invented extra feature.");
   CHECK(static_cast<Node*>(opened->rows[0].description)->text == "By Someone. An invented base feature.");
   CHECK(opened->rows[1].locked && !checked(1));
   CHECK(!opened->rows[0].locked && checked(0));
+  CHECK(static_cast<Node*>(opened->body.get())->text == "Click a mod to toggle it.\nOne or more mods failed to start, check mods.log");
   offReasons.clear();
   started = {"base", "extra"};
   pm::mods_panel::applied(true);
   pm::mods_panel::tick(true);
-  CHECK(static_cast<Node*>(opened->rows[1].description)->text == "An invented extra feature.");
   CHECK(!opened->rows[1].locked);  // its tick is the applied request's, which this test does not make
+  CHECK(static_cast<Node*>(opened->body.get())->text == "Done: mods reloaded successfully.");
 }
 
-// A row reads "{{reason}}. {{about}}", so a reason that ends its own sentence must not give two full stops in a row.
-void a_reason_with_its_own_full_stop_gets_only_one() {
+// An Apply where some mod could not start says so in its own status; the footer does not repeat it.
+void a_failed_apply_says_it_once() {
   reset();
-  offReasons["extra"] = "Depends on Base Mod, which contains an error. Please check mods.log.";
+  offReasons["extra"] = "Needs Base Mod, which did not start";
   open_panel();
-  CHECK(opened && opened->rows.size() == 2);
-  if (!opened || opened->rows.size() != 2) return;
-  CHECK(static_cast<Node*>(opened->rows[1].description)->text ==
-        "Depends on Base Mod, which contains an error. Please check mods.log. An invented extra feature.");
+  pm::mods_panel::applied(false);
+  pm::mods_panel::tick(true);
+  CHECK(static_cast<Node*>(opened->body.get())->text ==
+        "Some mods could not start. Check %LOCALAPPDATA%\\PhasmoMods\\mods.log for details.");
 }
 
 // A game update leaves a chosen mod off, and whatever requires it. The player opens the panel and changes something else:
@@ -509,7 +512,7 @@ void apply_keeps_a_chosen_mod_that_could_not_run() {
   offReasons["extra"] = "Needs Base Mod, which did not start";
   open_panel();
   CHECK(!checked(0) && !checked(1) && checked(2));  // what does not run shows as off, but stays chosen
-  CHECK(static_cast<Node*>(opened->body.get())->text == "Click a mod to toggle it.");
+  CHECK(static_cast<Node*>(opened->body.get())->text == "Click a mod to toggle it.\nOne or more mods failed to start, check mods.log");
   std::vector<std::string> choice;
   clickButton = 0;
   pm::mods_panel::tick(true);
@@ -520,7 +523,7 @@ void apply_keeps_a_chosen_mod_that_could_not_run() {
   clickRow = 2;  // Tells off
   pm::mods_panel::tick(true);
   clickRow = -1;
-  CHECK(static_cast<Node*>(opened->body.get())->text == "Press apply to save your changes.");
+  CHECK(static_cast<Node*>(opened->body.get())->text == "Press apply to save your changes.\nOne or more mods failed to start, check mods.log");
   clickButton = 0;
   pm::mods_panel::tick(true);
   clickButton = -1;
@@ -530,7 +533,8 @@ void apply_keeps_a_chosen_mod_that_could_not_run() {
   // A choice that could not be saved is said to be lost at the next start, not done.
   pm::mods_panel::applied(true, false);
   pm::mods_panel::tick(true);
-  CHECK(static_cast<Node*>(opened->body)->text == "The mods restarted, but your choice couldn't be saved. Please try again.");
+  CHECK(static_cast<Node*>(opened->body)->text ==
+        "The mods restarted, but your choice couldn't be saved. Please try again.\nOne or more mods failed to start, check mods.log");
 
   // Applied, the panel holds that choice, not what started from it.
   started.clear();
@@ -753,8 +757,8 @@ int main() {
   room_blocks_toggle_and_apply();
   checklist_matches_pending_and_dependencies();
   refused_mod_has_a_row_saying_why();
-  a_row_says_why_its_mod_is_off();
-  a_reason_with_its_own_full_stop_gets_only_one();
+  a_mod_that_could_not_start_shows_as_off();
+  a_failed_apply_says_it_once();
   apply_keeps_a_chosen_mod_that_could_not_run();
   leaving_a_room_with_the_panel_open_reads_the_choice_again();
   panel_changes_wait_until_out_of_the_room();

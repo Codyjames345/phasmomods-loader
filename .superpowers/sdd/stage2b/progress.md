@@ -1401,3 +1401,18 @@ should centrally handle errors like this and disable the mod with a clear error 
   (red before); mods_test (red before); sdk_resolver_test cycle_is_missing (blockedBy red before; root_of by link
   failure); game_map_test a_blocked_entry_names_its_missing_root (written after the code). 118 pass; validate.ps1 passed.
 SMOKE: with a mod that cannot start, the Mods panel shows its row greyed and unticked with the reason first.
+
+## 2026-12-10: the Mods panel's footer says mods failed to start, rows carry no reason
+
+User: "Can you confirm the new behaviour is that if a mod has an error that prevents it from starting, it shows as
+unpicked in the mod list and is greyed out and not toggleable. Instead of prepending anything to the description, show
+at the bottom: "One or more mods failed to start, check mods.log"". (Asked why rows were switchable: that came with the
+2026-11-03 migration commit, written by an agent, with no decision of the user's recorded.)
+- A mod the last start left off: unticked, locked, its description only what the mod is. The footer's last line is
+  the user's panel.status.failed-to-start while any loaded mod stayed off or the host refused one; not added under a
+  failed Apply's own "Some mods could not start" status. panel.off-reason removed from the table (now unused).
+- Refused rows (a DLL or manifest the host would not load) keep their "Off. {{reason}}" description, as they have no
+  mod description to show; they also bring up the footer line.
+- Tests: mods_panel_test a_mod_that_could_not_start_shows_as_off, a_failed_apply_says_it_once, footer checks in the
+  apply and refused tests (red before); the full-stop test went with the prefix. 118 pass; validate.ps1 passed.
+SMOKE: with a mod that cannot start, its row is greyed and unticked and the panel ends with the failed-to-start line.

@@ -97,13 +97,11 @@ std::string row_name(const modlist::Manifest& m) {
   return i18n::text("panel.row-name", {{"name", m.name}, {"version", m.version.empty() ? i18n::text("panel.version-unknown") : m.version}});
 }
 
-// A row's description column: who made the mod and what it does, after why it is off when the last start left it off.
+// A row's description column: who made the mod and what it does. Why a mod is off is in mods.log, and the footer says
+// that some mod failed to start (refresh).
 std::string row_text(const modlist::Manifest& m) {
-  const std::string about =
-      m.author.empty() ? m.description : i18n::text("panel.by-author", {{"author", m.author}, {"description", m.description}});
-  std::string off = mods::off_reason(m.id);
-  if (!off.empty() && off.back() == '.') off.pop_back();  // the table's row ends the reason's sentence itself
-  return off.empty() ? about : i18n::text("panel.off-reason", {{"reason", off}, {"about", about}});
+  return m.author.empty() ? m.description
+                          : i18n::text("panel.by-author", {{"author", m.author}, {"description", m.description}});
 }
 
 void refresh(bool canChange) {
@@ -117,12 +115,19 @@ void refresh(bool canChange) {
     else status = i18n::text("panel.status.changed");
   }
   if (!g.note.empty()) status = g.note + "\n" + status;
+  // The footer's last line, while any mod failed to start: one the last start left off, or one the host refused to load.
+  // A failed Apply already says so in its own status.
+  const bool failed = !mods::refused().empty() || std::any_of(all.begin(), all.end(), [](const mods::Mod& m) {
+                        return !mods::off_reason(m.manifest.id).empty();
+                      });
+  const std::string someFailed = i18n::text("panel.status.some-failed");
+  if (failed && g.status != someFailed) status += "\n" + i18n::text("panel.status.failed-to-start");
   std::string shown = status + (canChange ? '+' : '-');
   std::vector<std::string> texts;  // each mod's description, which an Apply can change
   std::vector<bool> on, off;       // each row's tick, and whether the last start left its mod off
   for (size_t i = 0; i < all.size(); ++i) {
-    // A mod the last start left off shows as off, unticked and locked, with why in its description, however it was
-    // chosen: it does not run. Its choice stays, so it runs again on a build that can run it (read_pending).
+    // A mod the last start left off shows as off, unticked and locked, however it was chosen: it does not run. Its
+    // choice stays, so it runs again on a build that can run it (read_pending).
     off.push_back(!mods::off_reason(all[i].manifest.id).empty());
     on.push_back(modlist::enabled(g.pending, all[i].manifest.id) && !off.back());
     shown += on.back() ? '1' : off.back() ? 'x' : '0';
