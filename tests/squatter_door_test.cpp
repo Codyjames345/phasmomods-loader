@@ -3,6 +3,7 @@
 // lock (Door.HuntingCloseDoor, on the master only), and a player's try at a locked exit (Door.AttemptToUnlockDoor and
 // Door.GrabbedDoor). The facts the fakes stand for are in sdk/systems/doors.md. Run: build\squatter_door_test.exe
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <map>
@@ -55,6 +56,7 @@ constexpr int32_t kDoorAxis = 0x20, kDoorShutAngle = 0x24;  // HingeDoor.hingeAx
 constexpr int32_t kDoorBody = 0x28, kDoorOpenAngle = 0x30;  // Door.body (none here) and HingeDoor.openAngle
 constexpr int32_t kDoorForce = 0x34, kDoorReversed = 0x35;  // Door.useForceInsteadOfAnimations, HingeDoor.openAngleReversed
 constexpr int32_t kDoorClosed = 0x36;  // Door.closed
+constexpr int32_t kDoorJoint = 0x38;   // HingeDoor.joint
 constexpr int32_t kAxisX = 1, kAxisY = 2, kAxisZ = 4;  // made-up as the game's Axis flags read: the code reads them
 std::map<void*, phasmo::Vector3> g_euler;  // each door leaf's Transform.localEulerAngles
 constexpr int32_t kInteractInUse = 0x08, kViewMine = 0x08;  // PhotonObjectInteract.inUse, PhotonView.IsMine
@@ -145,6 +147,20 @@ void* fake_no_child(void*, void*, bool, const void*) { return nullptr; }
 phasmo::Bounds fake_bounds(void*, const void*) { return {}; }
 phasmo::Vector3 fake_position(void*, const void*) { return {}; }
 phasmo::Quaternion fake_rotation(void*, const void*) { return {0, 0, 0, 1}; }
+
+// The hinge's ConfigurableJoint (HingeDoor.joint) and the leaf's parent, which say which side the leaf can turn to.
+struct FakeJoint {
+  phasmo::Vector3 axis;  // Joint.get_axis
+  float low = 0, high = 0;  // its angular x limits
+};
+std::map<void*, FakeJoint> g_joints;
+std::map<void*, void*> g_parent;              // each Transform's parent (Transform.get_parent)
+std::map<void*, phasmo::Vector3> g_lossy;     // each Transform's lossy scale, (1, 1, 1) unless set
+phasmo::Vector3 fake_joint_axis(void* j, const void*) { return g_joints[j].axis; }
+phasmo::SoftJointLimit fake_low(void* j, const void*) { return {g_joints[j].low, 0, 0}; }
+phasmo::SoftJointLimit fake_high(void* j, const void*) { return {g_joints[j].high, 0, 0}; }
+void* fake_parent(void* t, const void*) { return g_parent.count(t) ? g_parent[t] : nullptr; }
+phasmo::Vector3 fake_lossy(void* t, const void*) { return g_lossy.count(t) ? g_lossy[t] : phasmo::Vector3{1, 1, 1}; }
 
 // The quiet opener's game side: HingeDoor and SlideDoor classes, the opener, and the door's view.
 char g_hingeClass, g_slideClass;
@@ -338,6 +354,15 @@ void start(bool master = true, bool friendly = false) {
   fake::method(map::Transform_get_position, reinterpret_cast<void*>(&fake_position));
   fake::method(map::Transform_get_rotation, reinterpret_cast<void*>(&fake_rotation));
   g_euler.clear();
+  fake::field(map::HingeDoor_joint, kDoorJoint);
+  fake::method(map::Joint_get_axis, reinterpret_cast<void*>(&fake_joint_axis));
+  fake::method(map::ConfigurableJoint_get_lowAngularXLimit, reinterpret_cast<void*>(&fake_low));
+  fake::method(map::ConfigurableJoint_get_highAngularXLimit, reinterpret_cast<void*>(&fake_high));
+  fake::method(map::Transform_get_parent, reinterpret_cast<void*>(&fake_parent));
+  fake::method(map::Transform_get_lossyScale, reinterpret_cast<void*>(&fake_lossy));
+  g_joints.clear();
+  g_parent.clear();
+  g_lossy.clear();
   fake::field(map::Door_kind, kDoorKind);
   fake::field(map::Door_interact, kDoorInteract);
   fake::field(map::Door_view, kDoorView);
@@ -837,6 +862,16 @@ void plain_door(Obj& d, Obj& use, Obj& view, bool mine = true) {
   at<bool>(view, kViewMine) = mine;
 }
 
+// Hangs `d`'s leaf on the ConfigurableJoint `j`, turning about `axis` within `low` and `high` degrees, under a parent
+// mirrored or not (a lossy scale whose parts multiply to below 0).
+Obj g_joint, g_parentObj;
+void hang(Obj& d, phasmo::Vector3 axis, float low, float high, bool mirroredParent = false) {
+  at<void*>(d, kDoorJoint) = &g_joint;
+  g_joints[&g_joint] = {axis, low, high};
+  g_parent[&d] = &g_parentObj;  // a door's Transform is the door itself here
+  g_lossy[&g_parentObj] = mirroredParent ? phasmo::Vector3{-1, 1, 1} : phasmo::Vector3{1, 1, 1};
+}
+
 // A hiding place's door reads shut as the game snaps a leaf shut (HingeDoor.Update: within 7 degrees of
 // Door.closedAngle on its hinge axis); a door with no hinge reads as the game marks it (Door.closed). The Squatter kicks
 // a shut one and walks into an open one (user, 2026-11-09).
@@ -907,24 +942,96 @@ void a_door_too_narrow_to_pass_is_opened() {
 
 // Which way a leaf swings as it opens, so the Squatter pulls a door that comes toward it and pushes one that goes away
 // (user, 2026-11-09: it pulled a door that swings away). The leaf turns about its own position toward its open angle
-// (HingeDoor.openAngle), the shorter way round, whatever axis it hinges on and however its parent is turned.
+// (open_angle), the shorter way round, whatever axis it hinges on and however its parent is turned.
 // A door the game moves by force (Door.useForceInsteadOfAnimations) is pushed open with its leaf's physics, never turned
 // by the animated swing, which sets the leaf's other angles to 0 and takes such a door off its hinges (user, 2026-11-09:
-// doors came off their hinges and opened again and again). The push goes to the door's open side: the push to shut on a
-// door whose open angle Awake turns the other way (HingeDoor.openAngleReversed).
+// doors came off their hinges and opened again and again). HingeDoor.OpenDoor pushes about the leaf's own hinge axis by
+// the side Awake took before HingeDoor.openAngleReversed, turned round by its first argument. So the push goes the way
+// the hinge's joint lets the leaf turn (hinge_sides), and with no joint to read, as the ghost's own force move
+// (Door.GhostForceDoor) opens a door: its first argument false.
 void a_door_moved_by_force_is_pushed_to_its_open_side() {
+  const auto pushed = [](bool reversed, bool hung) {
+    start();
+    plain_door(g_kitchen, g_kitchenUse, g_kitchenView);
+    at<bool>(g_kitchen, kDoorForce) = true;
+    at<bool>(g_kitchen, kDoorReversed) = reversed;
+    at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 90.0f;  // Awake's side, after openAngleReversed: +
+    if (hung) hang(g_kitchen, {0, 1, 0}, 0, 90);           // its joint opens to a push of -
+    CHECK(door::open_quietly(&g_kitchen, 1000) == door::Opening::Opened);
+    CHECK(g_opens.empty() && g_pushed.size() == 1 && g_pushed[0].door == &g_kitchen &&
+          g_pushed[0].seconds == door::kPushStrength && !g_pushed[0].buffered);
+    return g_pushed.empty() ? false : g_pushed[0].close;
+  };
+  CHECK(!pushed(false, false) && !pushed(true, false));  // no joint read: as the ghost's force move
+  CHECK(pushed(false, true));   // Awake's side + before the flag, the joint's -: turned round
+  CHECK(!pushed(true, true));   // Awake's side - before the flag: the joint's own
+}
+
+// Which side of shut a hinge's ConfigurableJoint lets its leaf turn to, as Unity's physics does it on 6000.0.71f1
+// (tested in batch mode; sdk/systems/doors.md, "Which side a hinge opens to"): a joint limited to 0 and 90 about +y lets
+// its body turn only by a negative angle, by a push and by its local angle alike; under a mirrored parent the local
+// angle turns the other way while a push about the body's own axis does not; an axis pointing down turns both round.
+// The limit is taken as HingeDoor.Awake takes it: the high one when the low one is 0, else the low one.
+void a_hinge_opens_to_the_side_its_joint_allows() {
+  const phasmo::Vector3 up{0, 1, 0}, down{0, -1, 0}, across{1, 0, 0};
+  door::HingeSides s = door::hinge_sides(up, 1, 0, 90, false);
+  CHECK(s.push == -1 && s.angle == -1);
+  s = door::hinge_sides(up, 1, -90, 0, false);
+  CHECK(s.push == 1 && s.angle == 1);
+  s = door::hinge_sides(up, 1, 0, 90, true);
+  CHECK(s.push == -1 && s.angle == 1);
+  s = door::hinge_sides(down, 1, 0, 90, false);
+  CHECK(s.push == 1 && s.angle == 1);
+  s = door::hinge_sides(up, 1, -90, 90, false);  // both sides: the low limit, as Awake
+  CHECK(s.push == 1 && s.angle == 1);
+  s = door::hinge_sides(across, 0, 0, 90, false);  // hinged on x
+  CHECK(s.push == -1 && s.angle == -1);
+  s = door::hinge_sides(up, 1, 0, 0, false);  // no limit: unknown
+  CHECK(s.push == 0 && s.angle == 0);
+  s = door::hinge_sides(across, 1, 0, 90, false);  // its axis across the hinge: unknown
+  CHECK(s.push == 0 && s.angle == 0);
+}
+
+// User, 2026-12-10: the Squatter swung a door away from itself that only opens toward it, again and again, and the user
+// could not push it that way either. HingeDoor.SwingDoor turns a leaf to the game's open angle (HingeDoor.openAngle),
+// and on some doors that lies on the side the hinge's joint does not let it turn to, so the leaf is pulled back shut as
+// soon as the swing lets it go. The Squatter opens a door to the side its joint allows, as far from shut as the game's
+// open angle: SwingDoor's fraction of the turn to the game's open angle, -1 for the other side.
+void a_door_opens_to_the_side_its_joint_allows() {
+  start();
+  plain_door(g_kitchen, g_kitchenUse, g_kitchenView);    // shut at 90 on y
+  at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 50.0f;  // the game's open angle, on the + side
+  hang(g_kitchen, {0, 1, 0}, 0, 50);                     // a joint that lets it turn only to the - side
+  CHECK(door::open_angle(&g_kitchen) == 40.0f);
+  CHECK(door::open_quietly(&g_kitchen, 1000) == door::Opening::Opened);
+  CHECK(g_opens.size() == 1 && !g_opens[0].close && g_opens[0].fraction == -1.0f);
+  g_euler[&g_kitchen].y = 42.0f;  // as open as it goes, on the joint's side
+  CHECK(door::lets_through(&g_kitchen) && !door::may_open(&g_kitchen));
+  // Ajar on the joint's side, it turns the rest of the way: 20 more degrees of the 30 toward the game's open angle,
+  // the other way.
+  g_euler[&g_kitchen].y = 60.0f;
+  g_opens.clear();
+  CHECK(door::open_quietly(&g_kitchen, 2000) == door::Opening::Opened);
+  CHECK(g_opens.size() == 1 && std::fabs(g_opens[0].fraction - (-20.0f / 80.0f)) < 1e-4f);
+  // A door whose joint agrees with the game swings as the game swings it.
   start();
   plain_door(g_kitchen, g_kitchenUse, g_kitchenView);
-  at<bool>(g_kitchen, kDoorForce) = true;
-  CHECK(door::open_quietly(&g_kitchen, 1000) == door::Opening::Opened);
-  CHECK(g_opens.empty() && g_pushed.size() == 1 && g_pushed[0].door == &g_kitchen && !g_pushed[0].close &&
-        g_pushed[0].seconds == door::kPushStrength && !g_pushed[0].buffered);
+  at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 50.0f;
+  hang(g_kitchen, {0, 1, 0}, -50, 0);
+  CHECK(door::open_angle(&g_kitchen) == 140.0f);
+  CHECK(door::open_quietly(&g_kitchen, 1000) == door::Opening::Opened && g_opens.size() == 1 &&
+        g_opens[0].fraction == 1.0f);
+  // Under a mirrored parent the joint of the first door lets the local angle go the game's way.
   start();
   plain_door(g_kitchen, g_kitchenUse, g_kitchenView);
-  at<bool>(g_kitchen, kDoorForce) = true;
-  at<bool>(g_kitchen, kDoorReversed) = true;
-  CHECK(door::open_quietly(&g_kitchen, 1000) == door::Opening::Opened);
-  CHECK(g_opens.empty() && g_pushed.size() == 1 && g_pushed[0].close);
+  at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 50.0f;
+  hang(g_kitchen, {0, 1, 0}, 0, 50, true);
+  CHECK(door::open_angle(&g_kitchen) == 140.0f);
+  // With no joint to read, the game's own open angle.
+  start();
+  plain_door(g_kitchen, g_kitchenUse, g_kitchenView);
+  at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 50.0f;
+  CHECK(door::open_angle(&g_kitchen) == 140.0f);
 }
 
 void a_leaf_swings_toward_its_open_angle() {
@@ -949,8 +1056,7 @@ void a_leaf_swings_toward_its_open_angle() {
 
 // On the master, whose view it is (a scene door's view starts the master's), a shut plain door opens at once with the
 // game's own swing to its open angle (HingeDoor.SwingDoor), all the way, called once and nothing else: no ownership
-// asked, no other door method, and never HingeDoor.OpenDoor's push, which shuts a door whose open angle Awake reverses
-// (user, 2026-11-09: a door that swings away stayed shut).
+// asked, no other door method, and never HingeDoor.OpenDoor's push, which leaves a door to swing freely on its hinge.
 void a_shut_door_opens_quietly_on_the_master() {
   start();
   plain_door(g_kitchen, g_kitchenUse, g_kitchenView);
@@ -1179,6 +1285,8 @@ int main() {
   only_the_master_relocks_its_held_exits();
   a_leaf_swings_toward_its_open_angle();
   a_door_moved_by_force_is_pushed_to_its_open_side();
+  a_hinge_opens_to_the_side_its_joint_allows();
+  a_door_opens_to_the_side_its_joint_allows();
   a_shut_door_opens_quietly_on_the_master();
   every_client_sees_the_open_because_the_master_owns_the_view_first();
   an_open_whose_view_never_comes_is_given_up();

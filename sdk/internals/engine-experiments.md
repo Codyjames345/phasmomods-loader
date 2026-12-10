@@ -1,4 +1,4 @@
-# Engine experiments: a body copy, clips from a bundle, and Cloth
+# Engine experiments: a body copy, clips from a bundle, Cloth and a hinge's side
 
 For whoever extends the SDK. A throwaway mod tested four engine features in a live private room before any shipped mod relied on
 them: a local copy of the PC player's body, animation clips loaded from an AssetBundle, a bundle built for the game's Unity version,
@@ -91,6 +91,21 @@ What the run showed went wrong, and what the Squatter's figure does instead (not
 
 The helpers that do each step of this page for any mod are in `sdk/api/bundles.h` and `sdk/api/models.h`, with a guide for
 authors: [custom animation](../guides/custom-animation.md).
+
+## A hinge joint's side, in the editor
+
+Which side a door's leaf can turn to ([Doors](../systems/doors.md), "Which side a hinge opens to") was tested offline, not in the
+game: an editor script run in batch mode (`Unity.exe -batchmode -nographics -projectPath <throwaway project> -executeMethod ...`)
+on Unity 6000.0.71f1, the game's engine, in a project made only for the test. It builds a box on a ConfigurableJoint hinged at its
+edge, gravity off, its angular x limited and every other motion locked, with `Physics.simulationMode` set to Script, and steps
+`Physics.Simulate` itself. For each case (limits 0 to 90 and -90 to 0, the leaf mirrored or not, its parent mirrored or not, four
+secondary axes) it pushes the body each way with `Rigidbody.AddRelativeTorque` and reads the local angle it reaches, then sets the
+body kinematic, turns it 80 degrees each way, lets it go and reads where it settles. Nothing of the game runs.
+
+The doors' own joints and flags came from the game's scene files, read with UnityPy as tools/assetcheck.py reads them. A
+ConfigurableJoint has a type tree. HingeDoor does not, so its three scene fields (`isDoorRotationBackwards`, the hinge axis and
+`HingeDoor.openAngleReversed`) were read by their place in its serialized data: the last fields before its joint reference, which
+the scene leaves empty, and its sound fade, its last field. A mirrored parent is the product of the parents' local scales.
 
 ## Method note
 

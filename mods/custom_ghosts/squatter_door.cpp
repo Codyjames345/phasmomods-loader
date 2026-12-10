@@ -59,29 +59,65 @@ void forget_old_level() {
   if (g_opening && g_openingLevel.get() != level()) forget_open();
 }
 
-/**
- * Opens `d` as the game's ghost moves it: by its animated turn all the way to its open angle (HingeDoor.SwingDoor, over
- * kSwingSeconds), or, for a door the game moves by force (Door.useForceInsteadOfAnimations), whose animated turn would
- * take it off its hinges, by its leaf's physics (HingeDoor.OpenDoor), pushed toward its open side: the push to shut on
- * a door whose open angle lies the other way (HingeDoor.openAngleReversed). Its RPC unbuffered; the door's view, this
- * client's, carries it to every other client.
- */
-void open_now(void* d) {
-  if (phasmo::Door::useForceInsteadOfAnimations.get(d)) {
-    phasmo::HingeDoor::OpenDoor(d, phasmo::HingeDoor::openAngleReversed.get(d), kPushStrength, false);
-    PM_LOG("squatter: a door pushed open");
-    return;
-  }
-  phasmo::HingeDoor::SwingDoor(d, false, kSwingSeconds, 1.0f, false);
-  // How far its hinge opens, against kPassDegrees: a door that opens less lets it through at its open angle.
-  PM_LOG("squatter: a door swung open (it opens %.0f degrees)",
-         gap_degrees(phasmo::HingeDoor::openAngle.get(d), phasmo::Door::closedAngle.get(d)));
-}
-
 /** The Transform HingeDoor.SwingDoor turns: Door.body's, or the door's own when it has no body. */
 void* leaf_transform(void* d) {
   void* body = phasmo::Door::body.get(d);
   return phasmo::Component::get_transform(body && api::alive(body) ? body : d);
+}
+
+/** The angle `d`'s leaf stands at now, in degrees on its hinge axis (HingeDoor.hingeAxis). */
+float leaf_now(void* d) {
+  const phasmo::Vector3 euler = phasmo::Transform::get_localEulerAngles(leaf_transform(d));
+  return leaf_angle(euler, phasmo::HingeDoor::hingeAxis.get(d), phasmo::Axis::X(), phasmo::Axis::Z());
+}
+
+/** Which way `d`'s leaf turns as it opens, read from its hinge's joint (hinge_sides); unknown without a live joint. */
+HingeSides sides_of(void* d) {
+  const auto joint = phasmo::HingeDoor::joint.get(d);
+  if (!joint || !api::alive(joint.raw())) return {};
+  const int32_t axis = phasmo::HingeDoor::hingeAxis.get(d);
+  const int hinge = axis == phasmo::Axis::X() ? 0 : axis == phasmo::Axis::Z() ? 2 : 1;
+  bool mirrored = false;
+  if (const auto parent = phasmo::Transform::get_parent(leaf_transform(d))) {
+    const phasmo::Vector3 scale = phasmo::Transform::get_lossyScale(parent);
+    mirrored = scale.x * scale.y * scale.z < 0.0f;
+  }
+  return hinge_sides(phasmo::Joint::get_axis(joint), hinge,
+                     phasmo::ConfigurableJoint::get_lowAngularXLimit(joint).limit,
+                     phasmo::ConfigurableJoint::get_highAngularXLimit(joint).limit, mirrored);
+}
+
+/**
+ * Opens `d` as the game's ghost moves it, to the side its joint lets its leaf turn to (open_angle): by its animated turn
+ * (HingeDoor.SwingDoor, over kSwingSeconds), or, for a door the game moves by force (Door.useForceInsteadOfAnimations),
+ * whose animated turn would take it off its hinges, by its leaf's physics (HingeDoor.OpenDoor). SwingDoor turns the
+ * leaf by its fraction of the shorter turn to the game's open angle (HingeDoor.openAngle), so a fraction below 0 turns
+ * it the other way. OpenDoor pushes by the side Awake took before HingeDoor.openAngleReversed, turned round by its first
+ * argument; with no joint to read it opens as the ghost's force move (Door.GhostForceDoor) does, its first argument
+ * false. Its RPC unbuffered; the door's view, this client's, carries it to every other client.
+ */
+void open_now(void* d) {
+  const float closed = phasmo::Door::closedAngle.get(d), game = phasmo::HingeDoor::openAngle.get(d);
+  if (phasmo::Door::useForceInsteadOfAnimations.get(d)) {
+    const int push = sides_of(d).push;
+    const int awake = (phasmo::HingeDoor::openAngleReversed.get(d) ? -1 : 1) * (delta_angle(closed, game) >= 0 ? 1 : -1);
+    const bool turnRound = push != 0 && push != awake;
+    phasmo::HingeDoor::OpenDoor(d, turnRound, kPushStrength, false);
+    PM_LOG("squatter: a door pushed open%s", turnRound ? " (its joint's way, against the game's push)" : "");
+    return;
+  }
+  const float now = leaf_now(d), to = open_angle(d), toGame = delta_angle(now, game);
+  if (std::fabs(toGame) < 1.0f) {
+    // Its leaf stands at the game's open angle, so SwingDoor has no turn to take a fraction of. Not seen: the joint
+    // pulls a leaf there back shut unless that is the side it lets it turn to, and then the door is open already.
+    PM_LOG("squatter: a door left alone (its leaf stands at the game's open angle, %.0f degrees from its own)",
+           gap_degrees(game, to));
+    return;
+  }
+  phasmo::HingeDoor::SwingDoor(d, false, kSwingSeconds, delta_angle(now, to) / toGame, false);
+  // How far its hinge opens, against kPassDegrees: a door that opens less lets it through at its open angle.
+  PM_LOG("squatter: a door swung open (it opens %.0f degrees%s)", gap_degrees(to, closed),
+         gap_degrees(to, game) > kShutDegrees ? ", the other way from the game's open angle" : "");
 }
 
 /** Adds the live doors of the Door[] `doors` to `out`, each once. */
@@ -298,11 +334,7 @@ int relock(uint64_t now) {
 }
 
 // How far `d`'s leaf stands from shut, in degrees (gap_degrees), by its angle on its hinge axis.
-float leaf_gap(void* d) {
-  const phasmo::Vector3 euler = phasmo::Transform::get_localEulerAngles(leaf_transform(d));
-  const float angle = leaf_angle(euler, phasmo::HingeDoor::hingeAxis.get(d), phasmo::Axis::X(), phasmo::Axis::Z());
-  return gap_degrees(angle, phasmo::Door::closedAngle.get(d));
-}
+float leaf_gap(void* d) { return gap_degrees(leaf_now(d), phasmo::Door::closedAngle.get(d)); }
 
 bool passable(void* d) {
   if (!d || !api::alive(d)) return true;
@@ -316,9 +348,13 @@ bool shut(void* d) {
 
 bool lets_through(void* d) {
   if (passable(d)) return true;  // no door, another kind of door, or a gap that fits
-  const phasmo::Vector3 euler = phasmo::Transform::get_localEulerAngles(leaf_transform(d));
-  const float angle = leaf_angle(euler, phasmo::HingeDoor::hingeAxis.get(d), phasmo::Axis::X(), phasmo::Axis::Z());
-  return reads_shut(gap_degrees(angle, phasmo::HingeDoor::openAngle.get(d)));  // as far open as it swings
+  return reads_shut(gap_degrees(leaf_now(d), open_angle(d)));  // as far open as it swings
+}
+
+float open_angle(void* d) {
+  const float closed = phasmo::Door::closedAngle.get(d), game = phasmo::HingeDoor::openAngle.get(d);
+  const int side = sides_of(d).angle;
+  return side == 0 ? game : closed + side * std::fabs(delta_angle(closed, game));
 }
 
 std::optional<Leaf> leaf_of(void* d) {
@@ -335,7 +371,7 @@ std::optional<Leaf> leaf_of(void* d) {
   leaf.axis = phasmo::HingeDoor::hingeAxis.get(d);
   leaf.axisX = phasmo::Axis::X();
   leaf.axisZ = phasmo::Axis::Z();
-  leaf.openAngle = phasmo::HingeDoor::openAngle.get(d);
+  leaf.openAngle = open_angle(d);
   return leaf;
 }
 

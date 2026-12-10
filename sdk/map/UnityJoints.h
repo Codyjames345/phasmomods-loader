@@ -30,6 +30,31 @@ inline constexpr pm::sdk::EntryDesc Joint_set_connectedBody{.key = "Joint.set_co
 inline constexpr pm::sdk::EntryDesc Joint_set_axis{.key = "Joint.set_axis", .kind = pm::sdk::Kind::Method,
                                                    .owner = "Joint", .name = "set_axis", .params = UnityJoints_Vector3};
 
+/// The joint's primary axis, in its own body's space (not normalised): a ConfigurableJoint turns about it within its
+/// angular x limits. Inferred: Unity's documented property getter.
+inline constexpr pm::sdk::EntryDesc Joint_get_axis{.key = "Joint.get_axis", .kind = pm::sdk::Kind::Method,
+                                                   .owner = "Joint", .name = "get_axis"};
+
+/// Unity's configurable joint, a Joint. A hinged door's leaf hangs on one (HingeDoor.joint). Inferred: Unity's
+/// documented API.
+inline constexpr pm::sdk::EntryDesc ConfigurableJoint{.key = "ConfigurableJoint", .name = "ConfigurableJoint",
+                                                      .assembly = "UnityEngine.PhysicsModule", .ns = "UnityEngine",
+                                                      .base = &Joint};
+
+/// The low limit of the joint's turn about its axis (Joint.get_axis), a SoftJointLimit in degrees. Its sign is
+/// Unity's, against the right-hand rule: on Unity 6000.0.71f1 a joint limited to 0 and 90 lets its body turn only by a
+/// negative angle about the axis (sdk/systems/doors.md, "Which side a hinge opens to"). Inferred: Unity's documented
+/// property getter; the sign tested in Unity.
+inline constexpr pm::sdk::EntryDesc ConfigurableJoint_get_lowAngularXLimit{
+    .key = "ConfigurableJoint.get_lowAngularXLimit", .kind = pm::sdk::Kind::Method, .owner = "ConfigurableJoint",
+    .name = "get_lowAngularXLimit"};
+
+/// The high limit of the joint's turn about its axis, a SoftJointLimit in degrees, signed as the low one
+/// (ConfigurableJoint.get_lowAngularXLimit). Inferred: Unity's documented property getter.
+inline constexpr pm::sdk::EntryDesc ConfigurableJoint_get_highAngularXLimit{
+    .key = "ConfigurableJoint.get_highAngularXLimit", .kind = pm::sdk::Kind::Method, .owner = "ConfigurableJoint",
+    .name = "get_highAngularXLimit"};
+
 /// Unity's character joint: a ball and socket with a twist limit about its axis and two swing limits, the joint of a
 /// ragdoll's limbs. Inferred: Unity's documented API.
 inline constexpr pm::sdk::EntryDesc CharacterJoint{.key = "CharacterJoint", .name = "CharacterJoint",
@@ -103,8 +128,9 @@ namespace phasmo {
 /// @addtogroup runtime
 /// @{
 
-/// Unity's SoftJointLimit, as the joint's limit setters take it: the limit in degrees, its bounce (0 to 1), and how
-/// near the limit the joint starts to resist. Passed by address, as the x64 convention passes a struct this size.
+/// Unity's SoftJointLimit, as the joint's limit setters take it and its getters give it: the limit in degrees, its
+/// bounce (0 to 1), and how near the limit the joint starts to resist. Passed by address, as the x64 convention passes
+/// a struct this size.
 struct SoftJointLimit {
   float limit = 0.0f;            ///< the limit, degrees
   float bounciness = 0.0f;       ///< how much it bounces off the limit, 0 to 1
@@ -117,6 +143,24 @@ struct Joint {
   static constexpr pm::api::Method<pm::map::Joint_set_connectedBody, void(pm::api::Ref<pm::map::Joint>, pm::api::Ref<pm::map::Rigidbody>)> set_connectedBody{};
   /// set_axis(joint, &axis): its primary axis in its body's space. Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::Joint_set_axis, void(pm::api::Ref<pm::map::Joint>, const Vector3*)> set_axis{};
+  /// get_axis(joint): its primary axis in its body's space. Main thread. Unresolved: all zero.
+  static constexpr pm::api::Method<pm::map::Joint_get_axis, Vector3(pm::api::Ref<pm::map::Joint>)> get_axis{};
+};
+
+/// Unity's configurable joint. `joint` below is one.
+struct ConfigurableJoint {
+  /// The type: klass(), is(obj), type_object(). Unresolved: null and false.
+  static constexpr pm::api::Type<pm::map::ConfigurableJoint> type{};
+  /// get_lowAngularXLimit(joint): the low limit of its turn about its axis, degrees in Unity's sign (the map entry's
+  /// note). Main thread. Unresolved: all zero.
+  static constexpr pm::api::Method<pm::map::ConfigurableJoint_get_lowAngularXLimit,
+                                   SoftJointLimit(pm::api::Ref<pm::map::ConfigurableJoint>)>
+      get_lowAngularXLimit{};
+  /// get_highAngularXLimit(joint): the high limit of its turn about its axis, degrees in Unity's sign. Main thread.
+  /// Unresolved: all zero.
+  static constexpr pm::api::Method<pm::map::ConfigurableJoint_get_highAngularXLimit,
+                                   SoftJointLimit(pm::api::Ref<pm::map::ConfigurableJoint>)>
+      get_highAngularXLimit{};
 };
 
 /// Unity's character joint. `joint` below is one.

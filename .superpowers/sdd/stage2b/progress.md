@@ -1451,3 +1451,35 @@ the wrong way (push instead of pull), which got it stuck in a loop until I opene
 SMOKE: at a door that swings toward it, the Squatter plays the pull clip and goes through after one swing (one "a door
 swung open (it opens N degrees)" line); at one that swings away, the push clip. Clip changes show no body jump. The
 sheet swings and trails as it runs and stops; note whether it spreads in a fall or folds through itself.
+
+## 2026-12-10: the side the Squatter opens a door to
+
+User, after the fixes above: "it opened away from the squatter, but the door it was opening only opens the other way. I
+could not physically open it the direction the squatter was trying to open it".
+- The game's ghost door move opens a hinged door exactly as the Squatter did: Door.GhostOpenDoorAnimated's coroutine
+  calls HingeDoor.SwingDoor's virtual slot (open, a fraction) for a slow open, and Door.GhostForceDoor's coroutine calls
+  HingeDoor.OpenDoor's slot with its first argument false. So the swing to HingeDoor.openAngle was the game's own.
+- Proof of the physics, offline: a batch-mode Unity 6000.0.71f1 project (the game's engine) with a box on a
+  ConfigurableJoint. Limits [0, 90] about +y allow only negative angles; a body set kinematic on the other side and let
+  go is pulled back shut (the loop: SwingDoor then UnGrabbedDoor every 1.1 s). A mirrored parent turns the local
+  angle's side round, not the push's; the leaf's own mirror and the secondary axis change nothing.
+- The scene files (UnityPy, 1,149 hinged doors): Awake's flags often disagree with the joint. By the rule, 909 doors
+  open to the joint's side by both swing and push, 56 by the push only (openAngleReversed set without a mirrored parent,
+  or the reverse), 8 by the swing only, 176 by neither (mostly cupboards with isDoorRotationBackwards set; suspicious,
+  but not tested in game). The map of the user's contract is not logged, so the door is not identified.
+- The 2026-11-09 claim (OpenDoor's push drives a door with openAngleReversed against its stop) was wrong by the rule:
+  the push is on the joint's side for those doors. The Squatter's force path passed openAngleReversed as the close flag;
+  it now pushes the joint's way (false, as GhostForceDoor, unless the joint says otherwise).
+- Fix: map HingeDoor.joint (+ field, Decompiled from Awake), Joint.get_axis, ConfigurableJoint and its two angular x
+  limit getters (UnityJoints.h; Joint already existed there). Squatter: hinge_sides (pure, the rule), open_angle (the
+  game's distance from shut, on the joint's side; the game's angle when the joint does not say), SwingDoor with
+  fraction delta(now, target) / delta(now, game) (-1 for the other side; nothing in SwingDoor limits the fraction),
+  lets_through and leaf_of (so the pull or push clip) use open_angle. Logs say when a door went against the game's side.
+- Tests: squatter_door_test a_hinge_opens_to_the_side_its_joint_allows, a_door_opens_to_the_side_its_joint_allows,
+  a_door_moved_by_force_is_pushed_to_its_open_side (rewritten: no joint -> false, as the ghost) - red by compile, green.
+  gamecheck: the 5 new entries resolve (HingeDoor.joint at the field Awake reads); 4 missing as before; the 432 -Expect
+  mismatches are the stale expect files (handoff item), none from this. Build record refreshed without -Expect.
+  validate.ps1 passed. Raw numbers: re/dump/notes/2026-12-10-hinge-side.txt.
+- Not done: Asterion swings broken doors fully open to HingeDoor.openAngle too (asterion.cpp), the same wrong side on
+  such doors; and LevelControllerOpenDoor's note blames nothing specific for the 2026-11-09 failure, only "likeliest".
+SMOKE: smoke list line "(2026-12-10) Every door it opens swings the way a player can push it".

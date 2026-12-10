@@ -135,6 +135,31 @@ inline float delta_angle(float from, float to) {
   return d > 180.0f ? d - 360.0f : d;
 }
 
+/** Which way a hinged door's leaf turns as it opens, as its joint lets it (hinge_sides): +1, -1, or 0 for unknown. */
+struct HingeSides {
+  int push = 0;   // the sign of a push about the leaf's own hinge axis that opens it (HingeDoor.OpenDoor's)
+  int angle = 0;  // the sign of the turn of its local angle on that axis (Transform.localEulerAngles; HingeDoor.SwingDoor)
+};
+
+/**
+ * Which side of shut a hinge's ConfigurableJoint lets its leaf turn to, as Unity's physics does it (tested in batch mode
+ * on Unity 6000.0.71f1, the game's; sdk/systems/doors.md, "Which side a hinge opens to"). `axis` is the joint's axis
+ * (Joint.get_axis), `hinge` which of its parts the leaf turns about (0 x, 1 y, 2 z: HingeDoor.hingeAxis), `low` and
+ * `high` its angular x limits in degrees, of which the high one counts when the low one is 0, else the low one, as
+ * HingeDoor.Awake takes them, and `parentMirrored` whether the leaf's parent is mirrored (its lossy scale's parts
+ * multiply to below 0). A joint limited to 0 and 90 about +y lets its body turn only by a negative angle; an axis
+ * pointing the other way turns that round; under a mirrored parent the local angle turns the other way from the body,
+ * which a push about the body's own axis does not. Unknown (0) for no limit, or an axis across the hinge.
+ */
+inline HingeSides hinge_sides(phasmo::Vector3 axis, int hinge, float low, float high, bool parentMirrored) {
+  const float limit = low == 0.0f ? high : low;
+  const float along = hinge == 0 ? axis.x : hinge == 2 ? axis.z : axis.y;
+  const float length = std::sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+  if (limit == 0.0f || length == 0.0f || std::fabs(along) < 0.5f * length) return {};
+  const int push = (limit > 0.0f ? -1 : 1) * (along > 0.0f ? 1 : -1);
+  return {push, parentMirrored ? -push : push};
+}
+
 /** A door's leaf as this client sees it, for the side it swings to and where its handle is. */
 struct Leaf {
   phasmo::Vector3 pivot;           // the leaf's Transform's position: SwingDoor turns it about this point
@@ -142,12 +167,12 @@ struct Leaf {
   phasmo::Vector3 euler;           // its local Euler angles
   phasmo::Vector3 centre;          // the middle of its collider's box
   int32_t axis = 0, axisX = 0, axisZ = 0;  // HingeDoor.hingeAxis and the Axis values X and Z (leaf_angle)
-  float openAngle = 0;             // HingeDoor.openAngle
+  float openAngle = 0;             // where it turns to as it opens (open_angle)
 };
 
 /**
  * Whether opening `leaf` swings it toward `ghost`: its middle, turned a little about the hinge from where it stands
- * toward its open angle as HingeDoor.SwingDoor turns it, moves (on the flat) toward where `ghost` stands.
+ * toward its open angle (open_angle) as HingeDoor.SwingDoor turns it, moves (on the flat) toward where `ghost` stands.
  */
 inline bool swings_toward(const Leaf& leaf, phasmo::Vector3 ghost) {
   const float now = leaf_angle(leaf.euler, leaf.axis, leaf.axisX, leaf.axisZ);
@@ -195,10 +220,19 @@ bool shut(void* door);
 
 /**
  * Whether `door` lets the Squatter through on this client: passable, or a hinged door whose leaf stands at its own open
- * angle (HingeDoor.openAngle, within kShutDegrees), as open as it goes even when that is under kPassDegrees. True for no
- * door or one gone. Any client. Main thread.
+ * angle (open_angle, within kShutDegrees), as open as it goes even when that is under kPassDegrees. True for no door or
+ * one gone. Any client. Main thread.
  */
 bool lets_through(void* door);
+
+/**
+ * The angle the hinged `door`'s leaf opens to, in degrees on its hinge axis: as far from shut (Door.closedAngle) as the
+ * game's open angle (HingeDoor.openAngle), on the side its joint (HingeDoor.joint) lets it turn to (hinge_sides, with
+ * the leaf's parent's lossy scale). The game's open angle lies on the other side on some doors, and a leaf turned there
+ * is pulled back shut as soon as it is let go (user, 2026-12-10). The game's open angle when the joint does not say.
+ * Any client. Main thread.
+ */
+float open_angle(void* door);
 
 /**
  * The leaf of the hinged `door` as this client sees it now: Door.body's Transform, which HingeDoor.SwingDoor turns, and
@@ -209,12 +243,14 @@ std::optional<Leaf> leaf_of(void* door);
 
 /**
  * On the master: swings the shut `door` open with the game's own HingeDoor.SwingDoor, all the way to its open angle
- * over kSwingSeconds, which makes no ghost sound and leaves no EMF reading, count or fingerprint. Opened at once when this client owns the door's view (always
- * offline). Otherwise it asks for the view (PhotonView.RequestOwnership, granted to a Takeover view when it comes back)
- * and answers Waiting; open_step opens the door once the view is this client's, since a leaf moved on a client that does
- * not own its view is pulled back to the owner's angle and seen by nobody. Refused, doing nothing, when may_open says
- * no, or while another door waits (the same door again answers Waiting and asks nothing more). The side is the
- * door's own open side (HingeDoor.openAngle). `now` is milliseconds on any steady clock. Main thread.
+ * (open_angle) over kSwingSeconds, which makes no ghost sound and leaves no EMF reading, count or fingerprint; a door
+ * the game moves by force (Door.useForceInsteadOfAnimations) is pushed open with HingeDoor.OpenDoor instead. Opened at
+ * once when this client owns the door's view (always offline). Otherwise it asks for the view
+ * (PhotonView.RequestOwnership, granted to a Takeover view when it comes back) and answers Waiting; open_step opens the
+ * door once the view is this client's, since a leaf moved on a client that does not own its view is pulled back to the
+ * owner's angle and seen by nobody. Refused, doing nothing, when may_open says no, or while another door waits (the
+ * same door again answers Waiting and asks nothing more). The side is the one the door's joint lets its leaf turn to
+ * (open_angle). `now` is milliseconds on any steady clock. Main thread.
  */
 Opening open_quietly(void* door, uint64_t now);
 

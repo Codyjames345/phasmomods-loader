@@ -67,6 +67,7 @@ player with no room yet has not entered any trigger, and a count that meets one 
   `Transform.get_localEulerAngles` on that axis: x for `Axis.X`, z for `Axis.Z`, else y.
 - `Door.closedAngle` is its angle when shut and `HingeDoor.openAngle` its angle when fully open, both in degrees
   on that axis. `HingeDoor.Awake` sets the open angle from the hinge's limit, so read it once the door is awake.
+  On some doors the open angle lies on the side the leaf cannot turn to: see "Which side a hinge opens to".
 - `Door.closed` is not the leaf's state (see "Opening a door quietly"): whether the leaf is shut is
   `HingeDoor.Update`'s snap test, its angle within 7 degrees of `Door.closedAngle`.
 - To turn a leaf yourself, make its body kinematic (`Rigidbody.set_isKinematic`), set the angle on the hinge's
@@ -194,33 +195,72 @@ the game's quiet opener (below) move a leaf.
 
 ## Opening a door quietly
 
-**Mid-contract, open a door with `HingeDoor.SwingDoor(false, seconds, 1, false)`.** `SwingDoor` turns the leaf
-(`Door.body`'s Transform) with a DOTween rotation from where it stands to the door's open angle (`HingeDoor.openAngle`),
-the shorter way round, over the seconds given; the third argument is how much of the way (1: all of it), and the first
-turns it to `Door.closedAngle` instead. It makes the leaf kinematic while it turns and frees it at the end, when the game
-lets the door go as a player's release does (`Door.UnGrabbedDoor`). Then it checks the door's occlusion portal and tells
-every client by an RPC that takes no `PhotonMessageInfo`, buffered when its last argument is true. It makes no Noise
-sound and leaves no EMF reading, `LevelStats` count or fingerprint: the ghost's own door move does those around its
-turn. It moves the leaf only on the view's owner, so take the view first. Its caller in the game was not traced (it is
-reached through its virtual slot). Custom Ghosts' Squatter uses `SwingDoor`.
+**Mid-contract, open a door with `HingeDoor.SwingDoor(false, seconds, fraction, false)`.** `SwingDoor` turns the leaf
+(`Door.body`'s Transform) with a DOTween rotation from where it stands toward the door's open angle
+(`HingeDoor.openAngle`), the shorter way round, over the seconds given. The third argument is how much of that turn
+(1: all of it); nothing limits it, so a fraction below 0 turns the leaf the other way. The first argument turns it
+toward `Door.closedAngle` instead. Check which side the leaf can turn to first ("Which side a hinge opens to"). It
+makes the leaf kinematic while it turns and frees it at the end, when the game lets the door go as a player's release
+does (`Door.UnGrabbedDoor`). Then it checks the door's occlusion portal and tells every client by an RPC that takes no
+`PhotonMessageInfo`, buffered when its last argument is true. It makes no Noise sound and leaves no EMF reading,
+`LevelStats` count or fingerprint: the ghost's own door move does those around its turn. It moves the leaf only on the
+view's owner, so take the view first. The game reaches it through its virtual slot: the coroutine of the ghost's door
+move (`Door.GhostOpenDoorAnimated`) calls the one slot of that shape, open and with a fraction, for a slow open. Custom
+Ghosts' Squatter uses `SwingDoor`.
 
 **But not on a door the game moves by force.** The turn sets the leaf's other two angles to 0, so a door whose leaf is
 built turned on another axis comes off its hinges. The ghost's own door move (`Door.GhostOpenDoorAnimated`) pushes a
 door whose `Door.useForceInsteadOfAnimations` is set with `Door.GhostForceDoor`, and turns the rest. Open such a door
-with `HingeDoor.OpenDoor`'s physics push toward its open side: `OpenDoor(true, ...)` when `HingeDoor.openAngleReversed`
-is set, `OpenDoor(false, ...)` otherwise (the next paragraph says why).
+with `HingeDoor.OpenDoor`'s physics push, its first argument false as the ghost's force move passes it, or set when the
+push's side is not the joint's (the next paragraph and "Which side a hinge opens to").
 
-**Don't open a door with `HingeDoor.OpenDoor`'s physics push.** `OpenDoor` frees the leaf's Rigidbody and pushes it about
-its hinge with `Rigidbody.AddRelativeTorque`, by 0.05 times `Random.Range(1, 5)` (or the strength given, when above 0).
-Its side comes from `isDoorRotationBackwards` and whether the hinge joint's low angular limit is 0, but leaves out the
-flag `HingeDoor.Awake` also applies to the open angle, so on a door with that flag set the push drives the leaf against
-its shut stop (the Squatter's test of 2026-11-09: a door that swings away stayed shut). The game calls `OpenDoor` only
-to shut a door, and then sets the shut rotation outright. The contract-start opener below sets the angle outright too,
-and mid-contract that did not hold: in the user's test of 2026-11-09 a door it opened seven times in seven seconds, from
-the master owning its view, never moved; why was not found.
+**`HingeDoor.OpenDoor`'s physics push leaves the leaf swinging free.** `OpenDoor` frees the leaf's Rigidbody and pushes
+it about its own hinge axis with `Rigidbody.AddRelativeTorque`, by 0.05 times `Random.Range(1, 5)` (or the strength
+given, when above 0). Its side comes from `isDoorRotationBackwards` and whether the hinge joint's low angular limit is
+0, the side `HingeDoor.Awake` takes before it applies `HingeDoor.openAngleReversed`, turned round when its first
+argument is set. The ghost's force move (`Door.GhostForceDoor`) opens a door with it, its first argument false. The
+contract-start opener below sets the angle outright, and mid-contract that did not hold: in the user's test of
+2026-11-09 a door it opened seven times in seven seconds, from the master owning its view, never moved. The likeliest
+cause is the next section's: a leaf set on the side its joint does not allow is pulled back shut.
 
 Which way a leaf swings as it opens: turn its middle (its collider's box) a little about its own position, toward
-`HingeDoor.openAngle` from the angle it stands at on `HingeDoor.hingeAxis`, and see which side it moves to.
+the side it opens to from the angle it stands at on `HingeDoor.hingeAxis`, and see which side it moves to.
+
+### Which side a hinge opens to
+
+A hinged leaf hangs on a `ConfigurableJoint` (`HingeDoor.joint`), and the joint alone decides which way it can turn.
+`SwingDoor` and `LevelControllerOpenDoor` turn the leaf's Transform while it is kinematic, so they can put it anywhere;
+when the leaf is let go, a leaf on the side its joint does not allow is pulled back shut. A mod that opens a door must
+open it to the joint's side.
+
+`HingeDoor.Awake` does not read that side from the joint alone. It starts from the side of 0 the joint's limit lies on
+(the high limit when the low one is 0, else the low one), turns it round when the door's scene flag
+`isDoorRotationBackwards` is set, and turns it round again for `HingeDoor.openAngle` when `HingeDoor.openAngleReversed`
+is set. Those flags do not always match the joint. The scene files of build 47ffa885 hold 1,149 hinged doors
+(cupboards and lids included). Their joints' axes and limits and their flags, read from the files and judged by the rule
+below (not run in the game), give: 909 open to the joint's side by both the swing and the push, 56 by the push only, 8
+by the swing only, and 176 by neither. Most of those 176 are cupboard and cabinet doors with `isDoorRotationBackwards`
+set.
+
+The rule, tested on Unity 6000.0.71f1 (the game's engine) in batch mode, with a leaf on a ConfigurableJoint hinged at
+its edge:
+
+- A joint limited to 0 and 90 degrees about its axis `+y` lets its body turn only by a negative angle about `+y`: a
+  push about `+y` does not move it, a push about `-y` opens it 90 degrees. Limited to -90 and 0 it is the other way.
+  The sign is Unity's, against the right-hand rule.
+- An axis pointing the other way (`Joint.get_axis` giving `-y`) turns that round.
+- A body set kinematic to an angle on the allowed side stays open when let go; one set on the other side is pulled
+  back shut.
+- Under a mirrored parent (a lossy scale whose three parts multiply to below 0) the leaf's local angle
+  (`Transform.get_localEulerAngles`, which `SwingDoor` turns) runs the other way from the body's turn, so the allowed
+  side of the local angle turns round. A push about the body's own axis does not. The leaf's own mirrored scale changes
+  neither. The secondary axis (`(0, 1, 0)`, `(1, 0, 0)`, `(0, 0, 1)` or none) changes neither.
+
+So: take the limit as Awake does, the side a push opens to is the opposite sign of that limit, times the sign of the
+joint's axis on the hinge axis; the side the local angle opens to is that, turned round under a mirrored parent. Custom
+Ghosts' Squatter (`hinge_sides` in `mods/custom_ghosts/squatter_door.h`) opens a door that way: as far from shut as
+`HingeDoor.openAngle` lies, on the joint's side, with `SwingDoor`'s fraction below 0 when that is the other side, and
+the game's open angle when the joint's axis lies across the hinge or it has no limit.
 
 The contract-start opener:
 

@@ -16,6 +16,9 @@ major version `PmHostApi` and every published struct only grow at the end, and e
 - `MenuObjects.buttons`, `ConnectToServer.TrainingButton` and `PersistentCall.m_MethodName`: the objects the main menu
   shows, Training's click, and the method a listener saved with the scene calls. With them the host finds the News and
   Training tapes by what their clicks call, not by their names in the scene.
+- `HingeDoor.joint`, `Joint.get_axis`, `ConfigurableJoint` and its `get_lowAngularXLimit` and `get_highAngularXLimit`:
+  the joint a hinged door's leaf hangs on, which alone decides the side the leaf can turn to. `sdk/systems/doors.md`,
+  "Which side a hinge opens to", gives the rule, tested on the game's Unity.
 
 ### Changed
 
@@ -31,6 +34,10 @@ major version `PmHostApi` and every published struct only grow at the end, and e
 - On build 27202339 the ghost's door step after a pulse is `GhostActivity.InteractWithARandomDoor`, which holds a
   copy of `GhostActivity.GetDoorToOpen`'s pick, so a hook on `GetDoorToOpen` no longer sees the ghost's own idle door.
   Hook `InteractWithARandomDoor`, or `GhostAI.ChangeState` with `GhostState.door` inside it, to change that door.
+
+- The notes on `HingeDoor.OpenDoor` and `HingeDoor.openAngleReversed` no longer say the push opens a door with that flag
+  against its stop. The push turns the leaf about its own axis by the side the joint's limit and
+  `isDoorRotationBackwards` give, and on some doors `HingeDoor.openAngle` is the side the joint does not allow.
 
 ### Removed
 

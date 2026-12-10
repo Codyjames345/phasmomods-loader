@@ -1126,6 +1126,7 @@ The user's test of 2026-11-09: kicking the wall beside a closet, doors off their
 
 - [ ] At a closet it stands squarely in front of the doors, turns to face them, and its kick lands on the doors, not the wall beside them; the knock plays. Try a closet whose doors sit near a corner.
 - [ ] Every door it opens stays on its hinges, and it opens each door once: the host's `mods.log` has one `squatter: a door swung open` or `squatter: a door pushed open` per door. Note any door that comes off or opens again.
+- [ ] (2026-12-10) Every door it opens swings the way a player can push it, and stays open: none swings the other way and falls back shut. A `mods.log` line `the other way from the game's open angle` or `its joint's way, against the game's push` marks a door whose game data points the wrong way; note the map and which door. Try bathroom and cupboard doors and the leaves of double doors on several maps.
 
 Footsteps from the players' own sounds (user 2026-11-09).
 

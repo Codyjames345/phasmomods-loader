@@ -13,6 +13,7 @@
 #include "UnityAudio.h"
 #include "UnityObject.h"
 #include "UnityPostProcessing.h"
+#include "UnityJoints.h"
 #include "UnityWorld.h"
 
 namespace pm::map {
@@ -36,6 +37,9 @@ inline constexpr pm::sdk::Fact Door_locked_facts[] = {
 // HingeDoor has two floats of its own; HingeDoor.Awake stores only the open angle.
 inline constexpr pm::sdk::Fact HingeDoor_openAngle_facts[] = {
     {.is = pm::sdk::Fact::Is::Stores, .method = "HingeDoor.Awake"}};
+// HingeDoor has one ConfigurableJoint field, which HingeDoor.Awake reads the limits from.
+inline constexpr pm::sdk::Fact HingeDoor_joint_facts[] = {
+    {.is = pm::sdk::Fact::Is::Loads, .method = "HingeDoor.Awake"}};
 // Door has two fields of its own type. Of Door's methods only GhostOpenDoorEvent reads the other leaf, and
 // Door.Convert copies both, so the load singles it out.
 inline constexpr pm::sdk::Fact Door_otherDoor_facts[] = {
@@ -564,10 +568,12 @@ inline constexpr const char* HingeDoor_OpenDoor_params[] = {"bool", "float", "bo
 /// the leaf on the view's owner only, and the door's PhotonTransformView carries it to the rest, so call it on the owner
 /// (Door.view; take the view first). No direct caller: the game reaches it through its virtual slot. The push is
 /// 0.05 times Random.Range(1, 5) when the strength is not above 0; to shut, the strength times 5. Its side comes from
-/// isDoorRotationBackwards and whether the hinge joint's low angular limit is 0, and leaves out the flag Awake also
-/// applies to HingeDoor.openAngle: on a door with that flag set, opening pushes the leaf against its shut stop. The game
-/// itself calls it only to shut a door, and then sets the shut rotation outright. To open a door, HingeDoor.SwingDoor
-/// turns the leaf to HingeDoor.openAngle. Decompiled.
+/// isDoorRotationBackwards and whether the hinge joint's low angular limit is 0, and leaves out
+/// HingeDoor.openAngleReversed, so on a door with that flag set it opens toward the other side from
+/// HingeDoor.openAngle. The push turns the leaf about its own hinge axis, which a mirrored parent does not turn round,
+/// so where the flags agree with the joint (sdk/systems/doors.md, "Which side a hinge opens to") opening pushes the leaf
+/// the way its joint lets it turn. The ghost's force move (Door.GhostForceDoor) opens a door with it, its first
+/// argument false. Decompiled.
 inline constexpr pm::sdk::EntryDesc HingeDoor_OpenDoor{.key = "HingeDoor.OpenDoor", .kind = pm::sdk::Kind::Method,
                                                        .confidence = pm::sdk::Confidence::Decompiled,
                                                        .owner = "HingeDoor", .name = "OpenDoor",
@@ -576,13 +582,25 @@ inline constexpr pm::sdk::EntryDesc HingeDoor_OpenDoor{.key = "HingeDoor.OpenDoo
 inline constexpr pm::sdk::Fact HingeDoor_openAngleReversed_facts[] = {
     {.is = pm::sdk::Fact::Is::Loads, .method = "HingeDoor.Awake"}};
 
-/// Whether Awake turns the open angle (HingeDoor.openAngle) to the other side of shut from the one its push takes:
-/// HingeDoor.OpenDoor's push leaves this out, so on a door with it set, opening pushes the leaf against its shut stop,
-/// and a push to shut (its first argument set) opens it instead. HingeDoor's public bool that Awake reads. Decompiled.
+/// Whether Awake turns the open angle (HingeDoor.openAngle) to the other side of shut from the one its push takes
+/// (HingeDoor.OpenDoor leaves it out). Set in the scene. It matches the case the turn of the leaf's angle needs it
+/// for, a mirrored parent, on few doors: of the 1,149 hinged doors in the build 47ffa885 scene files, 47 set it and 27
+/// have a mirrored parent, and only 5 doors are both (sdk/systems/doors.md, "Which side a hinge opens to").
+/// HingeDoor's public bool that Awake reads. Decompiled.
 inline constexpr pm::sdk::EntryDesc HingeDoor_openAngleReversed{
     .key = "HingeDoor.openAngleReversed", .kind = pm::sdk::Kind::Field, .confidence = pm::sdk::Confidence::Decompiled,
     .owner = "HingeDoor", .type = "bool", .facts = HingeDoor_openAngleReversed_facts,
     .access = pm::sdk::Visibility::Public};
+
+/// The ConfigurableJoint the door's leaf hangs on: HingeDoor's one field of that type, which Awake reads the joint's
+/// limits from for HingeDoor.openAngle. Its axis (Joint.get_axis) and angular x limits
+/// (ConfigurableJoint.get_lowAngularXLimit, get_highAngularXLimit) say which side of shut the leaf can turn to
+/// (sdk/systems/doors.md, "Which side a hinge opens to"). Null until Awake. Decompiled.
+inline constexpr pm::sdk::EntryDesc HingeDoor_joint{.key = "HingeDoor.joint", .kind = pm::sdk::Kind::Field,
+                                                    .confidence = pm::sdk::Confidence::Decompiled,
+                                                    .owner = "HingeDoor", .type = "ConfigurableJoint",
+                                                    .facts = HingeDoor_joint_facts,
+                                                    .access = pm::sdk::Visibility::Public};
 
 /// Locks the door the game's way, a shut door only: when it is not locked yet and either `force` is true or its
 /// leaf is nearly shut, the leaf snaps to its closed angle; then a shut (or forced) door is marked locked here,
@@ -594,8 +612,11 @@ inline constexpr pm::sdk::EntryDesc HingeDoor_LockDoor{.key = "HingeDoor.LockDoo
                                                        .params = HingeDoor_LockDoor_params};
 
 /// The leaf's angle when the door stands open, in degrees on its hinge axis (HingeDoor.hingeAxis): Awake sets it to
-/// Door.closedAngle plus the hinge joint's limit, on the side the joint opens to. HingeDoor.SwingDoor turns the leaf
-/// to it, and HingeDoor.LevelControllerOpenDoor part of the way to it. HingeDoor's float that Awake stores. Decompiled.
+/// Door.closedAngle plus the size of the hinge joint's limit, on a side it works out from the door's scene flags
+/// (isDoorRotationBackwards, which side of 0 the joint's limit lies, HingeDoor.openAngleReversed). HingeDoor.SwingDoor
+/// turns the leaf to it, and HingeDoor.LevelControllerOpenDoor part of the way to it. On some doors that side is not
+/// the one the joint lets the leaf turn to: a leaf turned there is pulled back shut as soon as it is let go
+/// (sdk/systems/doors.md, "Which side a hinge opens to"). HingeDoor's float that Awake stores. Decompiled.
 inline constexpr pm::sdk::EntryDesc HingeDoor_openAngle{.key = "HingeDoor.openAngle", .kind = pm::sdk::Kind::Field,
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "HingeDoor", .type = "float",
@@ -605,13 +626,17 @@ inline constexpr const char* HingeDoor_SwingDoor_params[] = {"bool", "float", "f
 
 /// Turns the leaf (Door.body's Transform) with a DOTween rotation, not its physics: (close, seconds, fraction,
 /// buffered). It makes the leaf kinematic, ends any swing under way, and turns it from where it stands toward
-/// Door.closedAngle when `close` is set, else HingeDoor.openAngle, `fraction` of the way (1: all of it), over `seconds`.
+/// Door.closedAngle when `close` is set, else HingeDoor.openAngle, the shorter way round, by `fraction` of that turn
+/// (1: all of it), over `seconds`. Nothing limits the fraction: below 0 it turns the leaf the other way. A leaf turned
+/// to the side its joint does not allow is pulled back shut when it is let go (sdk/systems/doors.md, "Which side a hinge
+/// opens to").
 /// At the end the leaf is free again and the game lets the door go as a player's release does (Door.UnGrabbedDoor).
 /// Then it checks the door's occlusion portal and tells every client by an RPC that takes no PhotonMessageInfo, buffered
 /// when `buffered` is set. It makes no Noise sound and leaves no EMF reading, LevelStats count or fingerprint: the
 /// game's own ghost door move does those around it. The rotation moves the leaf on the view's owner only, and the
 /// door's PhotonTransformView carries it to the rest, so call it on the owner (Door.view; take the view first). No direct
-/// caller: the game reaches it through its virtual slot. HingeDoor's one method of this shape. Decompiled.
+/// caller: the game reaches it through its virtual slot, from the coroutine of the ghost's door move
+/// (Door.GhostOpenDoorAnimated). HingeDoor's one method of this shape. Decompiled.
 inline constexpr pm::sdk::EntryDesc HingeDoor_SwingDoor{.key = "HingeDoor.SwingDoor", .kind = pm::sdk::Kind::Method,
                                                         .confidence = pm::sdk::Confidence::Decompiled,
                                                         .owner = "HingeDoor", .type = "void",
@@ -803,8 +828,10 @@ struct HingeDoor {
   /// OpenDoor(door, close, strength, buffered): swings it with its leaf's physics, open or shut, with no ghost's trace,
   /// on the view's owner (strength -1 for the game's random push). Unresolved: does nothing.
   static constexpr pm::api::Method<pm::map::HingeDoor_OpenDoor, void(pm::api::Ref<pm::map::HingeDoor>, bool, float, bool)> OpenDoor{};
-  /// Whether its open angle lies the other way from its push: openAngleReversed.get(door). Unresolved: false.
+  /// Whether Awake turned its open angle the other way from its push: openAngleReversed.get(door). Unresolved: false.
   static constexpr pm::api::Field<pm::map::HingeDoor_openAngleReversed, bool> openAngleReversed{};
+  /// The ConfigurableJoint its leaf hangs on: joint.get(door). Null before Awake. Unresolved: null.
+  static constexpr pm::api::Field<pm::map::HingeDoor_joint, pm::api::Ref<pm::map::ConfigurableJoint>> joint{};
   /// The leaf's open angle in degrees: openAngle.get(door). Unresolved: 0.
   static constexpr pm::api::Field<pm::map::HingeDoor_openAngle, float> openAngle{};
   /// SwingDoor(door, close, seconds, fraction, buffered): turns the leaf toward its open angle (or shut) with no ghost's
