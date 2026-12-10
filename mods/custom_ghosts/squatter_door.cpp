@@ -73,7 +73,9 @@ void open_now(void* d) {
     return;
   }
   phasmo::HingeDoor::SwingDoor(d, false, kSwingSeconds, 1.0f, false);
-  PM_LOG("squatter: a door swung open");
+  // How far its hinge opens, against kPassDegrees: a door that opens less lets it through at its open angle.
+  PM_LOG("squatter: a door swung open (it opens %.0f degrees)",
+         gap_degrees(phasmo::HingeDoor::openAngle.get(d), phasmo::Door::closedAngle.get(d)));
 }
 
 /** The Transform HingeDoor.SwingDoor turns: Door.body's, or the door's own when it has no body. */
@@ -343,10 +345,12 @@ bool may_open(void* d) {
   if (!phasmo::HingeDoor::type.is(d)) return false;  // the opener traced is HingeDoor's own
   const std::vector<void*> doors = exits();
   if (std::find(doors.begin(), doors.end(), d) != doors.end() || holds(d)) return false;
-  // A door of kind None, as the game's own contract-start opener takes, whose gap is too narrow to pass (gap_degrees,
-  // fits), never Door.closed, which stays set on a door its physics swung open.
+  // A door of kind None, as the game's own contract-start opener takes, that does not let it through yet (lets_through:
+  // its gap too narrow to pass, gap_degrees and fits, and its leaf short of its own open angle), never Door.closed,
+  // which stays set on a door its physics swung open. A door already as open as it goes is never opened again: that
+  // replayed the clip at it over and over (user, 2026-12-10).
   if (phasmo::Door::kind.get(d) != phasmo::DoorKind::None()) return false;
-  if (fits(leaf_gap(d))) return false;
+  if (lets_through(d)) return false;
   void* interact = phasmo::Door::interact.get(d);
   if (!interact || !api::alive(interact)) return false;
   // What the game holds the door to now, left as it is: a lock, a switch-off, a hand or a ghost's force on it.

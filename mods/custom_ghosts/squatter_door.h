@@ -173,10 +173,11 @@ enum class Opening {
 /**
  * Whether the master may open `door` quietly now. True only on the master, in a contract (a live LevelController), for
  * a live HingeDoor (HingeDoor.OpenDoor is HingeDoor's own) that is not an exit of the map (exits, so
- * never one the Squatter holds), of kind DoorKind.None, unlocked (Door.locked), grabbable (Door.grabbable), reading shut
- * (Door.closed), and whose PhotonObjectInteract nothing is using (PhotonObjectInteract.inUse). The kind, shut and
- * interact tests are the game's own contract-start opener's; the lock, the grab switch and the use are left as the game
- * holds them. Main thread.
+ * never one the Squatter holds), of kind DoorKind.None, that does not let it through yet (lets_through: a gap too narrow
+ * to pass, and its leaf short of its own open angle, so a door as open as it goes is never opened again), unlocked
+ * (Door.locked), grabbable (Door.grabbable), and whose PhotonObjectInteract nothing is using
+ * (PhotonObjectInteract.inUse). The kind and interact tests are the game's own contract-start opener's; the lock, the
+ * grab switch and the use are left as the game holds them. Main thread.
  */
 bool may_open(void* door);
 

@@ -204,11 +204,13 @@ void the_way_ahead_picks_its_clumsy_move() {
   CHECK(move_facing(Move::Run, 0, 0.3f) == 0.3f && move_facing(Move::Roll, 1, -2.0f) == -2.0f);
 }
 
-// The door clip follows the leaf's swing (door::swings_toward): it pulls a door that comes toward it (Opening Door
-// Inwards) and pushes one that goes away (Open Door Outwards).
+// The door clip follows the leaf's swing (door::swings_toward): it pulls a door that comes toward it and pushes one that
+// goes away. Read from the user's Mixamo files (2026-12-10): in Open Door Outwards the hand reaches the handle and draws
+// it back while the hips step aside and back, a pull; in Opening Door Inwards the arm pushes out ahead while the hips
+// follow, a push (user, 2026-12-10: it pushed a door it had to pull).
 void the_door_clip_follows_the_side() {
-  CHECK(door_act(true) == Act::OpenDoorInwards);
-  CHECK(door_act(false) == Act::OpenDoorOutwards);
+  CHECK(door_act(true) == Act::OpenDoorOutwards);
+  CHECK(door_act(false) == Act::OpenDoorInwards);
 }
 
 // It only reaches a door within kDoorReach of its feet, on the flat.

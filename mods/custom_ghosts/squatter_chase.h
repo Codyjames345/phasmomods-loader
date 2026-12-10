@@ -290,9 +290,10 @@ inline Point search_point(Point last, uint32_t roll) {
 
 /**
  * The opening-door clip for a leaf that swings toward the Squatter as it opens (door::swings_toward), or away: it pulls
- * one that comes toward it (Opening Door Inwards) and pushes one that goes away (Open Door Outwards).
+ * one that comes toward it (Open Door Outwards: the hand draws the handle back as the hips step aside) and pushes one
+ * that goes away (Opening Door Inwards: the arm pushes out ahead). Read from the user's Mixamo files, 2026-12-10.
  */
-inline Act door_act(bool swingsToward) { return swingsToward ? Act::OpenDoorInwards : Act::OpenDoorOutwards; }
+inline Act door_act(bool swingsToward) { return swingsToward ? Act::OpenDoorOutwards : Act::OpenDoorInwards; }
 
 /**
  * Whether the Squatter at `ghost`, moving at `velocity` (metres a second), walks into the door at `door`: it moves, at

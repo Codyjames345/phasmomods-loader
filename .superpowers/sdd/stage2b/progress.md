@@ -1416,3 +1416,38 @@ at the bottom: "One or more mods failed to start, check mods.log"". (Asked why r
 - Tests: mods_panel_test a_mod_that_could_not_start_shows_as_off, a_failed_apply_says_it_once, footer checks in the
   apply and refused tests (red before); the full-stop test went with the prefix. 118 pass; validate.ps1 passed.
 SMOKE: with a mod that cannot start, its row is greyed and unticked and the panel ends with the failed-to-start line.
+
+## 2026-12-10: the Squatter's door loop, its push for a pull, its snapping clips and its rigid sheet
+
+User (first game run with the sheet since the Unity 6 port): "animation changes still 'snap' the bedsheet instead of
+blending smoothly; the bedsheet doesn't flow, it seems rigidly attached to the model; it got stuck trying to open a door
+the wrong way (push instead of pull), which got it stuck in a loop until I opened the door the correct way".
+- Door loop, from mods.log (17:02:42 to 17:02:59): "a door swung open" with OpenDoorInwards every 1.1 s, 15 times. The
+  swing takes kSwingSeconds (1 s), lets_through then said it may pass (its leaf at its own open angle), and the next
+  frame may_open said the same door needed opening (its gap under kPassDegrees): a door whose hinge opens under 70
+  degrees satisfies both. lets_through's "as open as it goes" (made for closet doors) never reached may_open, which the
+  chase's door_to_open uses. Fix: may_open refuses a door that lets_through. Ruled out: nothing of the Squatter can push
+  a leaf back (the game's layer matrix: Door collides only with Item, AlivePlayer, PlayerView and GhostActivity; the
+  ragdoll is DeadPlayer, the cloth capsules Ignore Raycast, the copied body has no colliders, models.cpp strip). The
+  swing log now says how far the door's hinge opens.
+- Push for a pull: read the user's FBX files (a small binary FBX reader, forward kinematics of mixamorig bones). Open
+  Door Outwards: right hand 42 cm ahead of the hips at 0.5 s, 19 cm at 1.5 s, hips 54 cm aside and back: a pull.
+  Opening Door Inwards: arm 59 cm ahead at 3.2 s with the hips advancing: a push. door_act had them the other way
+  round. Fixed; the smoke list line and the test said the same wrong thing and are corrected.
+- Snaps: the order of the tick and the blend pass is fixed, read from the game's MonoScripts on 47ffa885
+  (PhotonHandler order 0, IKExecutionOrder 9996), so the tick always runs first and that was not it. The log shows the
+  bones' places jumping up to 25 cm between clips ("25 cm left to smooth between its Kick and Stand"), but only
+  rotations were smoothed (the hips' place only in the get-up). PoseInertia now carries each bone's place too, and a
+  change during a running blend starts from the pose as shown (its leftover carried over) rather than the bare clip.
+  The get-up's own hips offset went into the general case.
+- Sheet: kHemSway 0.12 -> 0.35 m and damping 0.4 -> 0.1 (bending kept at 0.5 for thickness). The 0.12/0.4 values came
+  from the user's "thicker and stiffer" (2026-11-09); not proven whether the cloth simulated at all in this run, but no
+  bridge refusal was logged and the skinned sheet with 12 cm of sway moves almost as the bones do. Self-collision is
+  still off on this build (List<UInt32> misses, handoff Issue 1), so a looser sheet may fold through itself more.
+- Tests: squatter_door_test (may_open of a door at its own open angle, red then green), squatter_chase_cases
+  the_door_clip_follows_the_side (expectation flipped; its red was not seen alone, as squatter_test failed to compile
+  on the next test), squatter_test inertialization_carries_places_and_what_is_left (red by compile: no such API).
+  118 pass; validate.ps1 passed. No push: the user runs the build first.
+SMOKE: at a door that swings toward it, the Squatter plays the pull clip and goes through after one swing (one "a door
+swung open (it opens N degrees)" line); at one that swings away, the push clip. Clip changes show no body jump. The
+sheet swings and trails as it runs and stops; note whether it spreads in a fall or folds through itself.

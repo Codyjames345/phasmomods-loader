@@ -870,6 +870,11 @@ void a_door_open_as_far_as_it_goes_lets_it_through() {
   CHECK(!door::lets_through(&g_kitchen));  // ajar
   g_euler[&g_kitchen].y = 90.0f + 48.0f;
   CHECK(door::lets_through(&g_kitchen));  // as far as it goes
+  // So it is not opened again: that would only replay the clip, frame after frame (user, 2026-12-10: it stood at a
+  // door opening it over and over until a player swung it wider).
+  CHECK(!door::may_open(&g_kitchen));
+  g_euler[&g_kitchen].y = 90.0f + 30.0f;
+  CHECK(door::may_open(&g_kitchen));  // ajar again: it opens it
   at<float>(g_kitchen, kDoorOpenAngle) = 90.0f + 120.0f;
   g_euler[&g_kitchen].y = 90.0f + door::kPassDegrees;
   CHECK(door::lets_through(&g_kitchen));  // wide enough, short of its open angle
