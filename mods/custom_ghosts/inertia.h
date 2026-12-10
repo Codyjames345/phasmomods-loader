@@ -29,31 +29,51 @@ inline float inertia_left(float u) {
 }
 
 /** The pose difference of a body's bones after a change of clip, dying away over a moment (kInertiaSeconds unless
- * begin says). */
+ * begin says): each bone's rotation against its parent, and its place against its parent where begin is given places,
+ * since a joint that moves (the hips most of all) shows as plainly as one that turns. */
 class PoseInertia {
  public:
   /**
-   * Starts from a change of clip at `now` (seconds): `from` is each bone's rotation before it, `to` the new clip's first
-   * rotation of the same bone, dying away over `seconds`. Spans of different lengths are not one body's poses, and
-   * start nothing.
+   * Starts from a change of clip at `now` (seconds): `from` is each bone's rotation in the old clip as the Animator
+   * posed it, `to` the new clip's first rotation of the same bone, dying away over `seconds`. What an earlier change has
+   * left at `now` is part of what showed, so it is carried into the new difference: the body goes on from where it was
+   * shown, not from the bare clip under it. Spans of different lengths are not one body's poses, and start nothing.
    */
   void begin(std::span<const phasmo::Quaternion> from, std::span<const phasmo::Quaternion> to, float now,
              float seconds = kInertiaSeconds) {
-    clear();
-    seconds_ = std::max(seconds, 1e-3f);
-    if (from.size() != to.size() || from.empty()) return;
-    bones_.reserve(from.size());
-    for (size_t i = 0; i < from.size(); ++i) {
-      phasmo::Quaternion d = qmul(from[i], qinv(to[i]));
-      if (d.w < 0.0f) d = {-d.x, -d.y, -d.z, -d.w};  // the short way round
-      const float s = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-      Bone b;
-      if (s > 1e-6f) {
-        b.axis = {d.x / s, d.y / s, d.z / s};
-        b.angle = 2.0f * std::atan2(s, d.w);
+    begin(from, to, {}, {}, now, seconds);
+  }
+
+  /**
+   * As begin above, with each bone's place against its parent too: `fromAt` in the old clip, `toAt` in the new one's
+   * first pose. Places of another length than the rotations are left out: the rotations alone die away.
+   */
+  void begin(std::span<const phasmo::Quaternion> from, std::span<const phasmo::Quaternion> to,
+             std::span<const phasmo::Vector3> fromAt, std::span<const phasmo::Vector3> toAt, float now,
+             float seconds = kInertiaSeconds) {
+    std::vector<Bone> next;
+    if (from.size() == to.size() && !from.empty()) {
+      const bool places = fromAt.size() == from.size() && toAt.size() == from.size();
+      next.reserve(from.size());
+      for (size_t i = 0; i < from.size(); ++i) {
+        // What showed: the clip's own pose with what the last change still leaves on it.
+        phasmo::Quaternion d = qmul(qmul(offset(i, now), from[i]), qinv(to[i]));
+        if (d.w < 0.0f) d = {-d.x, -d.y, -d.z, -d.w};  // the short way round
+        const float s = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        Bone b;
+        if (s > 1e-6f) {
+          b.axis = {d.x / s, d.y / s, d.z / s};
+          b.angle = 2.0f * std::atan2(s, d.w);
+        }
+        if (places) {
+          const phasmo::Vector3 left = place_offset(i, now);
+          b.shift = {fromAt[i].x + left.x - toAt[i].x, fromAt[i].y + left.y - toAt[i].y, fromAt[i].z + left.z - toAt[i].z};
+        }
+        next.push_back(b);
       }
-      bones_.push_back(b);
     }
+    bones_ = std::move(next);
+    seconds_ = std::max(seconds, 1e-3f);
     start_ = now;
   }
 
@@ -67,6 +87,15 @@ class PoseInertia {
     return {b.axis.x * s, b.axis.y * s, b.axis.z * s, std::cos(half)};
   }
 
+  /** What to add to bone `bone`'s animated place against its parent at `now`: zero once it has died away, for a bone it
+   * was never given, or when begin had no places. */
+  phasmo::Vector3 place_offset(size_t bone, float now) const {
+    if (!active(now) || bone >= bones_.size()) return {0, 0, 0};
+    const phasmo::Vector3& v = bones_[bone].shift;
+    const float left = inertia_left((now - start_) / seconds_);
+    return {v.x * left, v.y * left, v.z * left};
+  }
+
   /** Whether any of the difference is left at `now`. */
   bool active(float now) const { return !bones_.empty() && now - start_ < seconds_; }
 
@@ -77,6 +106,7 @@ class PoseInertia {
   struct Bone {
     phasmo::Vector3 axis{0, 1, 0};
     float angle = 0.0f;
+    phasmo::Vector3 shift{0, 0, 0};  // its place's difference, against its parent
   };
   std::vector<Bone> bones_;
   float start_ = 0.0f;

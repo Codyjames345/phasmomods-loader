@@ -1467,6 +1467,69 @@ void inertialization_starts_from_the_old_pose_and_dies_away() {
   CHECK(!inertia.active(10.0f));
 }
 
+// A joint that moves is as visible as one that turns: each bone's place against its parent keeps its difference from the
+// new clip's too, dying away with the turn (user, 2026-12-10: clip changes still snapped; the log showed the hips 25 cm
+// off between Kick and Stand, which only the get-up smoothed). And a change while the last one is still dying away
+// starts from the pose as shown, its leftover with it, not from the bare clip under it.
+void inertialization_carries_places_and_what_is_left() {
+  using pm::custom::qmul;
+  using pm::custom::PoseInertia;
+  using pm::custom::kInertiaSeconds;
+  const auto turn = [](float x, float y, float z, float degrees) {
+    const float n = std::sqrt(x * x + y * y + z * z), h = degrees * 3.14159265f / 360.0f;
+    return phasmo::Quaternion{x / n * std::sin(h), y / n * std::sin(h), z / n * std::sin(h), std::cos(h)};
+  };
+  const auto near = [](phasmo::Quaternion a, phasmo::Quaternion b) {
+    const float dot = std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+    return dot > 1.0f - 1e-4f;
+  };
+  const auto close = [](phasmo::Vector3 a, phasmo::Vector3 b) {
+    return std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f && std::fabs(a.z - b.z) < 1e-4f;
+  };
+  const auto plus = [](phasmo::Vector3 a, phasmo::Vector3 b) { return phasmo::Vector3{a.x + b.x, a.y + b.y, a.z + b.z}; };
+  const auto length = [](phasmo::Vector3 v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
+  const phasmo::Quaternion still[] = {{0, 0, 0, 1}, {0, 0, 0, 1}};
+  const phasmo::Vector3 kick[] = {{0.0f, 0.9f, 0.25f}, {0.0f, 0.4f, 0.0f}};  // the hips forward, a shin as it is
+  const phasmo::Vector3 stand[] = {{0.0f, 1.0f, 0.0f}, {0.0f, 0.4f, 0.0f}};
+  PoseInertia inertia;
+  inertia.begin(still, still, kick, stand, 10.0f);
+  CHECK(inertia.active(10.0f));
+  for (size_t i = 0; i < 2; ++i) CHECK(close(plus(inertia.place_offset(i, 10.0f), stand[i]), kick[i]));
+  float last = length(inertia.place_offset(0, 10.0f));
+  for (float t = 10.0f; t <= 10.0f + kInertiaSeconds + 0.05f; t += 0.01f) {
+    const float now = length(inertia.place_offset(0, t));
+    CHECK(now <= last + 1e-5f);
+    last = now;
+  }
+  CHECK(close(inertia.place_offset(0, 10.0f + kInertiaSeconds), {0, 0, 0}));
+  CHECK(close(inertia.place_offset(5, 10.0f), {0, 0, 0}));  // a bone it never saw
+  // Rotations alone, as before: no place moves.
+  PoseInertia turns;
+  turns.begin(still, still, 10.0f);
+  CHECK(close(turns.place_offset(0, 10.0f), {0, 0, 0}));
+
+  // Halfway through one change a second begins: it starts from what shows, the first change's leftover on the clip.
+  const phasmo::Quaternion a[] = {turn(1, 0, 0, 60), turn(0, 1, 0, 30)};
+  const phasmo::Quaternion b[] = {turn(0, 0, 1, -20), {0, 0, 0, 1}};
+  const phasmo::Quaternion c[] = {turn(0, 1, 0, 90), turn(1, 0, 0, -45)};
+  const phasmo::Vector3 at[] = {{0, 1, 0.3f}, {0, 0.4f, 0}}, bt[] = {{0, 1, 0}, {0, 0.4f, 0}}, ct[] = {{0.1f, 0.8f, 0}, {0, 0.4f, 0}};
+  PoseInertia twice;
+  twice.begin(a, b, at, bt, 10.0f);
+  const float mid = 10.0f + kInertiaSeconds * 0.3f;
+  phasmo::Quaternion shown[2];
+  phasmo::Vector3 shownAt[2];
+  for (size_t i = 0; i < 2; ++i) {
+    shown[i] = qmul(twice.offset(i, mid), b[i]);
+    shownAt[i] = plus(twice.place_offset(i, mid), bt[i]);
+  }
+  twice.begin(b, c, bt, ct, mid);  // the clip under it is still b: what shows is b with the leftover
+  for (size_t i = 0; i < 2; ++i) {
+    CHECK(near(qmul(twice.offset(i, mid), c[i]), shown[i]));
+    CHECK(close(plus(twice.place_offset(i, mid), ct[i]), shownAt[i]));
+  }
+  CHECK(twice.active(mid + kInertiaSeconds * 0.9f) && !twice.active(mid + kInertiaSeconds));
+}
+
 // The pass after the animation runs for the figure's own IKExecutionOrder alone: Final IK's LateUpdate runs for every
 // model that has one, and a missing figure is never its own.
 // While the figure's body falls, Final IK runs nothing on it: neither its solvers (LateUpdate) nor the reset that puts
@@ -1495,6 +1558,7 @@ int main() {
   the_pass_after_the_animator_is_the_figures_own();
   the_ik_stands_aside_while_the_body_falls();
   inertialization_starts_from_the_old_pose_and_dies_away();
+  inertialization_carries_places_and_what_is_left();
   a_fall_settles_then_gets_up();
   the_get_up_follows_how_it_landed();
   it_gets_up_where_it_lies();

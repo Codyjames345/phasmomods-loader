@@ -85,10 +85,7 @@ std::chrono::steady_clock::time_point g_lastPass{};  // when the pass after the 
 constexpr float kFrameWarnMs = 33.0f;
 float g_frameWarnAt = 0.0f;  // when the last of those was logged, on the figure's clock
 int g_slowFrames = 0;        // how many this fall has had
-PoseInertia g_inertia;  // what is left of the old pose after a change of clip
-// What is left of the hips' old place after a get-up starts, against their parent, dying away as the rotations do.
-phasmo::Vector3 g_hipsOffset{};
-float g_hipsSince = 0.0f, g_hipsSeconds = 0.0f;
+PoseInertia g_inertia;  // what is left of the old pose after a change of clip, its turns and its places
 
 // Seconds on the figure's own clock, from the first call: small enough that a float keeps a millisecond for hours.
 float seconds() {
@@ -128,29 +125,23 @@ std::vector<phasmo::Quaternion> read_pose() {
   return pose;
 }
 
-void forget_inertia() {
-  g_inertia.clear();
-  g_hipsSeconds = 0.0f;
-}
+void forget_inertia() { g_inertia.clear(); }
 
-// Puts what is left of the old pose before each bone's animated rotation, and of the hips' old place on theirs, while
-// any is left.
+// Puts what is left of the old pose before each bone's animated rotation, and adds it to each bone's animated place,
+// while any is left. A place with nothing left to add (most bones keep their length) is not written.
 void inertialize() {
   const float now = seconds();
-  if (g_hipsSeconds > 0.0f && now - g_hipsSince < g_hipsSeconds) {
-    if (void* hips = bone(phasmo::HumanBodyBones::Hips())) {
-      const float left = inertia_left((now - g_hipsSince) / g_hipsSeconds);
-      phasmo::Vector3 p = phasmo::Transform::get_localPosition(hips);
-      p = {p.x + g_hipsOffset.x * left, p.y + g_hipsOffset.y * left, p.z + g_hipsOffset.z * left};
-      phasmo::Transform::set_localPosition(hips, &p);
-    }
-  }
   if (!g_inertia.active(now)) return;
   for (size_t i = 0; i < g_poseBones.size(); ++i) {
     void* b = g_poseBones[i];
     if (!api::alive(b)) continue;
     const phasmo::Quaternion shown = qmul(g_inertia.offset(i, now), phasmo::Transform::get_localRotation(b));
     phasmo::Transform::set_localRotation(b, &shown);
+    const phasmo::Vector3 shift = g_inertia.place_offset(i, now);
+    if (shift.x * shift.x + shift.y * shift.y + shift.z * shift.z < 1e-10f) continue;
+    phasmo::Vector3 p = phasmo::Transform::get_localPosition(b);
+    p = {p.x + shift.x, p.y + shift.y, p.z + shift.z};
+    phasmo::Transform::set_localPosition(b, &p);
   }
 }
 
@@ -585,7 +576,11 @@ void place(phasmo::Vector3 at, float yaw) {
 }
 
 // Changes to `state` by inertialization (user, 2026-11-09: no pose snaps or floats between clips): the state plays at
-// once, posed this frame, and the old pose's difference from its first pose dies away in the pass after the animation.
+// once, posed this frame, and the old pose's difference from its first pose, turns and places, dies away in the pass
+// after the animation. The mods' tick, where this runs, comes before that pass in every frame (PhotonHandler.LateUpdate
+// runs at script order 0, Final IK's IKExecutionOrder at 9996, read from the game's MonoScripts on 47ffa885), so the
+// bones read here are the old clip's pose as the Animator set it this frame, before the pass adds what an earlier change
+// still leaves (PoseInertia::begin carries that over).
 void blend_to(const char* state) {
   if (!check()) return;
   const char* was = g.playing;
@@ -596,7 +591,7 @@ void blend_to(const char* state) {
   g.playing = state;
   const auto to = read_pose();
   const auto toAt = read_places();
-  g_inertia.begin(from, to, seconds());
+  g_inertia.begin(from, to, fromAt, toAt, seconds());
   warn_pose_jump(was, state, fromAt, toAt);
 }
 
@@ -753,20 +748,14 @@ void rise(const char* state, phasmo::Vector3 at, float yaw, float blendSeconds) 
   clear_cloth_motion();  // the root went under the body, which stayed where it lay: the sheet goes with the body
   const auto from = read_pose();
   const auto fromAt = read_places();
-  const phasmo::Vector3 hipsFrom = hips ? phasmo::Transform::get_localPosition(hips) : phasmo::Vector3{};
   phasmo::Behaviour::set_enabled(g.animator, true);
   if (!api::play_state(g.animator, state)) return forget_inertia();
   api::pose_now(g.animator);
   g.playing = state;
   const auto to = read_pose();
   const auto toAt = read_places();
-  const phasmo::Vector3 hipsTo = hips ? phasmo::Transform::get_localPosition(hips) : phasmo::Vector3{};
-  const float now = seconds();
-  g_inertia.begin(from, to, now, blendSeconds);
+  g_inertia.begin(from, to, fromAt, toAt, seconds(), blendSeconds);
   warn_pose_jump("lying", state, fromAt, toAt);
-  g_hipsOffset = {hipsFrom.x - hipsTo.x, hipsFrom.y - hipsTo.y, hipsFrom.z - hipsTo.z};
-  g_hipsSince = now;
-  g_hipsSeconds = blendSeconds;
 }
 
 void set_after_animation(AfterAnimation fn) {
