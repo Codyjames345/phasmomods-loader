@@ -373,6 +373,15 @@ game reaches:
   class it allocates (a coroutine's `MoveNext`). Until the method that reads a slot first runs, the slot holds an
   encoded index into global-metadata.dat (`sdk/resolver/metadata.h`), so both the offline check (`--metadata`) and
   the host read that file; once the runtime has filled a slot it holds the `MethodInfo*` or `Il2CppClass*` itself.
+  A type slot's index goes through the metadata registration's type table to an `Il2CppType`, whose data is the
+  type definition's index in the file but, once the runtime has started, a handle: the address of that definition's
+  record in the metadata it loaded (IL2CPP's `__klassIndex` and `typeHandle`). The host reads the table in memory,
+  so `read_metadata` places the handles by the type definitions whose own `Il2CppType` the table holds (each
+  definition's by-value type index), and when those disagree it leaves every type slot unread and the host logs why.
+  Until 2026-12-10 the reader took a handle for an out-of-range index, so in the game no type slot named anything
+  and `GhostController.SpawnGate`, found through `Start`'s state machine, was `Missing` while gamecheck found it.
+  A `Missing` entry with a `CalledBy` fact says in its detail what its fact method's slots named: the nested
+  classes it followed, and how many type or method slots stayed unread.
 
 Any reached method whose code cannot be fully read leaves the choice open (`Ambiguous`, "the game reaches 1 of them,
 but ..."), since it might reach another candidate, and so do several reached candidates and none. The result's

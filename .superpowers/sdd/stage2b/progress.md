@@ -1357,3 +1357,27 @@ not the Lit shader": lit_material_of found a material, then Material.HasProperty
 - Fix: set_bridge_marshal() is the first thing start does.
 - Tests: raw_scan_test the_bridge_is_ready_before_start_resolves (suite.cpp has no unit test; red before). 118 pass.
 SMOKE: a Squatter contract shows the sheeted figure; a candle's flame log says it shows through 1 or more materials.
+
+## 2026-12-10: type slots named nothing in the running game (GhostController.SpawnGate, Playable Ghost off)
+
+Handoff issue 1: SpawnGate resolved offline but in the game logged "no method of shape void() in GhostController".
+- Cause, from IL2CPP's Il2CppType: a class's or struct's data is its type definition's index in the file and at
+  startup (__klassIndex), and the running runtime rewrites it to a handle (typeHandle), the address of the
+  definition's record in the metadata it loaded. read_metadata reads the registration's type table in memory, took
+  every handle for an out-of-range index, and left every type slot naming nothing. CalledBy then never found
+  GhostController.Start's state machine, so only the game missed SpawnGate. Method slots were never affected.
+- Checked on 47ffa885 (file): each type definition's by-value type index (offset 8 of its 88-byte record) names an
+  Il2CppType whose data is that definition, for 21834 of 21852 (the 18 others are primitives of their own kind).
+- Fix: a handle is placed by those anchors (records start = handle - index * 88, all agreeing); if they disagree, the
+  type slots stay unread and the host logs why, keeping the method slots. A Missing entry with a CalledBy fact now
+  says what its fact method's slots named (nested classes followed, type and method slots unread, unknown pointers).
+- Not proven live: the handle's form comes from IL2CPP's own type, not from this game's memory. If it is not the
+  record's address, the log says "the registration's type handles are not the addresses of the type definitions'
+  records" and SpawnGate's detail says which slots stayed unread.
+- The game updated on 2026-12-10 to 47ffa885: gamecheck exit 0 (2031 resolved, the same 4 missing, SpawnGate OK),
+  record written. -Expect lists every expected value as moved, since re/dump/expect is the old build's.
+- Tests: sdk_metadata_test reads_the_running_games_handles and refuses_handles_it_cannot_place (red before);
+  sdk_resolver_test called_by_follows_an_allocated_state_machine checks the miss detail (written first, but only
+  run after the code). 118 pass; validate.ps1 passed. Docs: sdk/internals/mapping.md.
+- Still open: the live-only miss of List<UInt32>.ctor/.Add ("no code for the instance").
+SMOKE: the log has no "MISSING GhostController.SpawnGate" and Playable Ghost starts.

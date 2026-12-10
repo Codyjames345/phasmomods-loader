@@ -14,7 +14,8 @@ using namespace pm::sdk;
 namespace {
 
 // A global-metadata.dat of version 31 with what the index reads: the string section, the method
-// definitions (36 bytes: declaring type at 4, token at 24), the type definitions (88 bytes: token at 84) and
+// definitions (36 bytes: declaring type at 4, token at 24), the type definitions (88 bytes: the index of the type's
+// own Il2CppType in the registration's table at 8, token at 84) and
 // the image definitions (40 bytes: name at 0, first type at 8, type count at 12). The numbers are made up.
 struct MetadataFile {
   int32_t version = 31;
@@ -30,7 +31,7 @@ struct MetadataFile {
   };
 
   std::vector<uint8_t> build(const std::vector<Method>& methods, const std::vector<uint32_t>& types,
-                             const std::vector<Image>& images) {
+                             const std::vector<Image>& images, const std::vector<int32_t>& byval = {}) {
     constexpr uint32_t header = 8 + 8 * 32;
     std::vector<uint8_t> out(header);
     const auto put32 = [&](size_t at, uint32_t v) { std::memcpy(out.data() + at, &v, 4); };
@@ -56,7 +57,11 @@ struct MetadataFile {
     }
     add(5, m);
     std::vector<uint8_t> t(types.size() * 88);
-    for (size_t i = 0; i < types.size(); ++i) std::memcpy(t.data() + i * 88 + 84, &types[i], 4);
+    for (size_t i = 0; i < types.size(); ++i) {
+      const int32_t own = i < byval.size() ? byval[i] : -1;
+      std::memcpy(t.data() + i * 88 + 8, &own, 4);
+      std::memcpy(t.data() + i * 88 + 84, &types[i], 4);
+    }
     add(19, t);
     std::vector<uint8_t> im(images.size() * 40);
     for (size_t i = 0; i < images.size(); ++i) {
@@ -95,11 +100,22 @@ ImageBuilder registered(uint64_t definitions = 4) {
   return b;
 }
 
+// Type definitions 2 and 3 have their own Il2CppType at 0 and 2 of the registration's table; 0 and 1 have none there.
 std::vector<uint8_t> metadata(int32_t version = 31) {
   MetadataFile f;
   f.version = version;
   return f.build({{1, 0x06000004}, {3, 0x06000009}, {-1, 0x06000001}}, {0x02000001, 0x02000005, 0x0200000A, 0x02000002},
-                 {{"Assembly-CSharp.dll", 0, 3}, {"mscorlib.dll", 3, 1}});
+                 {{"Assembly-CSharp.dll", 0, 3}, {"mscorlib.dll", 3, 1}}, {-1, -1, 0, 2});
+}
+
+// Once the runtime has started, a class's or struct's Il2CppType no longer holds its type definition's index: the
+// runtime rewrites it to a handle, the address of the definition's record in the loaded metadata.
+constexpr uint64_t kLoadedDefinitions = 0x2A5F0001000;
+ImageBuilder running(uint64_t stride = 88) {
+  ImageBuilder b = registered();
+  b.put<uint64_t>(kTypes, kLoadedDefinitions + 2 * stride);
+  b.put<uint64_t>(kTypes + 32, kLoadedDefinitions + 3 * 88);
+  return b;
 }
 
 // A method index names its definition's token and the assembly of the type that declares it; a type index
@@ -119,6 +135,35 @@ void reads_methods_and_types() {
   CHECK(!index->type(1));  // a generic instance names no one type definition
   CHECK((index->type(2) == MetadataRef{"mscorlib", 0x02000002}));
   CHECK(!index->type(3));
+}
+
+// In the running game a type index still names its type definition: the handles are read back to indices, placed by
+// the type definitions whose own Il2CppType the table holds.
+void reads_the_running_games_handles() {
+  const std::vector<uint8_t> mapped = running().build();
+  const CodeImage image(mapped);
+  std::string error;
+  const auto index = read_metadata(metadata(), image, kBase, error);
+  CHECK(index.has_value() && error.empty());
+  if (!index) return;
+  CHECK((index->type(0) == MetadataRef{"Assembly-CSharp", 0x0200000A}));
+  CHECK(!index->type(1));
+  CHECK((index->type(2) == MetadataRef{"mscorlib", 0x02000002}));
+  CHECK(index->types_unread().empty());
+}
+
+// Handles that are not one record apart per type definition are not read as any type, with the reason, and the method
+// indices still name their methods.
+void refuses_handles_it_cannot_place() {
+  const std::vector<uint8_t> mapped = running(96).build();
+  const CodeImage image(mapped);
+  std::string error;
+  const auto index = read_metadata(metadata(), image, kBase, error);
+  CHECK(index.has_value() && error.empty());
+  if (!index) return;
+  CHECK(index->types_unread() == "the registration's type handles are not the addresses of the type definitions' records");
+  CHECK(!index->type(0) && !index->type(2));
+  CHECK((index->method(0) == MetadataRef{"Assembly-CSharp", 0x06000004}));
 }
 
 // The registration is constant, so the game's compiler puts it in .rdata.
@@ -186,6 +231,8 @@ void decodes_slots() {
 
 int main() {
   reads_methods_and_types();
+  reads_the_running_games_handles();
+  refuses_handles_it_cannot_place();
   reads_at_the_load_address();
   reads_from_read_only_data();
   fails_closed();

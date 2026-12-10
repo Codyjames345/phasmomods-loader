@@ -212,7 +212,11 @@ std::optional<sdk::MetadataIndex> game_metadata(const sdk::CodeImage& image, uin
     std::ifstream in(file, std::ios::binary);
     const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     if (bytes.empty()) error = "global-metadata.dat could not be read";
-    else if (std::optional<sdk::MetadataIndex> index = sdk::read_metadata(bytes, image, base, error)) return index;
+    else if (std::optional<sdk::MetadataIndex> index = sdk::read_metadata(bytes, image, base, error)) {
+      if (!index->types_unread().empty())
+        PM_LOG("game map: %s; what the runtime-metadata slots of types name is not known", index->types_unread().c_str());
+      return index;
+    }
   }
   PM_LOG("game map: %s; what the runtime-metadata slots name is not known", error.c_str());
   return std::nullopt;

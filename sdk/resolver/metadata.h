@@ -45,6 +45,11 @@ class MetadataIndex {
   // the runtime wrote there once the slot was initialised.
   static bool decode(uint64_t value, uint32_t& usage, uint32_t& index);
 
+  // Why no type index names a type definition while the method indices still do; empty when the types were read. The
+  // running runtime holds handles where the file holds indices, and handles that cannot be placed leave the types
+  // unread rather than guessed.
+  const std::string& types_unread() const { return typesUnread_; }
+
  private:
   friend std::optional<MetadataIndex> read_metadata(std::span<const uint8_t>, const CodeImage&, uint64_t,
                                                     std::string&);
@@ -53,6 +58,7 @@ class MetadataIndex {
   std::vector<uint16_t> methodAssembly_;
   std::vector<uint32_t> typeToken_;       // per type index; 0 when it names no type definition
   std::vector<uint16_t> typeAssembly_;
+  std::string typesUnread_;
 };
 
 // Reads global-metadata.dat (`file`, metadata version 31 only, the one the host's layouts are written for:
@@ -60,8 +66,10 @@ class MetadataIndex {
 // pointers are relative to, the file's ImageBase offline and the module's address in the running game).
 // The registration is found as IL2CPP's tools find it: the one place in .rdata or .data whose field-offset and
 // type-definition-size counts both equal the metadata's number of type definitions, each followed by a
-// pointer into the image. None, with `error` saying why, when the file is not version 31, a section leaves
-// it, or no single registration is found.
+// pointer into the image. A class's or struct's type index is read from the index its Il2CppType holds in the file,
+// or, in the running game, from the handle the runtime wrote there instead (types_unread says why when the handles
+// cannot be placed). None, with `error` saying why, when the file is not version 31, a section leaves it, or no single
+// registration is found.
 std::optional<MetadataIndex> read_metadata(std::span<const uint8_t> file, const CodeImage& image, uint64_t base,
                                            std::string& error);
 

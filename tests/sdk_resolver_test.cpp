@@ -1713,10 +1713,23 @@ void called_by_follows_an_allocated_state_machine() {
   g.code.metadata = &metadata;
   const Resolution r = g.code.run({&type, &start, &gate}, g.m.build());
   CHECK(r.find("HuntState.Gate")->status == Status::Resolved && r.find("HuntState.Gate")->rva == 0x1100);
-  // Without the metadata the allocated class is not known, and nothing calls either.
+  // Without the metadata the allocated class is not known, and nothing calls either. The detail says what the fact
+  // method's slots named, so a miss in the running game shows where the state machine was lost.
   g.code.metadata = nullptr;
   const Resolution none = g.code.run({&type, &start, &gate}, g.m.build());
   CHECK(none.find("HuntState.Gate")->status == Status::Missing);
+  CHECK(none.find("HuntState.Gate")->detail ==
+        "no method of shape int() in HuntState; HuntState.Start reads 1 runtime-metadata slot(s), naming no type "
+        "nested in HuntState (1 type slot(s) unread)");
+  // With it, a miss names the nested classes it followed.
+  static constexpr EntryDesc never{.key = "HuntState.Never", .kind = Kind::Method, .owner = "HuntState", .type = "float",
+                                   .facts = calledBy};
+  g.code.metadata = &metadata;
+  const Resolution followed = g.code.run({&type, &start, &never}, g.m.build());
+  CHECK(followed.find("HuntState.Never")->status == Status::Missing);
+  CHECK(followed.find("HuntState.Never")->detail ==
+        "no method of shape float() in HuntState; HuntState.Start reads 1 runtime-metadata slot(s), naming the nested "
+        "HuntState/ദഡ");
 }
 
 // A negated Calls or CalledBy fact cannot fail closed yet: the reader sees no indirect or virtual

@@ -17,13 +17,16 @@ constexpr uint32_t kMethodSize = 36;            // Il2CppMethodDefinition
 constexpr uint32_t kMethodDeclaringType = 4;    // its TypeDefinitionIndex
 constexpr uint32_t kMethodToken = 24;
 constexpr uint32_t kTypeDefinitionSize = 88;    // Il2CppTypeDefinition
+constexpr uint32_t kTypeDefinitionByval = 8;    // the index of its own Il2CppType in the registration's table
 constexpr uint32_t kTypeDefinitionToken = 84;
 constexpr uint32_t kImageSize = 40;             // Il2CppImageDefinition
 constexpr uint32_t kImageName = 0, kImageTypeStart = 8, kImageTypeCount = 12;
 // Il2CppMetadataRegistration: eight-byte counts and pointers. The type table's count and pointer, and the
 // field-offset and type-definition-size counts, each followed by its pointer.
 constexpr uint64_t kTypesCount = 6, kTypes = 7, kFieldOffsetsCount = 10, kTypeDefinitionSizesCount = 12;
-// Il2CppType: its data (a class's type-definition index), then a word whose bits 16 to 23 are its kind.
+// Il2CppType: its data, then a word whose bits 16 to 23 are its kind. A class's or struct's data is its type
+// definition's index in the file and until the runtime starts; the running runtime rewrites it to a handle, the address
+// of that definition's record in the metadata it loaded (IL2CPP's Il2CppType.data, __klassIndex then typeHandle).
 constexpr uint32_t kClass = 0x12, kValueType = 0x11;
 constexpr uint16_t kNone = 0xFFFF;
 
@@ -169,16 +172,43 @@ std::optional<MetadataIndex> read_metadata(std::span<const uint8_t> file, const 
     error = "the metadata registration's type table leaves GameAssembly";
     return std::nullopt;
   }
+  // Each entry's data, for a class or a struct; none for any other kind.
+  const auto data_of = [&](uint64_t i) -> std::optional<uint64_t> {
+    if (i >= typeCount) return std::nullopt;
+    const uint64_t type = word(table - base + i * 8);
+    if (!pointer(type)) return std::nullopt;
+    const auto bits = image.read64(type - base + 8);
+    if (!bits) return std::nullopt;
+    const uint32_t kind = static_cast<uint32_t>(*bits >> 16) & 0xFF;
+    if (kind != kClass && kind != kValueType) return std::nullopt;
+    return image.read64(type - base);
+  };
+  // Where the running runtime's handles start: a type definition whose own Il2CppType holds a handle places the
+  // records, and every other such definition must agree, or no handle is read as any definition (types_unread).
+  std::optional<uint64_t> records;
+  for (uint32_t d = 0; d < definitions; ++d) {
+    const auto own = at<int32_t>(file, types->offset + uint64_t(d) * kTypeDefinitionSize + kTypeDefinitionByval);
+    const std::optional<uint64_t> data = own && *own >= 0 ? data_of(uint64_t(*own)) : std::nullopt;
+    if (!data || *data < definitions) continue;
+    const uint64_t start = *data - uint64_t(d) * kTypeDefinitionSize;
+    if (records && *records != start) {
+      out.typesUnread_ = "the registration's type handles are not the addresses of the type definitions' records";
+      break;
+    }
+    records = start;
+  }
+  if (!out.typesUnread_.empty()) records.reset();
   out.typeToken_.assign(typeCount, 0);
   out.typeAssembly_.assign(typeCount, kNone);
   for (uint64_t i = 0; i < typeCount; ++i) {
-    const uint64_t type = word(table - base + i * 8);
-    if (!pointer(type)) continue;
-    const auto bits = image.read64(type - base + 8);
-    if (!bits) continue;
-    const uint32_t kind = static_cast<uint32_t>(*bits >> 16) & 0xFF;
-    const auto definition = static_cast<int32_t>(word(type - base));
-    if ((kind != kClass && kind != kValueType) || definition < 0 || uint32_t(definition) >= definitions) continue;
+    const std::optional<uint64_t> data = data_of(i);
+    if (!data) continue;
+    uint64_t definition = *data;
+    if (definition >= definitions) {  // a handle
+      if (!records || definition < *records || (definition - *records) % kTypeDefinitionSize) continue;
+      definition = (definition - *records) / kTypeDefinitionSize;
+      if (definition >= definitions) continue;
+    }
     out.typeToken_[i] = definitionToken[definition];
     out.typeAssembly_[i] = definitionAssembly[definition];
   }

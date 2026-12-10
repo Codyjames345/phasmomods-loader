@@ -692,7 +692,8 @@ class Resolver {
     const std::string where = owner >= 0 ? " in " + describe_type(owner) : "";
     const std::string what = wanted(d);
     if (candidates.empty()) {
-      if (named == 0 || !d.name) return missing(r, std::format("no {} {}{}", kind_name(d.kind), what, where));
+      if (named == 0 || !d.name)
+        return missing(r, std::format("no {} {}{}{}", kind_name(d.kind), what, where, slots_followed(d)));
       return missing(r, std::format("no {} {}{} matches ({} by name)", kind_name(d.kind), what, where, named));
     }
     const auto unread = std::find_if(candidates.begin(), candidates.end(),
@@ -1160,6 +1161,51 @@ class Resolver {
                              std::pair{static_cast<int>(t), static_cast<int>(m)});
     }
     return byRuntime_;
+  }
+
+  // For a miss: what the runtime-metadata slots of each CalledBy fact's method named, as "; <method> reads N
+  // runtime-metadata slot(s), naming ...", so a miss in the running game shows whether the state machine its calls are
+  // in was found. Empty for an entry without such a fact.
+  std::string slots_followed(const EntryDesc& d) const {
+    std::string out;
+    for (const Fact& fact : d.facts) {
+      if (fact.is != Fact::Is::CalledBy || fact.negate || !fact.method) continue;
+      const auto at = index_.find(fact.method);
+      if (at == index_.end() || out_.results[at->second].status != Status::Resolved) continue;
+      const Result& method = result_of(fact.method);
+      size_t slots = 0, unreadTypes = 0, unreadMethods = 0, unknownPointers = 0;
+      std::vector<int> nested;
+      for (const uint64_t body : bodies(method)) {
+        const CodeFacts* code = readable(body) ? code_at(body) : leaf_at(body);
+        if (!code) continue;
+        for (const int t : allocated_nested(*code, method.type))
+          if (std::find(nested.begin(), nested.end(), t) == nested.end()) nested.push_back(t);
+        for (const uint64_t slot : code->dataRefs) {
+          ++slots;
+          if (named_by_slot(slot)) continue;
+          const uint64_t value = image_->read64(slot).value_or(0);
+          uint32_t usage = 0, index = 0;
+          if (MetadataIndex::decode(value, usage, index)) {
+            unreadTypes += usage == MetadataIndex::kTypeInfo;
+            unreadMethods += usage == MetadataIndex::kMethodDef;
+          } else if (value) {
+            ++unknownPointers;
+          }
+        }
+      }
+      out += std::format("; {} reads {} runtime-metadata slot(s), naming ", fact.method, slots);
+      if (nested.empty()) out += "no type nested in " + describe_type(method.type);
+      for (size_t i = 0; i < nested.size(); ++i) out += (i ? ", " : "the nested ") + describe_type(nested[i]);
+      std::string unread;
+      const auto add = [&](size_t n, const char* what) {
+        if (n) unread += std::format("{}{} {}", unread.empty() ? "" : ", ", n, what);
+      };
+      add(unreadTypes, "type slot(s) unread");
+      add(unreadMethods, "method slot(s) unread");
+      add(unknownPointers, "slot(s) holding a pointer the model does not know");
+      if (!unread.empty()) out += " (" + unread + ")";
+    }
+    return out;
   }
 
   // The types nested in `owner` whose objects the code allocates, by its runtime-metadata slots.
